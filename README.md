@@ -1,179 +1,71 @@
-# Eldwood
+# PocketMocap
 
-A rustic 8-bit survival side-scroller set in a great medieval forest. Made with Godot 4.5 and
-GDScript for Android phones held upright (portrait).
+Turn a phone video of a person into a 3D animation you can use in **Unreal Engine**, **Unity**, **Blender** and other 3D tools, or post as a **video/GIF**.
 
-Make your character, then take up the old woodsman's cabin at the edge of the Eldwood. Chop,
-forage and dig for materials, make the cabin your own with everything you craft, survive the
-cold nights, and follow the story of what happened to old Aldous and what lives in the forest.
+Record with the camera (or import a video), and the app finds the body in every frame and solves a 22‑bone humanoid skeleton. You can then trim, smooth and preview the take in 3D and export it. Everything runs **on the device**: no uploads and no account.
 
-> This repository was first a fingerboard game, then an alien survival game called Tessaris.
-> Both were replaced by Eldwood; their code is still in the git history.
+## Exports
 
-## Getting started
+| Format | For | Notes |
+|---|---|---|
+| **FBX** (binary 7.4) | Unreal, Unity, Maya, 3ds Max, MotionBuilder, Blender | Skeleton + animation + optional skinned mannequin (needed for Unreal's Skeletal Mesh import). Centimetres, Y‑up. |
+| **glTF / GLB** | Blender, Unity (glTFast), Unreal glTF importer, web viewers | Skinned mannequin + animation, metres. Passes the Khronos glTF validator. |
+| **BVH** | Blender, MotionBuilder, Cascadeur, iClone, retargeting tools | Centimetres, ZXY channels. |
+| **Video** (MP4/WebM) | Social posts, editing | The mannequin performing the take; dark, light or green‑screen background; portrait, square or landscape. |
+| **GIF** | Chats, quick previews | 15 fps loop. |
 
-1. **Title screen:** New game (or Continue).
-2. **Character creator:** pick your name (or roll a random one with "?"). Choose your skin, hair
-   style and colour, beard, hat, tunic, trousers, cloak and cloak colour, and boots.
-3. **Origin:** pick the background you start with.
+The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftShoulder, LeftArm, LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot, LeftToeBase, plus the matching Right bones). As a result, Unity's Humanoid rig maps them automatically, and Unreal's IK Retargeter can move the motion onto any character.
 
-| Origin | You start with |
-|---|---|
-| Woodcutter | A stone axe and some logs |
-| Stonemason | A stone pickaxe and stone |
-| Herbalist | Herbs, berries and a poultice |
-| Wanderer | Torches, and you feel the night cold less |
+## Getting a clean capture
 
-You wake up in a small, bare cabin with a straw bed and one window.
+- Keep the whole body in frame, head to feet, with the camera still (propped up, not hand-held).
+- Good light, plain background, fitted clothes.
+- Side-on motion is harder (one side hides the other); a three-quarter view works best.
+- Use **High** accuracy for fast or unusual moves (slower to process).
 
-## Controls
+## How it works
 
-| Control | What it does |
-|---|---|
-| **◀ ▶** / **JUMP** (bottom) | Walk and jump. Two fingers work at once. |
-| **Tap a tree** | Chop it (hold your finger down to keep chopping). An axe chops faster. |
-| **Tap the ground** | Dig. Soil and clay by hand; stone, coal and iron need a stone pickaxe; deep stone and gold need an iron one. |
-| **Tap plants and rocks** | Pick berries, mushrooms, flax and herbs; collect loose stones. |
-| **Tap pages and runestones** | Read them. The story unfolds. |
-| **Tap your cabin / its door** | Go in / out. |
-| **Tap furniture** (inside) | Bed: sleep (after dusk). Workbench / hearth: craft. Chest: store things. |
-| **CRAFT** | Make things. What's available depends on where you are: by hand, at your workbench, or at your hearth. |
-| **BAG** | See what you carry; eat food and use medicine. |
-| **BUILD** (inside) | Arrange your cabin: pick a piece, tap where it goes; "Take back" returns pieces to your bag. |
-| **II** / back button | Pause; save and quit to the title. |
+1. **Detect**: MediaPipe Pose Landmarker (on-device, GPU with CPU fallback) gives 33 3D body landmarks per frame.
+2. **Solve**: landmarks → bone rotations. Torso frames come from the hips and shoulders, limbs from two-bone hinge solves with twist from hands and feet, and the head from ears and nose. Monocular depth errors on straight limbs are corrected.
+3. **Clean up**: gap filling plus a zero-lag One Euro filter, then root motion: either *in place* (feet planted on the floor) or *follow movement* (travel scaled from the person's leg length).
+4. **Export**: hand-written FBX, GLB, BVH and GIF writers; video goes through MediaRecorder.
 
-Desktop testing: A/D or arrow keys to walk, Space/W/↑ to jump, click to tap.
-
-## Surviving
-
-- **Health** drops when you're starving or freezing, and from hard falls. It heals while you're fed and warm.
-- **Hunger:** eat berries, apples, mushrooms, or stew cooked at your hearth.
-- **Warmth:** nights are cold outside. The cabin warms you, and a hearth warms you fast.
-- **Stamina:** every chop and dig costs some; rest a moment to get it back.
-- **Torches** light the dark (nights and underground). One burns for 90 seconds while it's dark.
-- **Sleeping** in your bed after dusk skips the night. The more comfortable your cabin, the more health you recover.
-- **Collapsing:** you wake up at home and lose half the materials you were carrying. Things in your chest are safe.
-
-## Your cabin
-
-Craft furniture and decor at the workbench, then place them anywhere with BUILD:
-
-- **Furniture:** bed (straw or wooden), hearth, workbench, chest, table, chair, stool,
-  bookshelf, barrel, potted herbs, candle stand.
-- **On the walls:** windows, a shelf, a banner, a tapestry, a wall candle, a lantern, drying herbs.
-- **On the floor:** a rug and a woven mat.
-- **Upgrades:**
-  - plank or stone floor
-  - planed or plastered walls
-  - a shingle roof
-  - two extensions that make the cabin wider
-
-Furniture and upgrades add **comfort**. Hearths, candles, lanterns and windows add **light**. From
-outside you can see your roof, the chimney smoking once you have a hearth, and the windows
-glowing at night.
-
-## The forest
-
-Every forest comes from a seed: the same seed always makes the same forest. Going east from
-your cabin:
-
-1. **The Meadow:** birches, berries, flax, loose rocks, clay under the turf.
-2. **Pinewood:** dense pines and mushrooms.
-3. **Elderwood:** great oaks (with apples), herbs and mushrooms.
-4. **Stonecrag:** rocky hills, coal and iron, old ruined walls and runestones.
-
-After that the biomes keep repeating. Underground there are caves and deeper, harder stone with gold.
-
-## The story
-
-Ten chapters, each with a goal, run from building your first workbench to the mystery of the
-First Root. The pages of Aldous's journal and the runestones tell two threads, always in order
-wherever you find them. All the text is in `story/story.json`.
-
-The game autosaves every 30 seconds, when you pause or sleep, and when you leave the app.
-
-## Run it
-
-1. Install **Godot 4.5.x** (standard build) from godotengine.org.
-2. Open this folder in Godot (Import → `project.godot`) and press Play.
-
-### On your Android phone
-
-One-time setup:
-
-1. In Godot: **Editor → Manage Export Templates → Download and Install**.
-2. Install **OpenJDK 17** and the **Android SDK**. In Android Studio's SDK Manager, install
-   Platform-Tools, Build-Tools 35.x, Platform 35 and Command-line Tools.
-3. Set both paths in **Editor → Editor Settings → Export → Android**. The JDK path is the JDK 17
-   *folder*, not java.exe.
-4. Enable USB debugging on the phone.
-
-Then either:
-- click the Android icon in the editor's top-right run bar (one-click deploy), or
-- use **Project → Export… → Android → Export Project** (`build/eldwood.apk`), then run
-  `adb install -r build/eldwood.apk`.
-
-## Tuning
-
-Every number is in **`tuning/game_tuning.tres`**, including:
-- world shape, biome lengths, tree density and ore rarity
-- speeds and survival rates
-- every recipe and its cost
-- food values, comfort and light values
-- background starting kits
-
-Set `default_seed` to play one fixed forest.
-
-## Tests
+## Project layout
 
 ```
-godot --headless --path . -s res://tests/test_game.gd
+web/                 the app (plain ES modules, no build step)
+  js/motion/         skeleton, solver, filters, take model
+  js/export/         FBX, GLB, BVH, GIF, video writers + mannequin mesh
+  js/pose/           MediaPipe detector
+  js/capture/        camera recording, video frame stepping
+  js/ui/             screens: home, record, process, editor, export
+  vendor/            three.js + MediaPipe + models (npm run vendor; not committed)
+android/             Java WebView shell + build.sh (no Gradle needed)
+tests/unit/          node --test: solver, filters, exporters (synthetic people)
+tests/blender/       imports every export into Blender and checks joint positions
+tests/browser/       Playwright end-to-end on videos of real people
+tools/               vendor fetch, dev server
 ```
 
-The headless tests check:
-- World determinism, and the cabin's clearing.
-- Biomes, resources and forest density near home.
-- Survival rates.
-- Cabin placement rules.
-- Crafting stations, tool tiers and upgrades.
-- Story order, and that every character option builds a sprite.
-- The real game: starting in the cabin, the door, walking, chopping, digging, placing a
-  workbench, sleeping, and a save/load roundtrip.
+## Development
 
-## Layout
+```bash
+npm install
+npm run vendor          # three.js, MediaPipe runtime, pose models → web/vendor
+npm run serve           # http://localhost:8080 (camera needs localhost or https)
+npm test                # unit tests
+npm run test:browser    # end-to-end in headless Chromium (needs ffmpeg)
+npm run test:blender    # needs Blender's Python module (pip install bpy)
+npm run apk             # build/pocketmocap.apk
+```
 
+### Building the APK
+
+`android/build.sh` uses the plain command-line tools, without Gradle:
+
+```bash
+apt-get install -y openjdk-17-jdk-headless aapt dalvik-exchange zipalign apksigner android-sdk-platform-23
+npm run apk
 ```
-scenes/main.tscn          the game (everything else is created in code)
-tuning/game_tuning.tres   all tuning values (script: scripts/game_tuning.gd)
-story/story.json          chapters, journal pages, runestones
-scripts/
-  main.gd                 title → creator → game; tapping, survival, building, sleeping, saving
-  title_screen.gd         title screen
-  character_creator.gd    character creation menu
-  character_look.gd       layered 8×14 character sprite and options
-  palette.gd              the colour palette
-  pixel_font.gd           5×7 bitmap font
-  ui_theme.gd             8-bit UI theme
-  sprites.gd              pixel-art icons, furniture, forage, procedural trees
-  hash_noise.gd           deterministic integer-hash noise
-  world_gen.gd            biomes, terrain, caves, ores, ruins, trees, forage, lore (seeded)
-  world.gd                chunk streaming, digging, felled/picked state
-  world_object.gd         trees, forage, pages, runestones
-  tiles.gd                tile types, hardness, drops
-  tileset_builder.gd      8×8 tile art and collision
-  cabin.gd                cabin data: placement rules, upgrades, comfort, light
-  cabin_interior.gd       the walkable room, furniture drawing, build mode
-  cabin_exterior.gd       the cabin seen from outside
-  catalog.gd              item names, kinds, furniture footprints, origins
-  crafting.gd             recipe rules (stations, tool tiers, upgrades)
-  survival.gd             health, hunger, warmth, stamina
-  inventory.gd            bag and chest
-  day_night.gd            time of day, sleep
-  story.gd                chapters and ordered lore
-  player.gd               movement, sprite, torch light
-  touch_controls.gd       portrait multitouch buttons
-  hud.gd                  bars, info, panels, build palette
-  background.gd           sky, sun/moon, parallax hills and tree lines
-  save_game.gd            save file (seed + changes)
-tests/test_game.gd        headless tests
-```
+
+By default it signs with a debug key (`~/.android/debug.keystore`, created if missing). For a release, set `KEYSTORE`, `KS_PASS` and `KS_ALIAS`. The app needs Android 7.0+ with an up-to-date Android System WebView.

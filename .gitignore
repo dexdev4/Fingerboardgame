@@ -1,7 +1,11 @@
-# Godot 4
-.godot/
-/android/
+node_modules/
+# Third-party runtime files (fetched by `npm run vendor`, never committed)
+web/vendor/
+# Build output
+build/
 *.apk
-*.aab
-*.tmp
-export_credentials.cfg
+*.idsig
+*.keystore
+android/build/
+__pycache__/
+tests/browser/.cache/

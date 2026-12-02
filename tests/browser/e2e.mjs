@@ -1,0 +1,191 @@
+// End-to-end test of the web app in headless Chromium (Playwright), driving the real UI:
+// import videos of real people → on-device pose detection → editor → every export format,
+// plus recording with a fake camera. Run: npm run test:browser
+// Screenshots go to $SHOTS (if set).
+
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+
+import { startServer } from "../../tools/serve.mjs";
+import { ensureFixtures } from "./fixtures.mjs";
+import { readFBX } from "../../web/js/export/fbx_binary.js";
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require("playwright");
+} catch {
+  playwright = require("/opt/node-tools/node_modules/playwright");
+}
+
+const SHOTS = process.env.SHOTS || null;
+let failures = 0;
+const expect = (ok, what) => {
+  console.log(`  ${ok ? "PASS" : "FAIL"}: ${what}`);
+  if (!ok) failures++;
+};
+
+async function shot(page, name) {
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+}
+
+/** Solve the newest saved take in the page and measure a few joint angles at its middle frame. */
+async function measureNewestTake(page) {
+  return page.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings, detectionRate } = await import("/js/motion/take.js");
+    const { forwardKinematics, BONE_INDEX: B } = await import("/js/motion/skeleton.js");
+    const take = await loadTake((await listTakes())[0].id);
+    const clip = solveWithSettings(take);
+    const f = Math.floor(clip.frameCount / 2);
+    const fk = forwardKinematics(clip.local[f], clip.root[f]);
+    const P = (n) => fk.pos[B[n]];
+    const dir = (a, b) => {
+      const d = [0, 1, 2].map((i) => P(b)[i] - P(a)[i]);
+      const l = Math.hypot(...d);
+      return d.map((v) => v / l);
+    };
+    const deg = (r) => (r * 180) / Math.PI;
+    const bend = (a, b, c) => deg(Math.acos(Math.max(-1, Math.min(1, dir(a, b).reduce((s, v, i) => s + v * dir(b, c)[i], 0)))));
+    return {
+      rate: detectionRate(take),
+      frames: clip.frameCount,
+      armElevL: deg(Math.asin(dir("LeftArm", "LeftHand")[1])),
+      armElevR: deg(Math.asin(dir("RightArm", "RightHand")[1])),
+      handSpan: Math.hypot(P("LeftHand")[0] - P("RightHand")[0], P("LeftHand")[2] - P("RightHand")[2]),
+      kneeL: bend("LeftUpLeg", "LeftLeg", "LeftFoot"),
+      kneeR: bend("RightUpLeg", "RightLeg", "RightFoot"),
+    };
+  });
+}
+
+async function importAndProcess(page, file, label) {
+  await page.locator('input[type=file]').setInputFiles(file);
+  await page.getByRole("button", { name: "Find the motion" }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("button.primary.big")?.disabled, null, { timeout: 30000 });
+  await shot(page, `${label}_1_process`);
+  const t0 = Date.now();
+  await page.getByRole("button", { name: "Find the motion" }).click();
+  await page.waitForTimeout(1500);
+  await shot(page, `${label}_2_processing`);
+  await page.getByRole("button", { name: "Export" }).waitFor({ timeout: 240000 });
+  console.log(`  processed ${label} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await page.waitForTimeout(2000);
+  await shot(page, `${label}_3_editor`);
+}
+
+async function download(page, card, button = "Save") {
+  const [dl] = await Promise.all([
+    page.waitForEvent("download", { timeout: 120000 }),
+    page.locator(".card.format", { hasText: card }).getByRole("button", { name: button }).click(),
+  ]);
+  const path = join(mkdtempSync(join(tmpdir(), "pm-dl-")), dl.suggestedFilename());
+  await dl.saveAs(path);
+  return { path, name: dl.suggestedFilename(), bytes: readFileSync(path) };
+}
+
+async function main() {
+  const fixtures = ensureFixtures();
+  const server = await startServer(0);
+  const port = server.address().port;
+  const browser = await playwright.chromium.launch({
+    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  });
+  const context = await browser.newContext({ viewport: { width: 412, height: 860 }, acceptDownloads: true, permissions: ["camera"] });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+
+  console.log("\n== home ==");
+  await page.goto(`http://localhost:${port}/`);
+  await page.getByRole("heading", { name: "PocketMocap" }).waitFor();
+  expect(await page.getByText("No takes yet").isVisible(), "a fresh install shows no takes");
+  await shot(page, "0_home");
+
+  console.log("\n== yoga video: import → detect → solve ==");
+  await importAndProcess(page, fixtures.yoga, "yoga");
+  const yoga = await measureNewestTake(page);
+  console.log(`  ${JSON.stringify(Object.fromEntries(Object.entries(yoga).map(([k, v]) => [k, +v.toFixed?.(2) || v])))}`);
+  expect(yoga.rate > 0.95, `a person is found in almost every frame (${Math.round(yoga.rate * 100)}%)`);
+  expect(Math.abs(yoga.armElevL) < 25 && Math.abs(yoga.armElevR) < 25, "warrior pose: both arms held out level");
+  expect(yoga.handSpan > 1.2, `warrior pose: arms spread wide (${yoga.handSpan.toFixed(2)} m between hands)`);
+  expect(Math.max(yoga.kneeL, yoga.kneeR) > 50, `warrior pose: front knee clearly bent (${Math.max(yoga.kneeL, yoga.kneeR).toFixed(0)}°)`);
+
+  console.log("\n== export every format ==");
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByText("For game engines").waitFor();
+  await shot(page, "yoga_4_export");
+  const fbx = await download(page, "FBX — Unreal");
+  const parsed = readFBX(new Uint8Array(fbx.bytes));
+  const limbs = parsed.nodes.find((n) => n.name === "Objects").children.filter((o) => o.name === "Model" && o.props[2].v === "LimbNode");
+  expect(fbx.name.endsWith(".fbx") && limbs.length === 22, `FBX downloaded with 22 bones (${fbx.bytes.length} bytes)`);
+  const glb = await download(page, "glTF / GLB");
+  const report = await require("gltf-validator").validateBytes(new Uint8Array(glb.bytes));
+  expect(report.issues.numErrors === 0, `GLB passes the glTF validator (${glb.bytes.length} bytes)`);
+  const bvh = await download(page, "BVH motion capture");
+  expect(/Frames: \d+/.test(bvh.bytes.toString()) && bvh.bytes.toString().includes("ROOT Hips"), "BVH downloaded");
+  const gif = await download(page, "Animated GIF");
+  let gifFrames = 0;
+  try {
+    gifFrames = +execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", gif.path]).toString().trim();
+  } catch (e) {
+    console.log("  ffprobe:", e.message);
+  }
+  expect(gif.bytes.subarray(0, 6).toString() === "GIF89a" && gifFrames > 10, `GIF rendered and decodes (${(gif.bytes.length / 1024).toFixed(0)} KB, ${gifFrames} frames)`);
+  await page.locator(".seg button", { hasText: "Green screen" }).click();
+  const vid = await download(page, "Video of the animation");
+  let dur = 0;
+  try {
+    dur = +execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", vid.path]).toString().trim();
+  } catch (e) {
+    console.log("  ffprobe:", e.message);
+  }
+  expect(vid.bytes.length > 10000 && dur > 10, `video rendered (${vid.name}, ${(vid.bytes.length / 1024).toFixed(0)} KB, ${dur} frames)`);
+  if (SHOTS) execFileSync("cp", [gif.path, join(SHOTS, "export.gif")]);
+
+  console.log("\n== standing video ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.locator(".card.take").first().waitFor({ timeout: 10000 });
+  expect(await page.locator(".card.take").count() === 1, "the yoga take is listed on the home screen");
+  await importAndProcess(page, fixtures.standing, "standing");
+  const st = await measureNewestTake(page);
+  console.log(`  ${JSON.stringify(Object.fromEntries(Object.entries(st).map(([k, v]) => [k, +v.toFixed?.(2) || v])))}`);
+  expect(st.rate > 0.95, `a person is found in almost every frame (${Math.round(st.rate * 100)}%)`);
+  expect(st.kneeL < 25 && st.kneeR < 25, `standing: legs straight (knees ${st.kneeL.toFixed(0)}°, ${st.kneeR.toFixed(0)}°)`);
+  expect(st.armElevL < -30 && st.armElevR < -10, "standing: arms down, not raised");
+
+  console.log("\n== record with the (fake) camera ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.getByRole("button", { name: "● Record" }).click();
+  await page.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 20000 });
+  await page.getByRole("button", { name: /⏱/ }).click(); // 3 s → 10 s
+  await page.getByRole("button", { name: /⏱/ }).click(); // 10 s → off
+  await shot(page, "record_1_preview");
+  await page.locator(".shutter").click();
+  await page.waitForTimeout(2500);
+  await page.locator(".shutter").click();
+  await page.getByRole("button", { name: "Find the motion" }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => !document.querySelector("button.primary.big")?.disabled, null, { timeout: 30000 });
+  expect(true, "a recording goes straight to processing");
+  await page.getByRole("button", { name: "Find the motion" }).click();
+  await page.getByText("No person found").waitFor({ timeout: 120000 });
+  expect(true, "a video with nobody in it says so instead of making a broken take");
+  await shot(page, "record_2_no_person");
+
+  const real = errors.filter((e) => !/GPU|WebGL|gl_|swiftshader|GroupMarker|Automatic fallback/i.test(e));
+  if (real.length) console.log("  page errors:\n   " + real.slice(0, 10).join("\n   "));
+  expect(real.length === 0, "no errors in the page");
+  await browser.close();
+  server.close();
+  console.log(`\n${failures} failure(s)`);
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
