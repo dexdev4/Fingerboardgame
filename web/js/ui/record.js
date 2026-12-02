@@ -64,6 +64,9 @@ export function renderRecord(nav) {
     const hh = (overlay.height = overlay.clientHeight);
     const ctx = overlay.getContext("2d");
     ctx.clearRect(0, 0, w, hh);
+    // While recording, give the whole phone to the camera and encoder: running the detector
+    // here too drops camera frames, which makes the captured motion choppy.
+    if (recorder) return;
     try {
       const r = detector.detect(video, performance.now());
       hint.style.display = r ? "none" : "";

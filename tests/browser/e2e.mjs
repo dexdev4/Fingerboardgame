@@ -176,6 +176,51 @@ async function main() {
   expect(true, "a video with nobody in it says so instead of making a broken take");
   await shot(page, "record_2_no_person");
 
+  console.log("\n== record a person walking (fake camera plays a real video) ==");
+  // The person walks away from the camera, so their face is never clearly visible, and they are
+  // moving: the take must open in the editor and actually animate.
+  const browser2 = await playwright.chromium.launch({
+    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${fixtures.walkCamera}`,
+      "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  });
+  const ctx2 = await browser2.newContext({ viewport: { width: 412, height: 860 }, permissions: ["camera"] });
+  const p2 = await ctx2.newPage();
+  p2.on("pageerror", (e) => errors.push(String(e)));
+  p2.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await p2.goto(`http://localhost:${port}/`);
+  await p2.getByRole("button", { name: "● Record" }).click();
+  await p2.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 20000 });
+  await p2.getByRole("button", { name: /⏱/ }).click();
+  await p2.getByRole("button", { name: /⏱/ }).click();
+  await p2.waitForTimeout(1500);
+  await p2.locator(".shutter").click();
+  await p2.waitForTimeout(3500);
+  await p2.locator(".shutter").click();
+  await p2.getByRole("button", { name: "Find the motion" }).waitFor({ timeout: 20000 });
+  await p2.waitForFunction(() => !document.querySelector("button.primary.big")?.disabled, null, { timeout: 30000 });
+  await p2.getByRole("button", { name: "Find the motion" }).click();
+  await p2.getByRole("button", { name: "Export" }).waitFor({ timeout: 300000 });
+  await p2.waitForTimeout(1500);
+  await shot(p2, "walk_editor");
+  const walk = await p2.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings, detectionRate } = await import("/js/motion/take.js");
+    const take = await loadTake((await listTakes())[0].id);
+    const clip = solveWithSettings(take);
+    let maxTurn = 0; // how far the legs rotate away from their first pose over the take
+    const B = (await import("/js/motion/skeleton.js")).BONE_INDEX;
+    const { qangle } = await import("/js/motion/math.js");
+    for (const q of clip.local) for (const b of ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"]) maxTurn = Math.max(maxTurn, qangle(q[B[b]], clip.local[0][B[b]]));
+    return { rate: detectionRate(take), duration: take.duration, frames: clip.frameCount, legMotion: (maxTurn * 180) / Math.PI,
+      panel: document.querySelector(".panel")?.textContent.includes("couldn't be opened") };
+  });
+  console.log(`  ${JSON.stringify(walk)}`);
+  expect(!walk.panel && walk.frames > 30, `the recorded take opens in the editor (${walk.frames} frames)`);
+  expect(walk.rate > 0.8, `the walking person is found (${Math.round(walk.rate * 100)}% of frames)`);
+  expect(walk.duration > 2.5 && walk.duration < 5, `the recording is as long as it was recorded (${walk.duration.toFixed(1)} s for ~3.5 s)`);
+  expect(walk.legMotion > 15, `the legs animate (they swing up to ${walk.legMotion.toFixed(0)}°)`);
+  await browser2.close();
+
   const real = errors.filter((e) => !/GPU|WebGL|gl_|swiftshader|GroupMarker|Automatic fallback/i.test(e));
   if (real.length) console.log("  page errors:\n   " + real.slice(0, 10).join("\n   "));
   expect(real.length === 0, "no errors in the page");

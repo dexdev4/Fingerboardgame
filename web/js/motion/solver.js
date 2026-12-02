@@ -19,7 +19,7 @@ import {
   qfromUnitVectors, qmul, qnormalize, qpow, qrotate, qslerp, qtwist, scale, sub,
 } from "./math.js";
 import { fillGaps, smoothTrack } from "./filters.js";
-import { BONE_INDEX, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, endSitePosition, forwardKinematics } from "./skeleton.js";
+import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, endSitePosition, forwardKinematics } from "./skeleton.js";
 
 /** MediaPipe pose landmark indices. */
 export const LM = {
@@ -239,6 +239,11 @@ export function solveTake(take, opts = {}) {
   for (let k = 0; k < LANDMARK_COUNT; k++) {
     raw.push(frames.map((f) => (f.world && (!f.vis || f.vis[k] >= MIN_VISIBILITY) ? fromMediaPipe(f.world[k]) : null)));
   }
+  // A landmark that is never confidently seen (face turned away, feet out of frame) would leave
+  // a hole in every frame: use MediaPipe's best guess for it instead of nothing.
+  for (let k = 0; k < LANDMARK_COUNT; k++) {
+    if (raw[k].every((p) => !p)) raw[k] = frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null));
+  }
   if (opts.straighten !== false) straightenLimbs(frames, raw, take.aspect || 1);
   const tracks = [];
   let worstGap = 0;
@@ -254,7 +259,14 @@ export function solveTake(take, opts = {}) {
   const local = [];
   for (let f = 0; f < n; f++) {
     const P = tracks.map((t) => t[f]);
-    const q = solveFrame(P);
+    let q = null;
+    try {
+      if (P.every((p) => p && p.every(Number.isFinite))) q = solveFrame(P);
+    } catch {
+      q = null;
+    }
+    // Never leave a hole: an unsolvable frame holds the previous pose (or the rest pose).
+    if (!q || q.some((r) => !r.every(Number.isFinite))) q = f > 0 ? local[f - 1].map((r) => r.slice()) : BONE_NAMES.map(() => [0, 0, 0, 1]);
     if (f > 0) {
       for (let b = 0; b < q.length; b++) {
         const p = local[f - 1][b];

@@ -35,13 +35,39 @@ function once(el, ev) {
   });
 }
 
-/** Seek to t seconds and wait until that frame is ready to draw. */
+/**
+ * Seek to t seconds and wait until that frame is ready to draw.
+ * "seeked" alone isn't enough on some phones: with hardware video decoding the canvas can still
+ * get the previous frame. Where available, also wait for the new frame to be presented
+ * (requestVideoFrameCallback), with a short timeout in case the browser doesn't report it.
+ */
 export async function seek(video, t) {
   if (Math.abs(video.currentTime - t) < 1e-4 && video.readyState >= 2) return;
+  let presented = null;
+  let giveUp = () => {};
+  if (typeof video.requestVideoFrameCallback === "function") {
+    presented = new Promise((resolve) => {
+      const id = video.requestVideoFrameCallback(() => resolve(true));
+      giveUp = () => {
+        video.cancelVideoFrameCallback?.(id);
+        resolve(false);
+      };
+    });
+  }
   const done = once(video, "seeked");
   video.currentTime = t;
   await done;
+  if (presented) {
+    const timer = setTimeout(giveUp, 300);
+    if (await presented) seekStats.presented++;
+    else seekStats.timeouts++;
+    clearTimeout(timer);
+  }
+  if (video.readyState < 2) await once(video, "loadeddata");
 }
+
+/** For tests: how often a seeked frame was confirmed as presented vs. timed out. */
+export const seekStats = { presented: 0, timeouts: 0 };
 
 /**
  * Run `detect` on every frame of the video at `fps`.

@@ -168,6 +168,28 @@ test("frames without a detected person are bridged; nothing detected → empty c
   assert.equal(empty.frameCount, 0);
 });
 
+test("landmarks never seen clearly (face turned away, feet out of frame) still give a full clip", () => {
+  // Real recordings: someone walking away from the camera never shows their nose, and a framing
+  // that cuts the feet off never shows the ankles/heels/toes with confidence. This used to throw.
+  const poses = [];
+  for (let f = 0; f < 20; f++) {
+    const local = identityPose();
+    local[BONE_INDEX.LeftArm] = qfromAxisAngle([0, 0, 1], -0.8 * Math.sin(f / 3));
+    poses.push(local);
+  }
+  const take = syntheticTake(poses, poses.map(() => [0, 0.95, 0]));
+  const hidden = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 27, 28, 29, 30, 31, 32]; // face + feet
+  for (const fr of take.frames) for (const k of hidden) fr.vis[k] = 0.05;
+  take.frames[0] = { world: null, image: null, vis: null }; // stepping into view
+  take.frames[19] = { world: null, image: null, vis: null };
+  const clip = solveTake(take, { smoothing: 0.3 });
+  assert.equal(clip.frameCount, 20);
+  for (const q of clip.local.flat()) assert.ok(q.every(Number.isFinite), "every rotation is a number");
+  const arm = clip.local.map((q) => q[BONE_INDEX.LeftArm]);
+  const moved = Math.max(...arm.map((q) => qangle(q, arm[1])));
+  assert.ok(moved > 0.5, `the arm still animates (${(moved / DEG).toFixed(0)}°)`);
+});
+
 test("skeleton sanity: 22 bones, rest hips at 0.95 m, feet near the floor", () => {
   assert.equal(BONES.length, 22);
   const fk = forwardKinematics(identityPose(), [0, REST_HIPS_HEIGHT, 0]);

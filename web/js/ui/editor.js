@@ -167,6 +167,11 @@ export function renderEditor(nav, { id }) {
     resolve(false);
     buildPanel();
     raf = requestAnimationFrame(loop);
+  }).catch((e) => {
+    // Never leave a blank editor: say what happened.
+    console.error(e);
+    panel.replaceChildren(h("h2", {}, "This take couldn't be opened"),
+      h("p.dim.small", {}, `${e.message}. Try recording again with your whole body in view.`));
   });
 
   return {
