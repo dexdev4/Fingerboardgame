@@ -5,6 +5,7 @@ import { exportFBX } from "../export/fbx.js";
 import { exportGLB } from "../export/gltf.js";
 import { exportBVH } from "../export/bvh.js";
 import { safeName } from "../export/clip.js";
+import { describeEdit } from "../motion/prompt.js";
 import { renderGIF, renderVideo, SIZES, videoFormat } from "../export/video.js";
 import { BACKGROUNDS, VIEWS } from "../view/viewer.js";
 import { canShare, saveFile, shareFile } from "../platform/bridge.js";
@@ -76,6 +77,8 @@ export function renderExport(nav, { take, clip }) {
     h("div.bar", {}, h("button.icon", { onclick: () => nav.back() }, "←"), h("div.title", {}, `Export “${take.name}”`)),
     h("div.scroll", {},
       h("p.dim.small", {}, `${clip.frameCount} frames at ${clip.fps} fps · humanoid rig with 22 bones (Mixamo-style names: Hips, Spine, LeftArm…)`),
+      take.settings?.edits?.length ? h("p.small", { style: { color: "var(--ok)" } },
+        `Includes your tweaks: ${take.settings.edits.map(describeEdit).join(" · ")}`) : null,
       h("h2", {}, "For game engines and 3D apps"),
       card("FBX", "FBX — Unreal Engine & Unity", "Skeleton + animation (+ mannequin). Also Maya, 3ds Max, MotionBuilder, Blender.",
         async () => ({ name: `${base}.fbx`, mime: "application/octet-stream", data: exportFBX(clip, { name: take.name, mesh: withMesh }) }), meshToggle),

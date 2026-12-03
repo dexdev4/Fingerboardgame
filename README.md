@@ -4,6 +4,30 @@ Turn a phone video of a person into a 3D animation you can use in **Unreal Engin
 
 Record with the camera (or import a video), and the app finds the body in every frame and solves a 22‑bone humanoid skeleton. You can then trim, smooth and preview the take in 3D and export it. Everything runs **on the device**: no uploads and no account.
 
+## Tweak with words
+
+In the editor, type what you want changed and press **Apply**. For example:
+
+- "raise the arms 20 degrees and make it loop"
+- "slow it down by half, then mirror it"
+- "bend the knees a bit more, lean forward 10°, less jitter"
+- "exaggerate the movement", "tone down the arms by 30%"
+- "turn around", "look left", "stand up straighter"
+- "cut the first half second", "hold the last pose for 1 second"
+- "keep it in place" / "follow the movement", "undo", "reset"
+
+| Kind | Understands |
+|---|---|
+| Limbs | raise / lower / forward / back / spread / bring in (arms, forearms, hands, legs, knees, feet; left, right or both) |
+| Joints | bend or straighten elbows and knees ("fully" to lock them straight) |
+| Body | lean forward / back / left / right, straighter posture, turn the whole character, move it up or down (cm) |
+| Head | look up / down / left / right, tilt left / right |
+| Energy | exaggerate or tone down the whole body or one part, by a percentage |
+| Timing | speed (2x, half speed, 50% slower), reverse, seamless loop, trim the start or end, hold a pose |
+| Clean-up | smoother / less jitter / more detail, in place / follow movement |
+
+Each instruction becomes a tweak in a list under the prompt box, where you can remove it (✕) or undo it. Tweaks are applied in order on top of the capture, never changing the capture itself, and every export includes them. If something isn't understood, the app says so and changes nothing. The parser runs on the device, so it works offline and nothing you type leaves the phone.
+
 ## Exports
 
 | Format | For | Notes |
@@ -34,7 +58,7 @@ The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftS
 
 ```
 web/                 the app (plain ES modules, no build step)
-  js/motion/         skeleton, solver, filters, take model
+  js/motion/         skeleton, solver, filters, take model, prompt parser + tweaks
   js/export/         FBX, GLB, BVH, GIF, video writers + mannequin mesh
   js/pose/           MediaPipe detector
   js/capture/        camera recording, video frame stepping

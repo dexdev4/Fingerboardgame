@@ -115,10 +115,38 @@ async function main() {
   expect(yoga.handSpan > 1.2, `warrior pose: arms spread wide (${yoga.handSpan.toFixed(2)} m between hands)`);
   expect(Math.max(yoga.kneeL, yoga.kneeR) > 50, `warrior pose: front knee clearly bent (${Math.max(yoga.kneeL, yoga.kneeR).toFixed(0)}°)`);
 
+  console.log("\n== tweak with words ==");
+  const prompt = page.getByPlaceholder(/raise the arms/);
+  await prompt.fill("raise the arms 30 degrees and slow it down by half");
+  await prompt.press("Enter");
+  const reply = () => page.locator(".reply").textContent();
+  await page.waitForTimeout(800); // settings are saved shortly after a change
+  const r1 = await reply();
+  expect(/Raised both arms 30°/.test(r1) && /0\.5× speed/.test(r1), `the reply says what changed (“${r1}”)`);
+  const tw = await measureNewestTake(page);
+  expect(tw.frames === yoga.frames * 2 - 1, `half speed doubles the frames (${yoga.frames} → ${tw.frames})`);
+  expect(Math.abs(tw.armElevL - yoga.armElevL - 30) < 3 && Math.abs(tw.armElevR - yoga.armElevR - 30) < 3,
+    `both arms are raised 30° (${yoga.armElevL.toFixed(0)}° → ${tw.armElevL.toFixed(0)}°, ${yoga.armElevR.toFixed(0)}° → ${tw.armElevR.toFixed(0)}°)`);
+  expect(await page.locator(".tweak").count() === 2, "both tweaks are listed");
+  await page.locator(".tweak", { hasText: "speed" }).getByRole("button").click();
+  await page.waitForTimeout(800);
+  expect((await measureNewestTake(page)).frames === yoga.frames && await page.locator(".tweak").count() === 1, "✕ removes a tweak");
+  await prompt.fill("do a backflip");
+  await prompt.press("Enter");
+  expect(/Didn.t understand “do a backflip”/.test(await reply()) && await page.locator(".tweak").count() === 1, "an instruction it can't do is reported, nothing changes");
+  await page.locator(".chip", { hasText: "make it loop" }).click();
+  expect(await page.locator(".tweak").count() === 2, "a suggestion chip applies its tweak");
+  await shot(page, "yoga_3b_tweaks");
+  await prompt.fill("undo");
+  await prompt.press("Enter");
+  await page.waitForTimeout(800);
+  expect(await page.locator(".tweak").count() === 1 && /Undid/.test(await reply()), "undo takes back the last change");
+
   console.log("\n== export every format ==");
   await page.getByRole("button", { name: "Export" }).click();
   await page.getByText("For game engines").waitFor();
   await shot(page, "yoga_4_export");
+  expect(await page.getByText(/Includes your tweaks: Raised both arms 30°/).isVisible(), "the export screen lists the tweaks it includes");
   const fbx = await download(page, "FBX — Unreal");
   const parsed = readFBX(new Uint8Array(fbx.bytes));
   const limbs = parsed.nodes.find((n) => n.name === "Objects").children.filter((o) => o.name === "Model" && o.props[2].v === "LimbNode");

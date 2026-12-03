@@ -109,3 +109,16 @@ summary { cursor: pointer; color: var(--accent-2); }
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); background: #2b3142; color: var(--text);
   padding: 12px 18px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); opacity: 0; transition: all 0.25s; pointer-events: none; max-width: 90vw; z-index: 50; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Tweak with words */
+.prompt-row { display: flex; gap: 8px; }
+.prompt-row input { flex: 1; min-width: 0; }
+.reply { margin-top: 8px; color: var(--ok); white-space: pre-line; }
+.reply:empty { display: none; }
+.reply.warn { color: var(--accent); }
+.chips { display: flex; gap: 6px; margin: 10px -14px 6px; padding: 0 14px 4px; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: 0 0 auto; white-space: nowrap; padding: 6px 11px; border-radius: 999px; background: var(--panel-2); color: var(--text); font-weight: 500; font-size: 13px; border: 1px solid var(--line); }
+.tweaks .kv { margin-top: 8px; align-items: center; }
+.tweak { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+button.link { background: transparent; color: var(--accent-2); padding: 4px 8px; font-weight: 600; }

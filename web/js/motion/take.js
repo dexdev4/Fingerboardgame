@@ -6,6 +6,7 @@
 // packed into one Float32Array (NaN = no person detected in that frame) for compact saving.
 
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
+import { applyEdits } from "./edits.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
@@ -23,7 +24,7 @@ export function createTake({ name, fps, width, height, duration, frames }) {
     aspect: width && height ? width / height : 1,
     duration,
     frames,
-    settings: { ...DEFAULT_SETTINGS, end: frames.length },
+    settings: { ...DEFAULT_SETTINGS, end: frames.length, edits: [] },
   };
 }
 
@@ -68,10 +69,15 @@ export function unpackFrames(packed) {
   return frames;
 }
 
-/** Solve a take with its current settings (trim, smoothing, root motion). */
+/**
+ * Solve a take with its current settings (trim, smoothing, root motion), then apply the tweaks
+ * from the prompt box (settings.edits, see edits.js). clip.source[f] = frame of the trimmed video
+ * that clip frame f comes from (for the side-by-side preview).
+ */
 export function solveWithSettings(take) {
   const s = { ...DEFAULT_SETTINGS, ...take.settings };
-  return solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length });
+  const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length });
+  return applyEdits(clip, s.edits || []);
 }
 
 /** Share of frames where a person was found (0..1). */

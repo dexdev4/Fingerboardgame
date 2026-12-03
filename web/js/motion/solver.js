@@ -145,7 +145,7 @@ export function solveFrame(P) {
 }
 
 /** Height of the lowest point of the soles above the hips' level, from an FK pose (m). */
-function lowestSole(fk) {
+export function lowestSole(fk) {
   const pts = [];
   for (const side of ["Left", "Right"]) {
     pts.push(fk.pos[BONE_INDEX[`${side}Foot`]][1] - 0.05); // heel under the ankle

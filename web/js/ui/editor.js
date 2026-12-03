@@ -1,11 +1,13 @@
-// Editor: watch the animation on the 3D mannequin, compare with the source video, trim the
-// start/end, set smoothing and root motion, then export.
+// Editor: watch the animation on the 3D mannequin, compare with the source video, tweak it with
+// words ("raise the arms 20°, make it loop"), trim the start/end, set smoothing and root motion,
+// then export.
 
 import { h, segmented, toast } from "./dom.js";
 import { loadTake, saveTake } from "../store/takes_db.js";
 import { detectionRate, formatSeconds, solveWithSettings } from "../motion/take.js";
 import { Viewer } from "../view/viewer.js";
 import { drawLandmarks } from "../view/overlay.js";
+import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
 
 export function renderEditor(nav, { id }) {
   let take = null;
@@ -62,7 +64,7 @@ export function renderEditor(nav, { id }) {
     scrub.value = f;
     time.textContent = `${formatSeconds(f / clip.fps)} / ${formatSeconds((clip.frameCount - 1) / clip.fps)}`;
     if (pipVideo && pipVideo.readyState >= 1) {
-      const src = take.settings.start + f;
+      const src = Math.min(take.frames.length - 1, take.settings.start + Math.round(clip.source?.[f] ?? f));
       const t = src / take.fps;
       if (!playing || Math.abs(pipVideo.currentTime - t) > 0.25) pipVideo.currentTime = Math.min(t, pipVideo.duration || t);
       const fr = take.frames[src];
@@ -89,7 +91,92 @@ export function renderEditor(nav, { id }) {
     saveTimer = setTimeout(() => saveTake(take).catch((e) => console.error(e)), 400);
   }
 
+  // ---- tweak with words -----------------------------------------------------------------------
+  const history = []; // settings snapshots for Undo
+  const promptInput = h("input", { type: "text", maxLength: 300, enterKeyHint: "go", autocomplete: "off",
+    placeholder: "e.g. raise the arms 20° and make it loop", onkeydown: (e) => e.key === "Enter" && applyPrompt(promptInput.value) });
+  const reply = h("div.reply.small");
+  const tweakList = h("div.tweaks");
+  const promptBox = h("div.promptbox", {},
+    h("h2", {}, "Tweak with words"),
+    h("div.prompt-row", {}, promptInput, h("button.primary", { onclick: () => applyPrompt(promptInput.value) }, "Apply")),
+    reply,
+    tweakList,
+    h("div.chips", {}, ...EXAMPLES.map((ex) => h("button.chip", { onclick: () => applyPrompt(ex) }, ex))));
+
+  const snapshot = () => history.push(JSON.stringify(take.settings));
+  function say(text, warn = false) {
+    reply.textContent = text;
+    reply.classList.toggle("warn", warn);
+  }
+
+  function applyPrompt(text) {
+    if (!take || !text.trim()) return;
+    const r = parsePrompt(text);
+    const s = take.settings;
+    const done = [];
+    let changed = false;
+    if (r.action === "undo") {
+      if (history.length) {
+        take.settings = JSON.parse(history.pop());
+        done.push("Undid the last change");
+        changed = true;
+      } else done.push("Nothing to undo");
+    } else if (r.action === "reset") {
+      snapshot();
+      s.edits = [];
+      done.push("Removed all tweaks");
+      changed = true;
+    }
+    const st = r.settings;
+    if (r.ops.length || st.smoothing || st.root) {
+      if (r.action !== "reset") snapshot();
+      if (r.ops.length) s.edits = [...(s.edits || []), ...r.ops];
+      done.push(...r.ops.map(describeEdit));
+      if (st.smoothing) {
+        const v = st.smoothing.value ?? s.smoothing + st.smoothing.delta;
+        s.smoothing = Math.round(Math.max(0, Math.min(1, v)) * 20) / 20;
+        done.push(`Smoothing: ${smoothText(s.smoothing)}`);
+      }
+      if (st.root) {
+        s.root = st.root;
+        done.push(st.root === "track" ? "Movement: follows the person" : "Movement: in place");
+      }
+      changed = true;
+    }
+    let msg = done.length ? `✓ ${done.join(" · ")}` : "";
+    if (r.unknown.length) {
+      msg += `${msg ? "\n" : ""}Didn't understand “${r.unknown.join("”, “")}”. Try things like “${EXAMPLES[0]}”, “${EXAMPLES[2]}” or “${EXAMPLES[4]}”.`;
+    }
+    say(msg, r.unknown.length > 0 && !changed);
+    if (changed) {
+      promptInput.value = "";
+      resolve(true);
+      buildPanel();
+      persist();
+    }
+  }
+
+  function renderTweaks() {
+    const edits = take.settings.edits || [];
+    tweakList.replaceChildren(...(edits.length ? [
+      h("div.kv", {}, h("span", {}, `${edits.length} tweak${edits.length > 1 ? "s" : ""} · used in exports`),
+        h("span", { style: { whiteSpace: "nowrap" } }, history.length ? h("button.link", { onclick: () => applyPrompt("undo") }, "Undo") : null,
+          h("button.link", { onclick: () => applyPrompt("reset") }, "Clear"))),
+      ...edits.map((e, i) => h("div.tweak", {}, h("span", {}, describeEdit(e)),
+        h("button.link", { "aria-label": `Remove ${describeEdit(e)}`, onclick: () => {
+          snapshot();
+          take.settings.edits = edits.filter((_, j) => j !== i);
+          say(`Removed “${describeEdit(e)}”`);
+          resolve(true);
+          buildPanel();
+          persist();
+        } }, "✕"))),
+    ] : history.length ? [h("div.kv", {}, h("span", {}, "No tweaks"), h("button.link", { onclick: () => applyPrompt("undo") }, "Undo"))] : []));
+  }
+
   function buildPanel() {
+    renderTweaks();
     const s = take.settings;
     const n = take.frames.length;
     const startLabel = h("span");
@@ -125,6 +212,7 @@ export function renderEditor(nav, { id }) {
     labels();
     const rate = detectionRate(take);
     panel.replaceChildren(
+      promptBox,
       h("h2", {}, "Trim"),
       h("div.kv", {}, h("span", {}, "Start"), startLabel), startIn,
       h("div.kv", {}, h("span", {}, "End"), endLabel), endIn,
