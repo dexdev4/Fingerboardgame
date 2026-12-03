@@ -52,7 +52,9 @@ test("parser: everyday phrases become the right tweaks", () => {
   assert.equal(p("play it at 50% speed").ops[0].factor, 0.5);
 
   r = p("bend the left knee 25°, lean forward a bit, less jitter");
-  assert.deepEqual(r.ops[0], { type: "bend", bones: ["LeftLeg"], degrees: 25, label: "Bent the left knee 25° more" });
+  const { src, ...bend } = r.ops[0];
+  assert.equal(src.group, "knees");
+  assert.deepEqual(bend, { type: "bend", bones: ["LeftLeg"], degrees: 25, label: "Bent the left knee 25° more" });
   assert.equal(r.ops[1].type, "rotate");
   assert.equal(r.ops[1].degrees, 5); // "a bit" halves the default 10°
   assert.deepEqual(r.settings.smoothing, { delta: 0.2 });
@@ -209,4 +211,107 @@ test("edits chain, never change the input, and the edited clip exports", () => {
   assert.ok(exportFBX(e, { name: "edited" }).length > 1000);
   assert.ok(exportBVH(e).includes(`Frames: ${e.frameCount}`));
   assert.deepEqual(applyEdits(c, [{ type: "nonsense" }]).local, c.local, "unknown ops are ignored");
+});
+
+/** Run a conversation: each prompt sees the tweaks left by the ones before. */
+function chat(...prompts) {
+  let edits = [];
+  const replies = [];
+  for (const t of prompts) {
+    const r = parsePrompt(t, { edits, duration: 4 });
+    if (r.editsChanged) edits = r.edits;
+    replies.push(r);
+  }
+  return { edits, replies, last: replies.at(-1) };
+}
+const labels = (c) => c.edits.map((e) => e.label);
+
+test("parser follows the conversation: more, less, again, the other way, new amounts", () => {
+  assert.deepEqual(labels(chat("raise the left arm 20 degrees", "more")), ["Raised the left arm 30°"]);
+  assert.deepEqual(labels(chat("raise the left arm 20 degrees", "a bit less")), ["Raised the left arm 15°"]);
+  assert.deepEqual(labels(chat("raise the left arm 20 degrees", "a lot more")), ["Raised the left arm 40°"]);
+  assert.deepEqual(labels(chat("raise the arms 20°", "again")), ["Raised both arms 20°", "Raised both arms 20°"]);
+  let c = chat("raise the arms 20°", "no, the other way");
+  assert.equal(c.edits[0].dir, "down");
+  assert.deepEqual(labels(c), ["Lowered both arms 20°"]);
+  assert.deepEqual(labels(chat("bend the knees", "the opposite")), ["Straightened both knees by 15°"]);
+  assert.deepEqual(labels(chat("lean left", "the other way")), ["Leans right 10°"]);
+  assert.equal(chat("slow it down", "the other way").edits[0].factor, 1.25);
+  assert.deepEqual(labels(chat("raise the right arm", "make it 40")), ["Raised the right arm 40°"]);
+  assert.deepEqual(labels(chat("raise the right arm", "actually 25 degrees instead")), ["Raised the right arm 25°"]);
+  assert.equal(chat("make it 2x faster", "make it 3x").edits[0].factor, 3);
+  assert.equal(chat("hold the last pose", "2 seconds").edits[0].seconds, 2);
+  assert.match(chat("more").last.notes[0], /no tweak yet/);
+  assert.match(chat("mirror it", "more").last.notes[0], /no amount/);
+});
+
+test("parser follows the conversation: other side, other parts, pronouns", () => {
+  let c = chat("raise the left arm 20 degrees", "the other one too");
+  assert.deepEqual(c.edits.map((e) => e.bones.join()), ["LeftArm", "RightArm"]);
+  assert.equal(c.edits[1].degrees, 20);
+  c = chat("raise the left arm", "the other side instead");
+  assert.deepEqual(c.edits.map((e) => e.bones.join()), ["RightArm"]);
+  c = chat("raise the right arm 25°", "and the left leg");
+  assert.deepEqual([c.edits[1].bones, c.edits[1].degrees], [["LeftUpLeg"], 25]);
+  c = chat("bend the knees 20 degrees", "same for the elbows");
+  assert.deepEqual(c.edits[1].bones, ["LeftForeArm", "RightForeArm"]);
+  c = chat("exaggerate the arms by 50%", "the legs too");
+  assert.equal(c.edits[1].factor, 1.5);
+  assert.deepEqual(c.edits[1].bones, ["LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"]);
+  c = chat("raise the left arm", "now bend it");
+  assert.deepEqual(c.edits[1].bones, ["LeftForeArm"]);
+  c = chat("raise the arms, then bend them 30 degrees");
+  assert.deepEqual([c.edits[1].type, c.edits[1].degrees, c.edits[1].bones.length], ["bend", 30, 2]);
+});
+
+test("parser removes tweaks by name or position", () => {
+  assert.deepEqual(labels(chat("make it loop", "mirror it", "remove the loop")), ["Mirrored (left ↔ right)"]);
+  assert.deepEqual(labels(chat("make it loop", "dont loop")), []);
+  assert.deepEqual(labels(chat("mirror it", "undo the mirror")), []);
+  assert.deepEqual(labels(chat("slow it down", "raise the arms", "get rid of the speed change")), ["Raised both arms 15°"]);
+  assert.deepEqual(labels(chat("make it loop", "raise the arms", "bend the knees", "delete the second tweak")), ["Seamless loop (0.3 s blend)", "Bent both knees 15° more"]);
+  assert.deepEqual(labels(chat("raise the arms", "bend the knees", "remove the knee bend")), ["Raised both arms 15°"]);
+  assert.match(chat("remove the loop").last.notes[0], /no loop tweak/);
+  // Not removals: a new trim, and lowering the arms.
+  assert.equal(chat("cut the first 2 seconds").edits[0].type, "trim");
+  assert.equal(chat("raise the arms", "drop the arms").edits.length, 2);
+});
+
+test("parser understands complaints, moods, lengths, typos and polite wording", () => {
+  const p = (t, ctx) => parsePrompt(t, ctx);
+  assert.equal(p("the arms are too low").ops[0].dir, "up");
+  assert.equal(p("his left leg is way too high").ops[0].dir, "down");
+  assert.equal(p("the knees are too bent").ops[0].degrees, -15);
+  assert.equal(p("the head is too low").ops[0].degrees, -15); // looks up
+  assert.equal(p("its too fast").ops[0].factor, 0.75);
+  assert.equal(p("it's too slow").ops[0].factor, 1.25);
+  assert.deepEqual(p("too jittery").settings.smoothing, { delta: 0.2 });
+  assert.equal(p("the movement is too subtle").ops[0].factor, 1.3);
+  assert.equal(p("the hands are too far apart").ops[0].dir, "in");
+
+  const tired = p("make it look tired").ops;
+  assert.deepEqual(tired.map((o) => o.type), ["rotate", "rotate", "amplify", "speed"]);
+  assert.ok(tired.every((o) => o.label.startsWith("Tired: ") && o.mood === "Tired"));
+  assert.equal(p("walk like a zombie").ops[0].dir, "forward");
+  const c = chat("walk like a zombie", "too much");
+  assert.ok(c.edits.every((o) => o.mood === "Zombie") && c.edits[0].degrees === 35, "“too much” tones down the whole mood");
+  assert.deepEqual(labels(chat("make it look sad", "raise the arms", "remove the sad mood")), ["Raised both arms 15°"]);
+
+  assert.equal(p("make it 2 seconds long", { duration: 4 }).ops[0].factor, 2);
+  assert.equal(p("make it last 8 seconds", { duration: 4 }).ops[0].factor, 0.5);
+
+  assert.deepEqual(p("rasie the arsm 20 degres").ops.map((o) => [o.dir, o.degrees]), [["up", 20]]);
+  assert.equal(p("slwo it donw").ops[0].type, "speed");
+  assert.equal(p("bnd the knes").ops[0].type, "bend");
+  assert.equal(p("could you please mirorr it").ops[0].type, "mirror");
+  assert.equal(p("I'd like the arms to be raised a little").ops[0].degrees, 7.5);
+  assert.equal(p("crouch more").ops[0].type, "bend");
+  assert.equal(p("wider stance").ops[0].dir, "out");
+  assert.equal(p("speed it up").ops[0].factor, 1.25);
+  assert.deepEqual(p("all four limbs up 10 degrees").ops.map((o) => o.bones[0]), ["LeftArm", "LeftUpLeg"]);
+
+  // Help and hints instead of a dead end.
+  assert.match(p("help").notes[0], /own words/);
+  assert.match(p("the head").notes[0], /What should the head do/);
+  assert.match(p("rais the legs").ops[0]?.label || "", /Raised both legs/);
 });

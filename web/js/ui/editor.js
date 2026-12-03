@@ -95,7 +95,7 @@ export function renderEditor(nav, { id }) {
   // ---- tweak with words -----------------------------------------------------------------------
   const history = []; // settings snapshots for Undo
   const promptInput = h("input", { type: "text", maxLength: 300, enterKeyHint: "go", autocomplete: "off",
-    placeholder: "e.g. raise the arms 20° and make it loop", onkeydown: (e) => e.key === "Enter" && applyPrompt(promptInput.value) });
+    placeholder: "e.g. raise the arms 20°, then “more” or “the other way”", onkeydown: (e) => e.key === "Enter" && applyPrompt(promptInput.value) });
   const reply = h("div.reply.small");
   const tweakList = h("div.tweaks");
   const promptBox = h("div.promptbox", {},
@@ -113,8 +113,10 @@ export function renderEditor(nav, { id }) {
 
   function applyPrompt(text) {
     if (!take || !text.trim()) return;
-    const r = parsePrompt(text);
     const s = take.settings;
+    // The parser sees the tweaks already applied and the clip's length, so follow-ups like
+    // "more", "the other arm too", "remove the loop" or "make it 3 seconds long" work.
+    const r = parsePrompt(text, { edits: s.edits || [], duration: clip ? (clip.frameCount - 1) / clip.fps : 0 });
     const done = [];
     let changed = false;
     if (r.action === "undo") {
@@ -130,10 +132,10 @@ export function renderEditor(nav, { id }) {
       changed = true;
     }
     const st = r.settings;
-    if (r.ops.length || st.smoothing || st.root || st.visibleOnly !== undefined) {
+    if (r.editsChanged || st.smoothing || st.root || st.visibleOnly !== undefined) {
       if (r.action !== "reset") snapshot();
-      if (r.ops.length) s.edits = [...(s.edits || []), ...r.ops];
-      done.push(...r.ops.map(describeEdit));
+      if (r.editsChanged) s.edits = r.edits;
+      done.push(...r.done);
       if (st.smoothing) {
         const v = st.smoothing.value ?? s.smoothing + st.smoothing.delta;
         s.smoothing = Math.round(Math.max(0, Math.min(1, v)) * 20) / 20;
@@ -149,11 +151,12 @@ export function renderEditor(nav, { id }) {
       }
       changed = true;
     }
-    let msg = done.length ? `✓ ${done.join(" · ")}` : "";
-    if (r.unknown.length) {
-      msg += `${msg ? "\n" : ""}Didn't understand “${r.unknown.join("”, “")}”. Try things like “${EXAMPLES[0]}”, “${EXAMPLES[2]}” or “${EXAMPLES[4]}”.`;
-    }
-    say(msg, r.unknown.length > 0 && !changed);
+    const lines = [];
+    if (done.length) lines.push(`✓ ${done.join(" · ")}`);
+    if (r.unknown.length) lines.push(`Didn't understand “${r.unknown.join("”, “")}”.`);
+    lines.push(...r.notes);
+    if (r.unknown.length && !r.notes.length) lines.push(`Try things like “${EXAMPLES[0]}”, “the arms are too low” or “make it look tired”. Type “help” for more.`);
+    say(lines.join("\n"), r.unknown.length > 0 && !changed);
     if (changed) {
       promptInput.value = "";
       resolve(true);

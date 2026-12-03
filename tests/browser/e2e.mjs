@@ -142,6 +142,25 @@ async function main() {
   expect(/Didn.t understand “do a backflip”/.test(await reply()) && await page.locator(".tweak").count() === 1, "an instruction it can't do is reported, nothing changes");
   await page.locator(".chip", { hasText: "make it loop" }).click();
   expect(await page.locator(".tweak").count() === 2, "a suggestion chip applies its tweak");
+  // Follow-ups use the tweaks already applied as context.
+  await prompt.fill("actually, remove the loop");
+  await prompt.press("Enter");
+  await page.waitForTimeout(800);
+  expect(await page.locator(".tweak").count() === 1 && /Removed “Seamless loop/.test(await reply()), "“remove the loop” removes that tweak");
+  await prompt.fill("a lot more");
+  await prompt.press("Enter");
+  await page.waitForTimeout(800);
+  const more = await measureNewestTake(page);
+  expect(/More: Raised both arms 60°/.test(await reply()) && Math.abs(more.armElevL - yoga.armElevL - 60) < 4,
+    `“a lot more” doubles the last tweak (arms ${yoga.armElevL.toFixed(0)}° → ${more.armElevL.toFixed(0)}°)`);
+  await prompt.fill("hmm make it 30 degrees");
+  await prompt.press("Enter");
+  await page.waitForTimeout(400);
+  expect(/Changed: Raised both arms 30°/.test(await reply()) && await page.locator(".tweak").count() === 1, "“make it 30 degrees” changes the amount");
+  await prompt.fill("cn you plese make it loopp");
+  await prompt.press("Enter");
+  await page.waitForTimeout(400);
+  expect(await page.locator(".tweak").count() === 2, "typos and polite wording are understood");
   await shot(page, "yoga_3b_tweaks");
   await prompt.fill("undo");
   await prompt.press("Enter");
