@@ -1,10 +1,14 @@
-// 3D preview of a solved take: the mannequin (the same mesh the exporters write), skinned to
-// the rig, on a floor grid, with orbit/zoom by touch. Also used offscreen to render videos/GIFs.
+// 3D preview of a solved take: the mannequin (the same mesh the exporters write) or another
+// preview character (avatars.js), skinned to the rig, on a floor grid, with orbit/zoom by
+// touch. Also used offscreen to render videos/GIFs.
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { BONES, OFFSETS, PARENT_INDEX } from "../motion/skeleton.js";
 import { buildMannequin } from "../export/mannequin.js";
+import { AVATARS, buildAvatar } from "./avatars.js";
+
+export { AVATARS };
 
 export const BACKGROUNDS = {
   dark: { label: "Studio dark", color: 0x1b1f2a, grid: 0x39415a },
@@ -18,8 +22,8 @@ export const VIEWS = {
   side: { label: "Side", dir: [1, 0.12, 0] },
 };
 
-/** The rig + mannequin as three.js objects, posable from a clip frame. */
-export function buildFigure(color = 0xd98c40) {
+/** The mannequin as a mesh description (flat-shaded boxes, one bone each). */
+function mannequinMeshes(color) {
   const m = buildMannequin();
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
@@ -33,6 +37,11 @@ export function buildFigure(color = 0xd98c40) {
   geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(idx, 4));
   geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(wgt, 4));
   geo.setIndex(m.indices);
+  return [{ geometry: geo, material: new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.0, flatShading: true }) }];
+}
+
+/** The rig + a character (AVATARS key) as three.js objects, posable from a clip frame. */
+export function buildFigure(avatar = "mannequin", color = 0xd98c40) {
   const bones = BONES.map(([name], b) => {
     const bone = new THREE.Bone();
     bone.name = name;
@@ -40,13 +49,19 @@ export function buildFigure(color = 0xd98c40) {
     return bone;
   });
   bones.forEach((bone, b) => PARENT_INDEX[b] >= 0 && bones[PARENT_INDEX[b]].add(bone));
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.0, flatShading: true });
-  const mesh = new THREE.SkinnedMesh(geo, mat);
-  mesh.add(bones[0]);
-  mesh.bind(new THREE.Skeleton(bones));
-  mesh.frustumCulled = false;
+  const root = new THREE.Group();
+  root.add(bones[0]);
+  root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones); // inverse bind matrices from the rest pose
+  const parts = AVATARS[avatar] && avatar !== "mannequin" ? buildAvatar(avatar) : mannequinMeshes(color);
+  for (const { geometry, material } of parts) {
+    const mesh = new THREE.SkinnedMesh(geometry, material);
+    mesh.bind(skeleton, new THREE.Matrix4());
+    mesh.frustumCulled = false;
+    root.add(mesh);
+  }
   return {
-    mesh,
+    mesh: root,
     bones,
     pose(clip, f) {
       const q = clip.local[f];
@@ -54,12 +69,47 @@ export function buildFigure(color = 0xd98c40) {
       bones[0].position.fromArray(clip.root[f]);
     },
     hips: () => bones[0].position,
+    dispose() {
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.geometry.dispose();
+        for (const m of [o.material].flat()) {
+          for (const t of [m.map, m.gradientMap]) t?.dispose();
+          m.dispose();
+        }
+      });
+    },
   };
 }
 
-function addLights(scene) {
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.6));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+/** Image-based light from a simple soft-box room, so skin and cloth shade naturally. */
+function studioEnvironment(renderer) {
+  const room = new THREE.Scene();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 10), new THREE.MeshBasicMaterial({ color: 0x4a4d55, side: THREE.BackSide }));
+  box.position.y = 2;
+  room.add(box);
+  const panel = (w, h, pos, intensity) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(intensity, intensity, intensity), side: THREE.DoubleSide }));
+    m.position.set(...pos);
+    m.lookAt(0, 1, 0);
+    room.add(m);
+  };
+  panel(3, 2, [2.5, 3.5, 3], 6); // key
+  panel(3, 3, [-4, 2, 1], 2); // fill
+  panel(4, 1, [0, 3, -4.5], 4); // rim
+  panel(6, 6, [0, 4.9, 0], 1.5); // ceiling
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const env = pmrem.fromScene(room, 0.04).texture;
+  pmrem.dispose();
+  return env;
+}
+
+function addLights(scene, renderer) {
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  scene.environment = studioEnvironment(renderer);
+  scene.environmentIntensity = 0.6;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
   sun.position.set(2, 4, 3);
   scene.add(sun);
 }
@@ -82,7 +132,7 @@ function blobShadow() {
 
 /** Interactive viewer on a canvas element. */
 export class Viewer {
-  constructor(canvas, { background = "dark" } = {}) {
+  constructor(canvas, { background = "dark", avatar = "mannequin" } = {}) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -94,8 +144,9 @@ export class Viewer {
     this.controls.enableDamping = true;
     this.controls.minDistance = 1;
     this.controls.maxDistance = 12;
-    addLights(this.scene);
-    this.figure = buildFigure();
+    addLights(this.scene, this.renderer);
+    this.avatar = avatar;
+    this.figure = buildFigure(avatar);
     this.scene.add(this.figure.mesh);
     this.shadow = blobShadow();
     this.scene.add(this.shadow);
@@ -120,6 +171,17 @@ export class Viewer {
     if (this.grid) this.scene.remove(this.grid);
     this.grid = bg.grid === null ? null : new THREE.GridHelper(20, 40, bg.grid, bg.grid);
     if (this.grid) this.scene.add(this.grid);
+  }
+
+  /** Swap the character (an AVATARS key), keeping the current frame. */
+  setAvatar(key) {
+    if (key === this.avatar) return;
+    this.scene.remove(this.figure.mesh);
+    this.figure.dispose();
+    this.avatar = key;
+    this.figure = buildFigure(key);
+    this.scene.add(this.figure.mesh);
+    this.setFrame(this.frame);
   }
 
   setClip(clip) {
@@ -158,6 +220,8 @@ export class Viewer {
     cancelAnimationFrame(this._raf);
     this._ro.disconnect();
     this.controls.dispose();
+    this.figure.dispose();
+    this.scene.environment?.dispose();
     this.renderer.dispose();
   }
 }
@@ -166,7 +230,7 @@ export class Viewer {
  * Offscreen renderer for videos and GIFs: fixed camera angle, framing that fits the whole take.
  * Returns { canvas, renderFrame(f) }.
  */
-export function createStudio(clip, { width, height, background = "dark", view = "three", color } = {}) {
+export function createStudio(clip, { width, height, background = "dark", view = "three", color, avatar = "mannequin" } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -177,8 +241,8 @@ export function createStudio(clip, { width, height, background = "dark", view = 
   const bg = BACKGROUNDS[background] || BACKGROUNDS.dark;
   scene.background = new THREE.Color(bg.color);
   if (bg.grid !== null) scene.add(new THREE.GridHelper(20, 40, bg.grid, bg.grid));
-  addLights(scene);
-  const figure = buildFigure(color);
+  addLights(scene, renderer);
+  const figure = buildFigure(avatar, color);
   scene.add(figure.mesh);
   const shadow = blobShadow();
   if (background !== "green") scene.add(shadow);
@@ -198,6 +262,7 @@ export function createStudio(clip, { width, height, background = "dark", view = 
   camera.lookAt(center);
   return {
     canvas,
+    camera,
     renderFrame(f) {
       figure.pose(clip, f);
       const h = figure.hips();
@@ -205,6 +270,8 @@ export function createStudio(clip, { width, height, background = "dark", view = 
       renderer.render(scene, camera);
     },
     dispose() {
+      figure.dispose();
+      scene.environment?.dispose();
       renderer.dispose();
     },
   };

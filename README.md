@@ -10,6 +10,17 @@ A body part is animated only while the camera can actually see it. If your legs 
 
 A part that leaves the picture eases into a relaxed neutral pose (legs straight, arms at the sides, head level) and eases back when it returns. Brief dropouts under 0.4 s are bridged. The editor's **Body in view** section lists what was in view and what wasn't. **Guess them** switches back to the detector's guesses, as does typing "guess the hidden parts".
 
+## Try it on different characters
+
+The editor's 3D preview can show the animation on four characters. Tap the chips under the preview to switch:
+
+- **Mannequin**: the plain block figure that's included in FBX/GLB exports.
+- **Human**: a realistic adult in a T-shirt, jeans and sneakers, with skin, cloth and hair shading.
+- **Cat**: a cartoon tabby cat with a tail, whiskers, a scarf and shorts, cel-shaded with outlines.
+- **Anime**: an anime-style girl with big eyes, long hair, a blouse with a ribbon, a pleated skirt and knee socks, cel-shaded.
+
+They're all built in code on the same 22-bone skeleton, so they need no model downloads, and every take plays on any of them. The app remembers your pick, and the video/GIF export renders whichever character you choose. FBX/GLB/BVH files contain the skeleton (plus the optional mannequin) to retarget onto your own characters.
+
 ## Tweak with words
 
 In the editor, type what you want changed and press **Apply**. For example:
@@ -41,7 +52,7 @@ Each instruction becomes a tweak in a list under the prompt box, where you can r
 | **FBX** (binary 7.4) | Unreal, Unity, Maya, 3ds Max, MotionBuilder, Blender | Skeleton + animation + optional skinned mannequin (needed for Unreal's Skeletal Mesh import). Centimetres, Y‑up. |
 | **glTF / GLB** | Blender, Unity (glTFast), Unreal glTF importer, web viewers | Skinned mannequin + animation, metres. Passes the Khronos glTF validator. |
 | **BVH** | Blender, MotionBuilder, Cascadeur, iClone, retargeting tools | Centimetres, ZXY channels. |
-| **Video** (MP4/WebM) | Social posts, editing | The mannequin performing the take; dark, light or green‑screen background; portrait, square or landscape. |
+| **Video** (MP4/WebM) | Social posts, editing | The mannequin, human, cat or anime character performing the take; dark, light or green‑screen background; portrait, square or landscape. |
 | **GIF** | Chats, quick previews | 15 fps loop. |
 
 The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftShoulder, LeftArm, LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot, LeftToeBase, plus the matching Right bones). As a result, Unity's Humanoid rig maps them automatically, and Unreal's IK Retargeter can move the motion onto any character.
@@ -71,6 +82,7 @@ web/                 the app (plain ES modules, no build step)
   js/pose/           MediaPipe detector
   js/capture/        camera recording, video frame stepping
   js/ui/             screens: home, record, process, editor, export
+  js/view/           3D preview, offscreen video renderer, preview characters
   vendor/            three.js + MediaPipe + models (npm run vendor; not committed)
 android/             Java WebView shell + build.sh (no Gradle needed)
 tests/unit/          node --test: solver, filters, exporters (synthetic people)

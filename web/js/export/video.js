@@ -19,11 +19,11 @@ export function videoFormat() {
 
 /**
  * Render the clip to a video Blob in real time (MediaRecorder needs real-time frames).
- * opts: { size, background, view, onProgress(0..1), signal }
+ * opts: { size, background, view, avatar, onProgress(0..1), signal }
  */
 export async function renderVideo(clip, opts = {}) {
   const { width, height } = SIZES[opts.size] || SIZES.portrait;
-  const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view });
+  const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view, avatar: opts.avatar });
   const { mime } = videoFormat();
   const stream = studio.canvas.captureStream(0);
   const track = stream.getVideoTracks()[0];
@@ -55,13 +55,13 @@ export async function renderVideo(clip, opts = {}) {
 
 /**
  * Render the clip to an animated GIF (Uint8Array). GIFs get big fast, so: lower frame rate and
- * size. opts: { width, background, view, fps (default 15), onProgress, signal }
+ * size. opts: { width, background, view, avatar, fps (default 15), onProgress, signal }
  */
 export async function renderGIF(clip, opts = {}) {
   const width = opts.width || 360;
   const height = Math.round(width * (opts.portrait ? 16 / 9 : 1));
   const fps = Math.min(opts.fps || 15, clip.fps);
-  const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view });
+  const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view, avatar: opts.avatar });
   const ctx2d = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   ctx2d.canvas.width = width;
   ctx2d.canvas.height = height;

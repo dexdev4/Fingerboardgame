@@ -7,7 +7,8 @@ import { exportBVH } from "../export/bvh.js";
 import { safeName } from "../export/clip.js";
 import { describeEdit } from "../motion/prompt.js";
 import { renderGIF, renderVideo, SIZES, videoFormat } from "../export/video.js";
-import { BACKGROUNDS, VIEWS } from "../view/viewer.js";
+import { AVATARS, BACKGROUNDS, VIEWS } from "../view/viewer.js";
+import { getPref } from "./prefs.js";
 import { canShare, saveFile, shareFile } from "../platform/bridge.js";
 
 export function renderExport(nav, { take, clip }) {
@@ -16,6 +17,7 @@ export function renderExport(nav, { take, clip }) {
   let bg = "dark";
   let view = "three";
   let size = "portrait";
+  let avatar = AVATARS[getPref("avatar", "mannequin")] ? getPref("avatar", "mannequin") : "mannequin";
   let busy = false;
   const share = canShare();
   const vf = videoFormat();
@@ -66,6 +68,8 @@ export function renderExport(nav, { take, clip }) {
     h("input", { type: "checkbox", checked: true, onchange: (e) => (withMesh = e.target.checked) }), "Include the mannequin mesh (needed to import into Unreal as a Skeletal Mesh)");
 
   const looks = h("div", {},
+    h("label.field", {}, "Character"),
+    segmented(Object.entries(AVATARS).map(([k, v]) => [k, v.label]), avatar, (v) => (avatar = v)),
     h("label.field", {}, "Background"),
     segmented(Object.entries(BACKGROUNDS).map(([k, v]) => [k, v.label]), bg, (v) => (bg = v)),
     h("label.field", {}, "Camera"),
@@ -89,9 +93,9 @@ export function renderExport(nav, { take, clip }) {
       h("h2", {}, "For videos and posts"),
       looks,
       card(vf.ext.toUpperCase(), "Video of the animation", `The mannequin performing the take (${vf.ext.toUpperCase()}, real time to render). Green screen is ready for compositing.`,
-        async (onProgress) => ({ name: `${base}.${vf.ext}`, mime: vf.mime.split(";")[0], data: await renderVideo(clip, { size, background: bg, view, onProgress }) }), sizes),
+        async (onProgress) => ({ name: `${base}.${vf.ext}`, mime: vf.mime.split(";")[0], data: await renderVideo(clip, { size, background: bg, view, avatar, onProgress }) }), sizes),
       card("GIF", "Animated GIF", "Small looping clip for chats and social posts (15 fps).",
-        async (onProgress) => ({ name: `${base}.gif`, mime: "image/gif", data: await renderGIF(clip, { width: 360, portrait: size === "portrait", background: bg, view, onProgress }) })),
+        async (onProgress) => ({ name: `${base}.gif`, mime: "image/gif", data: await renderGIF(clip, { width: 360, portrait: size === "portrait", background: bg, view, avatar, onProgress }) })),
       h("h2", {}, "Using the files"),
       h("details.card", {}, h("summary", {}, "Unreal Engine"),
         h("ol.dim.small", {},

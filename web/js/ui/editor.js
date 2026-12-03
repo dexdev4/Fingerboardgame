@@ -1,11 +1,12 @@
-// Editor: watch the animation on the 3D mannequin, compare with the source video, tweak it with
+// Editor: watch the animation on the 3D mannequin (or a human, cat or anime character), compare with the source video, tweak it with
 // words ("raise the arms 20°, make it loop"), trim the start/end, set smoothing and root motion,
 // then export.
 
 import { h, segmented, toast } from "./dom.js";
 import { loadTake, saveTake } from "../store/takes_db.js";
 import { detectionRate, formatSeconds, solveWithSettings } from "../motion/take.js";
-import { Viewer } from "../view/viewer.js";
+import { AVATARS, Viewer } from "../view/viewer.js";
+import { getPref, setPref } from "./prefs.js";
 import { drawLandmarks } from "../view/overlay.js";
 import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
 
@@ -285,7 +286,22 @@ export function renderEditor(nav, { id }) {
     }
     take = t;
     nameInput.value = t.name;
-    viewer = new Viewer(canvas);
+    let avatar = getPref("avatar", "mannequin");
+    if (!AVATARS[avatar]) avatar = "mannequin";
+    viewer = new Viewer(canvas, { avatar });
+    const pick = h("div.avatar-pick", { role: "group", "aria-label": "Character" });
+    const renderPick = () => pick.replaceChildren(...Object.entries(AVATARS).map(([k, v]) => h(`button.chip${k === avatar ? ".on" : ""}`, {
+      type: "button",
+      "aria-pressed": String(k === avatar),
+      onclick: () => {
+        avatar = k;
+        setPref("avatar", k);
+        viewer.setAvatar(k);
+        renderPick();
+      },
+    }, v.label)));
+    renderPick();
+    viewerBox.append(pick);
     if (t.video) {
       pipVideo = h("video", { muted: true, playsInline: true, src: URL.createObjectURL(t.video) });
       pipCanvas = h("canvas");

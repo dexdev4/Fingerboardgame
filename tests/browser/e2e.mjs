@@ -28,6 +28,12 @@ const expect = (ok, what) => {
   if (!ok) failures++;
 };
 
+/** Pause or resume the editor's playback (the ⏸/▶ button). */
+async function setPlay(page, on) {
+  const btn = page.locator(".transport button.icon");
+  if (((await btn.textContent()) === "⏸") !== on) await btn.click();
+}
+
 async function shot(page, name) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }
@@ -142,9 +148,28 @@ async function main() {
   await page.waitForTimeout(800);
   expect(await page.locator(".tweak").count() === 1 && /Undid/.test(await reply()), "undo takes back the last change");
 
+  console.log("\n== preview characters ==");
+  await page.locator(".pip").evaluate((el) => el.remove()).catch(() => {});
+  await setPlay(page, false);
+  const looks = {};
+  for (const name of ["Human", "Cat", "Anime", "Mannequin"]) {
+    const t0 = Date.now();
+    await page.locator(".avatar-pick button", { hasText: name }).click();
+    await page.waitForTimeout(400);
+    looks[name] = await page.locator(".viewer canvas").screenshot();
+    console.log(`  ${name}: switched in ${Date.now() - t0} ms`);
+    await shot(page, `avatar_${name.toLowerCase()}`);
+  }
+  const distinct = new Set(Object.values(looks).map((b) => b.toString("base64"))).size;
+  expect(distinct === 4, `each character looks different in the preview (${distinct} of 4)`);
+  await page.locator(".avatar-pick button", { hasText: "Cat" }).click();
+  expect(await page.locator(".avatar-pick button.on").textContent() === "Cat", "the chosen character is highlighted");
+  await setPlay(page, true);
+
   console.log("\n== export every format ==");
   await page.getByRole("button", { name: "Export" }).click();
   await page.getByText("For game engines").waitFor();
+  expect(await page.locator(".seg button.on", { hasText: "Cat" }).count() === 1, "video/GIF export uses the character picked in the editor");
   await shot(page, "yoga_4_export");
   expect(await page.getByText(/Includes your tweaks: Raised both arms 30°/).isVisible(), "the export screen lists the tweaks it includes");
   const fbx = await download(page, "FBX — Unreal");
