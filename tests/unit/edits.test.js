@@ -71,6 +71,10 @@ test("parser: everyday phrases become the right tweaks", () => {
   assert.equal(p("keep it in place").settings.root, "inplace");
   assert.equal(p("follow the movement").settings.root, "track");
   assert.deepEqual(p("no smoothing").settings.smoothing, { value: 0 });
+  assert.equal(p("guess the hidden parts").settings.visibleOnly, false);
+  assert.equal(p("animate the legs even though they're cut off").settings.visibleOnly, false);
+  assert.equal(p("only animate what you can see").settings.visibleOnly, true);
+  assert.equal(p("dont guess").settings.visibleOnly, true);
   assert.equal(p("undo").action, "undo");
   assert.equal(p("reset everything").action, "reset");
   assert.deepEqual(p("do a backflip").unknown, ["do a backflip"]);

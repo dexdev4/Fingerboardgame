@@ -152,6 +152,12 @@ function parseOne(c) {
   }
 
   // Settings
+  if (/\b(dont guess|do not guess|no guessing|only (animate|move|show) what|keep (the )?(hidden|unseen|missing|invisible|offscreen) (parts |limbs |bits )?still|freeze (the )?(hidden|unseen|missing) (parts|limbs))\b/.test(c)) {
+    return [{ setting: { visibleOnly: true } }];
+  }
+  if (/\b(guess|estimate|fill in|make up|invent|animate)\b.*\b(hidden|unseen|missing|invisible|offscreen|out of (view|frame)|cut off)\b/.test(c)) {
+    return [{ setting: { visibleOnly: false } }];
+  }
   if (/\b(no smoothing|raw|unsmoothed|turn off (the )?smoothing|without smoothing)\b/.test(c)) return [{ setting: { smoothing: { value: 0 } } }];
   if (/\b(max(imum)? smoothing|smoothest|as smooth as possible)\b/.test(c)) return [{ setting: { smoothing: { value: 1 } } }];
   if (/\b(less smooth(ing)?|more detail(ed)?|sharper|crisper|snappier|keep (the |more )?detail|less smoothed)\b/.test(c)) return [{ setting: { smoothing: { delta: -0.2 * k } } }];
@@ -280,7 +286,7 @@ function parseOne(c) {
 
 /**
  * Parse a prompt into tweaks.
- * @returns {{ ops: object[], settings: { smoothing?: {value?, delta?}, root? }, action: null|"undo"|"reset", unknown: string[] }}
+ * @returns {{ ops: object[], settings: { smoothing?: {value?, delta?}, root?, visibleOnly? }, action: null|"undo"|"reset", unknown: string[] }}
  */
 export function parsePrompt(text) {
   const t = clean(text);
@@ -318,6 +324,7 @@ export function parsePrompt(text) {
       if (r.op) out.ops.push(r.op);
       if (r.action) out.action = r.action;
       if (r.setting?.root) out.settings.root = r.setting.root;
+      if (r.setting?.visibleOnly !== undefined) out.settings.visibleOnly = r.setting.visibleOnly;
       if (r.setting?.smoothing) {
         const s = r.setting.smoothing;
         const prev = out.settings.smoothing;

@@ -13,13 +13,18 @@
 //    reliable plane). The lower bone then bends about that hinge to point at the end joint.
 //  - Hands: wrist→knuckles direction and the index→pinky line; half the twist goes to the forearm.
 //  - Feet: heel→toe and heel→ankle.
+//
+// Only what the camera sees is animated (opts.visibleOnly, on by default): a body part whose
+// landmarks are out of frame or not confidently visible holds a relaxed neutral pose (legs
+// straight, arms resting at the sides, head level) instead of following MediaPipe's guess.
+// Short dropouts are bridged, and parts ease in and out of view rather than snapping.
 
 import {
   add, angle, cross, dot, length, mid, normalize, qconj, qfromAxes, qfromAxisAngle,
   qfromUnitVectors, qmul, qnormalize, qpow, qrotate, qslerp, qtwist, scale, sub,
 } from "./math.js";
 import { fillGaps, smoothTrack } from "./filters.js";
-import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, endSitePosition, forwardKinematics } from "./skeleton.js";
+import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, REST_POSITIONS, endSitePosition, forwardKinematics } from "./skeleton.js";
 
 /** MediaPipe pose landmark indices. */
 export const LM = {
@@ -234,10 +239,10 @@ export function solveTake(take, opts = {}) {
   const n = frames.length;
   if (n === 0) return { fps: take.fps, frameCount: 0, local: [], root: [], stats: { detected: 0 } };
 
-  // 1. One track per landmark, in rig coordinates, missing where not visible enough.
+  // 1. One track per landmark, in rig coordinates, missing where not seen (see landmarkSeen).
   const raw = [];
   for (let k = 0; k < LANDMARK_COUNT; k++) {
-    raw.push(frames.map((f) => (f.world && (!f.vis || f.vis[k] >= MIN_VISIBILITY) ? fromMediaPipe(f.world[k]) : null)));
+    raw.push(frames.map((f) => (landmarkSeen(f, k) ? fromMediaPipe(f.world[k]) : null)));
   }
   // A landmark that is never confidently seen (face turned away, feet out of frame) would leave
   // a hole in every frame: use MediaPipe's best guess for it instead of nothing.
@@ -276,23 +281,43 @@ export function solveTake(take, opts = {}) {
     local.push(q);
   }
 
-  // 3. Root (Hips) position.
+  // 3. Parts out of view hold a neutral pose (blended in and out over a few frames).
+  const parts = partVisibility(frames, take.fps);
+  if (opts.visibleOnly !== false) applyVisibility(local, parts);
+
+  // 4. Root (Hips) position.
   const soles = local.map((q) => lowestSole(forwardKinematics(q, [0, REST_HIPS_HEIGHT, 0])));
   const root = [];
   if (rootMode === "track") {
-    // Follow the hips across the image. Image units → metres using the leg length (hip→ankle)
-    // seen in the image versus the rig's leg (so a smaller or larger person maps onto the rig).
+    // Follow the hips across the image (the shoulders when the hips are out of view). Image
+    // units → metres from a body length seen in the image versus the same length on the rig
+    // (legs when visible, else the torso, else the shoulder width), so any size of person fits.
     const aspect = take.aspect || 1;
-    const hipImg = frames.map((f) => (f.image ? [(f.image[LM.LEFT_HIP][0] + f.image[LM.RIGHT_HIP][0]) / 2 * aspect,
-      (f.image[LM.LEFT_HIP][1] + f.image[LM.RIGHT_HIP][1]) / 2, 0] : null));
-    const legImg = frames.map((f) => {
-      if (!f.image) return NaN;
-      const leg = (h, a) => Math.hypot((f.image[h][0] - f.image[a][0]) * aspect, f.image[h][1] - f.image[a][1]);
-      return (leg(LM.LEFT_HIP, LM.LEFT_ANKLE) + leg(LM.RIGHT_HIP, LM.RIGHT_ANKLE)) / 2;
-    });
-    const rigLeg = 0.43 + 0.42 + 0.05;
-    const metresPerUnit = rigLeg / (median(legImg) || 1);
-    const hips = smoothTrack(fillGaps(hipImg).track, take.fps, Math.max(smoothing, 0.3));
+    const img = (f, k) => [f.image[k][0] * aspect, f.image[k][1]];
+    const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const seenAll = (ks) => frames.map((f) => !!f.image && ks.every((k) => landmarkSeen(f, k)));
+    const share = (ok) => ok.filter(Boolean).length / n;
+    const hipsOK = seenAll([LM.LEFT_HIP, LM.RIGHT_HIP]);
+    const legsOK = seenAll([LM.LEFT_HIP, LM.RIGHT_HIP, LM.LEFT_ANKLE, LM.RIGHT_ANKLE]);
+    const torsoOK = seenAll([LM.LEFT_HIP, LM.RIGHT_HIP, LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER]);
+    const anchor = share(hipsOK) >= 0.5 ? [LM.LEFT_HIP, LM.RIGHT_HIP] : [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER];
+    const anchorImg = frames.map((f) => (f.image ? [...mid(img(f, anchor[0]), img(f, anchor[1])), 0] : null));
+    const R = REST_POSITIONS;
+    const B = BONE_INDEX;
+    let measure;
+    let rigLength;
+    if (share(legsOK) >= 0.5) {
+      measure = frames.map((f, i) => (legsOK[i] ? (d2(img(f, LM.LEFT_HIP), img(f, LM.LEFT_ANKLE)) + d2(img(f, LM.RIGHT_HIP), img(f, LM.RIGHT_ANKLE))) / 2 : NaN));
+      rigLength = R[B.LeftUpLeg][1] - R[B.LeftFoot][1];
+    } else if (share(torsoOK) >= 0.5) {
+      measure = frames.map((f, i) => (torsoOK[i] ? d2(mid(img(f, LM.LEFT_HIP), img(f, LM.RIGHT_HIP)), mid(img(f, LM.LEFT_SHOULDER), img(f, LM.RIGHT_SHOULDER))) : NaN));
+      rigLength = R[B.LeftArm][1] - R[B.LeftUpLeg][1];
+    } else {
+      measure = frames.map((f) => (f.image ? d2(img(f, LM.LEFT_SHOULDER), img(f, LM.RIGHT_SHOULDER)) : NaN));
+      rigLength = R[B.LeftArm][0] - R[B.RightArm][0];
+    }
+    const metresPerUnit = rigLength / (median(measure) || 1);
+    const hips = smoothTrack(fillGaps(anchorImg).track, take.fps, Math.max(smoothing, 0.3));
     const v = hips.map((h) => -(h[1] - hips[0][1]) * metresPerUnit);
     const ground = percentile(soles.map((s, f) => s + v[f]), 0.1);
     for (let f = 0; f < n; f++) root.push([(hips[f][0] - hips[0][0]) * metresPerUnit, REST_HIPS_HEIGHT + v[f] - ground, 0]);
@@ -301,7 +326,129 @@ export function solveTake(take, opts = {}) {
     for (let f = 0; f < n; f++) root.push([0, REST_HIPS_HEIGHT - soles[f], 0]);
   }
 
-  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap } };
+  const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
+  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen } };
+}
+
+// ---- what the camera sees ------------------------------------------------------------------
+
+/** How far outside the picture (fraction of its size) a landmark may sit and still count as seen. */
+const IN_FRAME_MARGIN = 0.02;
+
+/** Is landmark k seen in this frame: detected, confident, and inside the picture? */
+export function landmarkSeen(frame, k) {
+  if (!frame.world) return false;
+  if (frame.vis && !(frame.vis[k] >= MIN_VISIBILITY)) return false;
+  const p = frame.image?.[k];
+  if (!p) return true;
+  return p[0] >= -IN_FRAME_MARGIN && p[0] <= 1 + IN_FRAME_MARGIN && p[1] >= -IN_FRAME_MARGIN && p[1] <= 1 + IN_FRAME_MARGIN;
+}
+
+const DEG = Math.PI / 180;
+/** Pose for a part the camera can't see: standing relaxed, arms resting at the sides. */
+const NEUTRAL = (() => {
+  const q = BONE_NAMES.map(() => [0, 0, 0, 1]);
+  q[BONE_INDEX.LeftArm] = qfromAxisAngle([0, 0, 1], -75 * DEG);
+  q[BONE_INDEX.RightArm] = qfromAxisAngle([0, 0, 1], 75 * DEG);
+  q[BONE_INDEX.LeftForeArm] = qfromAxisAngle([0, -1, 0], 10 * DEG);
+  q[BONE_INDEX.RightForeArm] = qfromAxisAngle([0, 1, 0], 10 * DEG);
+  return q;
+})();
+export { NEUTRAL as NEUTRAL_POSE };
+
+/** Body parts, the bones each drives, and what must be seen for it to be animated. */
+const PARTS = (() => {
+  const seen = (f, ...ks) => ks.every((k) => landmarkSeen(f, k));
+  const any = (f, ...ks) => ks.some((k) => landmarkSeen(f, k));
+  const parts = {
+    head: { bones: ["Neck", "Head"], need: (f) => [LM.NOSE, LM.LEFT_EAR, LM.RIGHT_EAR].filter((k) => landmarkSeen(f, k)).length >= 2 },
+    chest: { bones: ["Spine", "Spine1", "Spine2"], need: (f) => seen(f, LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER) },
+    hips: { bones: [], need: (f) => seen(f, LM.LEFT_HIP, LM.RIGHT_HIP) },
+  };
+  for (const [S, s] of [["Left", "LEFT"], ["Right", "RIGHT"]]) {
+    const L = (name) => LM[`${s}_${name}`];
+    parts[`${S}UpperArm`] = { bones: [`${S}Arm`], need: (f) => seen(f, L("SHOULDER"), L("ELBOW")) };
+    parts[`${S}Forearm`] = { bones: [`${S}ForeArm`], need: (f) => seen(f, L("SHOULDER"), L("ELBOW"), L("WRIST")) };
+    parts[`${S}Hand`] = { bones: [`${S}Hand`], need: (f) => seen(f, L("ELBOW"), L("WRIST")) && any(f, L("INDEX"), L("PINKY")) };
+    parts[`${S}Thigh`] = { bones: [`${S}UpLeg`], need: (f) => seen(f, L("HIP"), L("KNEE")) };
+    parts[`${S}Shin`] = { bones: [`${S}Leg`], need: (f) => seen(f, L("HIP"), L("KNEE"), L("ANKLE")) };
+    parts[`${S}Foot`] = { bones: [`${S}Foot`, `${S}ToeBase`], need: (f) => seen(f, L("KNEE"), L("ANKLE")) && any(f, L("HEEL"), L("FOOT_INDEX")) };
+  }
+  return parts;
+})();
+
+/** Parts reported to the user (stats.seen): label key → part. */
+const SUMMARY = [["head", "head"], ["torso", "chest"], ["hips", "hips"], ["leftArm", "LeftUpperArm"], ["rightArm", "RightUpperArm"],
+  ["leftHand", "LeftHand"], ["rightHand", "RightHand"], ["leftLeg", "LeftThigh"], ["rightLeg", "RightThigh"], ["leftFoot", "LeftFoot"], ["rightFoot", "RightFoot"]];
+
+/**
+ * Per part: a weight per frame (1 = seen and animated, 0 = out of view, neutral) and the share of
+ * frames it was seen in. Frames with nobody detected follow their neighbours; gaps up to 0.4 s
+ * count as seen (the landmarks are bridged there); changes ease over ~0.25 s.
+ */
+export function partVisibility(frames, fps) {
+  const n = frames.length;
+  const maxGap = Math.max(1, Math.round(0.4 * fps));
+  const ease = Math.max(1, Math.round(0.12 * fps));
+  const out = {};
+  for (const [name, part] of Object.entries(PARTS)) {
+    const state = frames.map((f) => (f.world ? part.need(f) : null));
+    const share = state.filter((v) => v === true).length / Math.max(1, state.filter((v) => v !== null).length);
+    // Frames without a detection take the state around them.
+    for (let i = 0; i < n; i++) {
+      if (state[i] !== null) continue;
+      let a = i - 1;
+      while (a >= 0 && state[a] === null) a--;
+      let b = i + 1;
+      while (b < n && state[b] === null) b++;
+      const prev = a >= 0 ? state[a] : null;
+      const next = b < n ? state[b] : null;
+      state[i] = prev === null ? next === true : next === null ? prev === true : prev && next;
+    }
+    // Short unseen stretches are bridged.
+    const seen = state.slice();
+    for (let i = 0; i < n;) {
+      if (seen[i]) { i++; continue; }
+      let j = i;
+      while (j < n && !seen[j]) j++;
+      if (j - i <= maxGap && (i > 0 || j < n)) for (let k = i; k < j; k++) seen[k] = true;
+      i = j;
+    }
+    // Ease in/out: average over a short window.
+    const w = seen.map((_, i) => {
+      let sum = 0;
+      let cnt = 0;
+      for (let k = Math.max(0, i - ease); k <= Math.min(n - 1, i + ease); k++, cnt++) sum += seen[k] ? 1 : 0;
+      const t = sum / cnt;
+      return t * t * (3 - 2 * t);
+    });
+    out[name] = { weight: w, share };
+  }
+  return out;
+}
+
+/** Blend out the parts the camera doesn't see (in place on `local`). */
+function applyVisibility(local, parts) {
+  const B = BONE_INDEX;
+  const spine = [B.Spine, B.Spine1, B.Spine2];
+  for (let f = 0; f < local.length; f++) {
+    const q = local[f];
+    // Hips out of view (upper-body shot): keep the torso's facing, but upright.
+    const wh = parts.hips.weight[f];
+    if (wh < 1) {
+      const chestW = qmul(qmul(qmul(q[B.Hips], q[B.Spine]), q[B.Spine1]), q[B.Spine2]);
+      const fwd = qrotate(chestW, [0, 0, 1]);
+      const hipsAlt = qfromAxisAngle([0, 1, 0], Math.atan2(fwd[0], fwd[2]));
+      const third = qpow(qmul(qconj(hipsAlt), chestW), 1 / 3);
+      q[B.Hips] = qslerp(hipsAlt, q[B.Hips], wh);
+      for (const b of spine) q[b] = qslerp(third, q[b], wh);
+    }
+    for (const [name, part] of Object.entries(PARTS)) {
+      const w = parts[name].weight[f];
+      if (w >= 1) continue;
+      for (const bone of part.bones) q[B[bone]] = qslerp(NEUTRAL[B[bone]], q[B[bone]], w);
+    }
+  }
 }
 
 /** World joint positions for a solved frame (for drawing and tests). */

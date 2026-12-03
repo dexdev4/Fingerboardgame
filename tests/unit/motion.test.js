@@ -149,7 +149,7 @@ test("tracked root follows sideways movement and jumps", () => {
     const jump = f >= 40 && f < 50 ? Math.sin(((f - 40) / 10) * Math.PI) * 0.3 : 0;
     roots.push([f * 0.02, 0.95 + jump, 0]); // walks 1.2 m to its left (+X), then jumps 30 cm
   }
-  const clip = solveTake(syntheticTake(poses, roots), { smoothing: 0, root: "track" });
+  const clip = solveTake(syntheticTake(poses, roots, 16 / 9), { smoothing: 0, root: "track" });
   const dx = clip.root[59][0] - clip.root[0][0];
   assert.ok(Math.abs(dx - 1.18) < 0.06, `moved ${dx.toFixed(3)} m (want 1.18)`);
   const peak = Math.max(...clip.root.slice(40, 50).map((r) => r[1]));

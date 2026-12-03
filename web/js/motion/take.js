@@ -10,7 +10,7 @@ import { applyEdits } from "./edits.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
-export const DEFAULT_SETTINGS = Object.freeze({ smoothing: 0.5, root: "inplace", start: 0, end: null });
+export const DEFAULT_SETTINGS = Object.freeze({ smoothing: 0.5, root: "inplace", start: 0, end: null, visibleOnly: true });
 
 /** A new take from detection results. */
 export function createTake({ name, fps, width, height, duration, frames }) {
@@ -76,7 +76,7 @@ export function unpackFrames(packed) {
  */
 export function solveWithSettings(take) {
   const s = { ...DEFAULT_SETTINGS, ...take.settings };
-  const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length });
+  const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly });
   return applyEdits(clip, s.edits || []);
 }
 

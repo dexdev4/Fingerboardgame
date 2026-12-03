@@ -4,6 +4,12 @@ Turn a phone video of a person into a 3D animation you can use in **Unreal Engin
 
 Record with the camera (or import a video), and the app finds the body in every frame and solves a 22‑bone humanoid skeleton. You can then trim, smooth and preview the take in 3D and export it. Everything runs **on the device**: no uploads and no account.
 
+## Only what the camera sees
+
+A body part is animated only while the camera can actually see it. If your legs are out of frame, the legs stay standing straight instead of following the detector's guess. The same goes for arms, hands, feet and the head (when you face away). In an upper-body shot, the torso keeps its facing but stays upright.
+
+A part that leaves the picture eases into a relaxed neutral pose (legs straight, arms at the sides, head level) and eases back when it returns. Brief dropouts under 0.4 s are bridged. The editor's **Body in view** section lists what was in view and what wasn't. **Guess them** switches back to the detector's guesses, as does typing "guess the hidden parts".
+
 ## Tweak with words
 
 In the editor, type what you want changed and press **Apply**. For example:
@@ -24,7 +30,7 @@ In the editor, type what you want changed and press **Apply**. For example:
 | Head | look up / down / left / right, tilt left / right |
 | Energy | exaggerate or tone down the whole body or one part, by a percentage |
 | Timing | speed (2x, half speed, 50% slower), reverse, seamless loop, trim the start or end, hold a pose |
-| Clean-up | smoother / less jitter / more detail, in place / follow movement |
+| Clean-up | smoother / less jitter / more detail, in place / follow movement, guess the hidden parts / only animate what you can see |
 
 Each instruction becomes a tweak in a list under the prompt box, where you can remove it (✕) or undo it. Tweaks are applied in order on top of the capture, never changing the capture itself, and every export includes them. If something isn't understood, the app says so and changes nothing. The parser runs on the device, so it works offline and nothing you type leaves the phone.
 
@@ -50,7 +56,7 @@ The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftS
 ## How it works
 
 1. **Detect**: MediaPipe Pose Landmarker (on-device, GPU with CPU fallback) gives 33 3D body landmarks per frame.
-2. **Solve**: landmarks → bone rotations. Torso frames come from the hips and shoulders, limbs from two-bone hinge solves with twist from hands and feet, and the head from ears and nose. Monocular depth errors on straight limbs are corrected.
+2. **Solve**: landmarks → bone rotations, only for the parts in view. Torso frames come from the hips and shoulders, limbs from two-bone hinge solves with twist from hands and feet, and the head from ears and nose. Monocular depth errors on straight limbs are corrected.
 3. **Clean up**: gap filling plus a zero-lag One Euro filter, then root motion: either *in place* (feet planted on the floor) or *follow movement* (travel scaled from the person's leg length).
 4. **Export**: hand-written FBX, GLB, BVH and GIF writers; video goes through MediaRecorder.
 

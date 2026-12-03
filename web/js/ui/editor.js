@@ -129,7 +129,7 @@ export function renderEditor(nav, { id }) {
       changed = true;
     }
     const st = r.settings;
-    if (r.ops.length || st.smoothing || st.root) {
+    if (r.ops.length || st.smoothing || st.root || st.visibleOnly !== undefined) {
       if (r.action !== "reset") snapshot();
       if (r.ops.length) s.edits = [...(s.edits || []), ...r.ops];
       done.push(...r.ops.map(describeEdit));
@@ -137,6 +137,10 @@ export function renderEditor(nav, { id }) {
         const v = st.smoothing.value ?? s.smoothing + st.smoothing.delta;
         s.smoothing = Math.round(Math.max(0, Math.min(1, v)) * 20) / 20;
         done.push(`Smoothing: ${smoothText(s.smoothing)}`);
+      }
+      if (st.visibleOnly !== undefined) {
+        s.visibleOnly = st.visibleOnly;
+        done.push(st.visibleOnly ? "Parts out of view are kept still" : "Parts out of view are guessed");
       }
       if (st.root) {
         s.root = st.root;
@@ -211,7 +215,7 @@ export function renderEditor(nav, { id }) {
       } });
     labels();
     const rate = detectionRate(take);
-    panel.replaceChildren(
+    panel.replaceChildren(...[
       promptBox,
       h("h2", {}, "Trim"),
       h("div.kv", {}, h("span", {}, "Start"), startLabel), startIn,
@@ -229,11 +233,46 @@ export function renderEditor(nav, { id }) {
         : "The character stays on the spot with its feet on the floor (best for loops and game moves)."),
       h("h2", {}, "Playback"),
       segmented([[0.25, "¼×"], [0.5, "½×"], [1, "1×"]], speed, (v) => (speed = v)),
+      h("h2", {}, "Body in view"),
+      ...bodyInView(clip?.stats?.seen),
+      segmented([["still", "Keep hidden parts still"], ["guess", "Guess them"]], s.visibleOnly === false ? "guess" : "still", (v) => {
+        snapshot();
+        s.visibleOnly = v === "still";
+        resolve();
+        buildPanel();
+        persist();
+      }),
+      h("p.dim.small", {}, s.visibleOnly === false
+        ? "Parts the camera couldn't see follow the detector's guess (can be wrong or jittery)."
+        : "Only what the camera saw is animated. Parts out of view stand relaxed (legs straight, arms at the sides, head level)."),
       h("h2", {}, "Capture"),
       h("div.kv", {}, h("span", {}, "Person found"), h("span", { style: { color: rate < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(rate * 100)}% of frames`)),
       h("div.kv", {}, h("span", {}, "Frames"), h("span", {}, `${n} at ${take.fps} fps`)),
       h("div.kv", {}, h("span", {}, "Longest gap filled"), h("span", {}, `${clip?.stats?.longestGap ?? 0} frames`)),
-      rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null);
+      rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
+    ].filter(Boolean));
+  }
+
+  /** "In view: head, torso, arms" / "Out of view: legs, feet" rows from the share of frames each part was seen. */
+  function bodyInView(seen) {
+    if (!seen) return [];
+    const groups = [["head", "head"], ["torso", "torso"], ["hips", "hips"], ["arms", "leftArm", "rightArm"], ["hands", "leftHand", "rightHand"],
+      ["legs", "leftLeg", "rightLeg"], ["feet", "leftFoot", "rightFoot"]];
+    const singular = { arms: "arm", hands: "hand", legs: "leg", feet: "foot" };
+    const kind = (v) => (v >= 0.9 ? "in" : v <= 0.1 ? "out" : "part");
+    const lists = { in: [], part: [], out: [] };
+    const pct = (v) => ` (${Math.round(v * 100)}%)`;
+    for (const [name, a, b] of groups) {
+      if (seen[a] === undefined) continue;
+      if (!b || kind(seen[a]) === kind(seen[b])) {
+        const v = b ? (seen[a] + seen[b]) / 2 : seen[a];
+        lists[kind(v)].push(name + (kind(v) === "part" ? pct(v) : ""));
+      } else {
+        for (const [side, key] of [["left", a], ["right", b]]) lists[kind(seen[key])].push(`${side} ${singular[name]}${kind(seen[key]) === "part" ? pct(seen[key]) : ""}`);
+      }
+    }
+    const row = (label, items, color) => (items.length ? h("div.kv", {}, h("span", {}, label), h("span", { style: { color, textAlign: "right" } }, items.join(", "))) : null);
+    return [row("In view", lists.in, "var(--ok)"), row("Partly in view", lists.part, "var(--text)"), row("Out of view", lists.out, "var(--accent)")];
   }
 
   const smoothText = (v) => (v === 0 ? "Raw" : v < 0.35 ? "Light" : v < 0.7 ? "Medium" : "Strong");

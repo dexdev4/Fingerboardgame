@@ -186,6 +186,23 @@ async function main() {
   expect(st.kneeL < 25 && st.kneeR < 25, `standing: legs straight (knees ${st.kneeL.toFixed(0)}°, ${st.kneeR.toFixed(0)}°)`);
   expect(st.armElevL < -30 && st.armElevR < -10, "standing: arms down, not raised");
 
+  console.log("\n== legs out of the picture: only the upper body animates ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await importAndProcess(page, fixtures.yogaUpper, "upper");
+  const up = await measureNewestTake(page);
+  console.log(`  ${JSON.stringify(Object.fromEntries(Object.entries(up).map(([k, v]) => [k, +v.toFixed?.(2) || v])))}`);
+  expect(up.rate > 0.95, `the person is found (${Math.round(up.rate * 100)}%)`);
+  expect(Math.abs(up.armElevL) < 25 && Math.abs(up.armElevR) < 25, `the arms (in view) are still held out level (${up.armElevL.toFixed(0)}°, ${up.armElevR.toFixed(0)}°)`);
+  expect(up.kneeL < 1 && up.kneeR < 1, `the legs (out of view) stand straight instead of a guessed lunge (knees ${up.kneeL.toFixed(1)}°, ${up.kneeR.toFixed(1)}°)`);
+  const outRow = await page.locator(".kv", { hasText: "Out of view" }).textContent().catch(() => "");
+  expect(/legs/.test(outRow), `the editor says the legs were out of view (“${outRow}”)`);
+  await shot(page, "upper_editor");
+  await page.locator(".seg button", { hasText: "Guess them" }).click();
+  await page.waitForTimeout(800);
+  const guess = await measureNewestTake(page);
+  console.log(`  with "Guess them": knees ${guess.kneeL.toFixed(0)}°, ${guess.kneeR.toFixed(0)}°`);
+  expect(Math.max(guess.kneeL, guess.kneeR) > 5, "“Guess them” brings back the detector's guess for the legs");
+
   console.log("\n== record with the (fake) camera ==");
   await page.evaluate(() => window.pocketmocap.nav.home());
   await page.getByRole("button", { name: "● Record" }).click();

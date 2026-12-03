@@ -15,6 +15,8 @@ const ASSETS = "https://storage.googleapis.com/mediapipe-assets";
 
 const CLIPS = {
   yoga: { image: "pose.jpg", vf: "scale=1280:-2,zoompan=z='1+0.08*on/90':x='iw/2-(iw/zoom/2)+20*sin(on/15)':y='ih/2-(ih/zoom/2)':d=90:s=1280x854:fps=30", frames: 90 },
+  // The same yoga pose with the legs cropped out of the picture (only the upper body is seen).
+  yogaUpper: { image: "pose.jpg", vf: "crop=iw:ih*0.70:0:0,scale=1280:-2,zoompan=z='1+0.05*on/60':x='iw/2-(iw/zoom/2)+15*sin(on/12)':y='ih/2-(ih/zoom/2)':d=60:s=1280x598:fps=30", frames: 60 },
   standing: { image: "male_full_height_hands.jpg", vf: "scale=-2:1280,zoompan=z='1.05-0.05*on/60':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+10*sin(on/10)':d=60:s=816x1280:fps=30", frames: 60 },
 };
 
