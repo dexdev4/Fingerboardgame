@@ -20,10 +20,10 @@
 // Short dropouts are bridged, and parts ease in and out of view rather than snapping.
 
 import {
-  add, angle, cross, dot, length, mid, normalize, qconj, qfromAxes, qfromAxisAngle,
+  add, angle, cross, dot, length, mid, normalize, qangle, qconj, qfromAxes, qfromAxisAngle,
   qfromUnitVectors, qmul, qnormalize, qpow, qrotate, qslerp, qtwist, scale, sub,
 } from "./math.js";
-import { fillGaps, smoothTrack } from "./filters.js";
+import { fillGaps, predictTrack, smoothTrack } from "./filters.js";
 import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, REST_POSITIONS, endSitePosition, forwardKinematics } from "./skeleton.js";
 
 /** MediaPipe pose landmark indices. */
@@ -80,8 +80,9 @@ function solveLimb(parentW, restDir, restHinge, a, b, c) {
  * Solve one frame. `P` = 33 landmark positions in rig coordinates (no nulls).
  * Returns local rotations, one per bone (BONES order).
  */
-export function solveFrame(P) {
+export function solveFrame(P, state = null) {
   const W = new Array(BONES.length);
+  const forearmTwist = {};
   const set = (name, q) => (W[BONE_INDEX[name]] = qnormalize(q));
   const get = (name) => W[BONE_INDEX[name]];
 
@@ -128,11 +129,24 @@ export function solveFrame(P) {
     const wrist = i(LM.LEFT_WRIST, LM.RIGHT_WRIST);
     const knuckles = mid(i(LM.LEFT_INDEX, LM.RIGHT_INDEX), i(LM.LEFT_PINKY, LM.RIGHT_PINKY));
     const hand = mapFrame(armDir, [0, 0, 1], sub(knuckles, wrist), sub(i(LM.LEFT_INDEX, LM.RIGHT_INDEX), i(LM.LEFT_PINKY, LM.RIGHT_PINKY)));
+    // A real wrist can't bend or twist arbitrarily: keep the hand within its range relative to
+    // the forearm (stops flips when the small hand landmarks are noisy).
+    const handRel = clampRotation(qmul(qconj(foreArm), hand), WRIST_LIMITS);
+    const handW = qmul(foreArm, handRel);
     // Give the forearm half of the wrist twist (like a real forearm), keeping the hand's world rotation.
-    const twist = qtwist(qmul(qconj(foreArm), hand), armDir);
+    // The twist angle is unwrapped against the previous frame: +179° and −179° are the same hand
+    // but would give the forearm opposite halves, a 180° spin in one frame.
+    const tw = qtwist(handRel, armDir);
+    let theta = 2 * Math.atan2(dot([tw[0], tw[1], tw[2]], armDir), tw[3]);
+    theta = Math.atan2(Math.sin(theta), Math.cos(theta));
+    const prev = state?.twist?.[side];
+    if (prev !== undefined) theta += 2 * Math.PI * Math.round((prev - theta) / (2 * Math.PI));
+    if (state) (state.twist ||= {})[side] = theta;
+    const halfTwist = qfromAxisAngle(armDir, theta / 2);
+    forearmTwist[side] = halfTwist;
     set(`${side}Arm`, upperArm);
-    set(`${side}ForeArm`, qmul(foreArm, qpow(twist, 0.5)));
-    set(`${side}Hand`, hand);
+    set(`${side}ForeArm`, qmul(foreArm, halfTwist));
+    set(`${side}Hand`, handW);
     // Leg: rest straight down; the knee bends backward (−Z) → hinge = (−Y) × (−Z) = +X.
     const legDir = [0, -1, 0];
     const [thigh, shin] = solveLimb(hips, legDir, cross(legDir, [0, 0, -1]),
@@ -140,13 +154,62 @@ export function solveFrame(P) {
     set(`${side}UpLeg`, thigh);
     set(`${side}Leg`, shin);
     const heel = i(LM.LEFT_HEEL, LM.RIGHT_HEEL);
-    const foot = qfromAxes("z", sub(i(LM.LEFT_FOOT_INDEX, LM.RIGHT_FOOT_INDEX), heel), "y", sub(i(LM.LEFT_ANKLE, LM.RIGHT_ANKLE), heel));
+    const footRaw = qfromAxes("z", sub(i(LM.LEFT_FOOT_INDEX, LM.RIGHT_FOOT_INDEX), heel), "y", sub(i(LM.LEFT_ANKLE, LM.RIGHT_ANKLE), heel));
+    const foot = qmul(shin, clampRotation(qmul(qconj(shin), footRaw), ANKLE_LIMITS)); // ankle range
     set(`${side}Foot`, foot);
     set(`${side}ToeBase`, foot);
   }
 
   // World → local: local = parentWorld⁻¹ · world.
-  return W.map((w, b) => (PARENT_INDEX[b] < 0 ? w : qnormalize(qmul(qconj(W[PARENT_INDEX[b]]), w))));
+  const local = W.map((w, b) => (PARENT_INDEX[b] < 0 ? w : qnormalize(qmul(qconj(W[PARENT_INDEX[b]]), w))));
+  local.forearmTwist = forearmTwist; // the share of the wrist twist each forearm took (see applyVisibility)
+  return local;
+}
+
+const DEGREE = Math.PI / 180;
+/** Joint ranges as rotation-vector limits per rest axis [min, max] (radians). */
+const WRIST_LIMITS = [[-Math.PI, Math.PI], [-35 * DEGREE, 35 * DEGREE], [-80 * DEGREE, 80 * DEGREE]]; // twist (kept continuous instead), side to side, up/down
+const ANKLE_LIMITS = [[-50 * DEGREE, 55 * DEGREE], [-30 * DEGREE, 30 * DEGREE], [-30 * DEGREE, 30 * DEGREE]]; // toes up/down, turn, roll
+
+/** Keep a rotation within per-axis limits (rotation-vector components, in its parent's frame). */
+export function clampRotation(q, limits) {
+  let [x, y, z, w] = q[3] < 0 ? q.map((v) => -v) : q;
+  const s = Math.hypot(x, y, z);
+  if (s < 1e-9) return [0, 0, 0, 1];
+  const ang = 2 * Math.atan2(s, w);
+  const rv = [x / s * ang, y / s * ang, z / s * ang];
+  const c = rv.map((v, i) => Math.min(limits[i][1], Math.max(limits[i][0], v)));
+  if (c.every((v, i) => v === rv[i])) return [x, y, z, w];
+  const a = Math.hypot(c[0], c[1], c[2]);
+  if (a < 1e-9) return [0, 0, 0, 1];
+  return qfromAxisAngle([c[0] / a, c[1] / a, c[2] / a], a);
+}
+
+/**
+ * Remove one- to three-frame glitches in each bone's rotation: a stretch that jumps away and
+ * comes straight back (far more than the motion around it) is replaced by a smooth blend.
+ */
+export function despikeRotations(local, maxSpan = 3) {
+  const n = local.length;
+  const bones = local[0]?.length || 0;
+  let fixed = 0;
+  for (let b = 0; b < bones; b++) {
+    for (let span = 1; span <= maxSpan; span++) {
+      for (let a = 0; a + span + 1 < n; a++) {
+        const e = a + span + 1;
+        const qa = local[a][b];
+        const qe = local[e][b];
+        const across = qangle(qa, qe);
+        let away = Infinity;
+        for (let f = a + 1; f < e; f++) away = Math.min(away, Math.max(qangle(local[f][b], qa), qangle(local[f][b], qe)));
+        if (away > Math.max(25 * DEGREE, 3 * across)) {
+          for (let f = a + 1; f < e; f++) local[f][b] = qslerp(qa, qe, (f - a) / (e - a));
+          fixed++;
+        }
+      }
+    }
+  }
+  return fixed;
 }
 
 /** Height of the lowest point of the soles above the hips' level, from an FK pose (m). */
@@ -239,34 +302,47 @@ export function solveTake(take, opts = {}) {
   const n = frames.length;
   if (n === 0) return { fps: take.fps, frameCount: 0, local: [], root: [], stats: { detected: 0 } };
 
-  // 1. One track per landmark, in rig coordinates, missing where not seen (see landmarkSeen).
-  const raw = [];
-  for (let k = 0; k < LANDMARK_COUNT; k++) {
-    raw.push(frames.map((f) => (landmarkSeen(f, k) ? fromMediaPipe(f.world[k]) : null)));
-  }
-  // A landmark that is never confidently seen (face turned away, feet out of frame) would leave
-  // a hole in every frame: use MediaPipe's best guess for it instead of nothing.
-  for (let k = 0; k < LANDMARK_COUNT; k++) {
-    if (raw[k].every((p) => !p)) raw[k] = frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null));
-  }
-  if (opts.straighten !== false) straightenLimbs(frames, raw, take.aspect || 1);
-  const tracks = [];
+  // 1. One track per landmark, in rig coordinates.
+  const aspect = take.aspect || 1;
+  const seenTracks = [];
+  for (let k = 0; k < LANDMARK_COUNT; k++) seenTracks.push(frames.map((f) => (landmarkSeen(f, k) ? fromMediaPipe(f.world[k]) : null)));
   let worstGap = 0;
-  for (let k = 0; k < LANDMARK_COUNT; k++) {
-    const g = fillGaps(raw[k]);
-    worstGap = Math.max(worstGap, g.longestGap);
-    tracks.push(smoothTrack(g.track, take.fps, smoothing));
+  for (let k = 0; k < LANDMARK_COUNT; k++) worstGap = Math.max(worstGap, fillGaps(seenTracks[k]).longestGap);
+  const tracks = [];
+  let rejected = 0;
+  if (opts.predictor !== false) {
+    // Every detection is used, weighted by how sure the detector was (faint or out-of-picture
+    // points count for very little), and a Kalman filter + smoother predicts through gaps and
+    // rejects glitches (filters.js predictTrack).
+    const raw = [];
+    for (let k = 0; k < LANDMARK_COUNT; k++) raw.push(frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null)));
+    if (opts.straighten !== false) straightenLimbs(frames, raw, aspect);
+    for (let k = 0; k < LANDMARK_COUNT; k++) {
+      const conf = frames.map((f) => landmarkConfidence(f, k));
+      const r = predictTrack(raw[k], take.fps, smoothing, { conf, tune: opts.tune });
+      rejected += r.rejected;
+      tracks.push(r.track);
+    }
+  } else {
+    // Previous method: drop unseen points, fill gaps with straight lines, One Euro smoothing.
+    const raw = seenTracks.map((t) => t.slice());
+    for (let k = 0; k < LANDMARK_COUNT; k++) {
+      if (raw[k].every((p) => !p)) raw[k] = frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null));
+    }
+    if (opts.straighten !== false) straightenLimbs(frames, raw, aspect);
+    for (let k = 0; k < LANDMARK_COUNT; k++) tracks.push(smoothTrack(fillGaps(raw[k]).track, take.fps, smoothing));
   }
   const detected = frames.filter((f) => f.world).length;
   if (detected === 0) return { fps: take.fps, frameCount: 0, local: [], root: [], stats: { detected: 0 } };
 
   // 2. Solve every frame; keep quaternions in a consistent hemisphere frame to frame.
   const local = [];
+  const state = {}; // carried frame to frame (continuous wrist twist)
   for (let f = 0; f < n; f++) {
     const P = tracks.map((t) => t[f]);
     let q = null;
     try {
-      if (P.every((p) => p && p.every(Number.isFinite))) q = solveFrame(P);
+      if (P.every((p) => p && p.every(Number.isFinite))) q = solveFrame(P, state);
     } catch {
       q = null;
     }
@@ -281,6 +357,9 @@ export function solveTake(take, opts = {}) {
     local.push(q);
   }
 
+  // Rotation glitches the position filter can't see (e.g. a hand flipping for a frame).
+  const despiked = opts.predictor !== false ? despikeRotations(local) : 0;
+
   // 3. Parts out of view hold a neutral pose (blended in and out over a few frames).
   const parts = partVisibility(frames, take.fps);
   if (opts.visibleOnly !== false) applyVisibility(local, parts);
@@ -292,7 +371,6 @@ export function solveTake(take, opts = {}) {
     // Follow the hips across the image (the shoulders when the hips are out of view). Image
     // units → metres from a body length seen in the image versus the same length on the rig
     // (legs when visible, else the torso, else the shoulder width), so any size of person fits.
-    const aspect = take.aspect || 1;
     const img = (f, k) => [f.image[k][0] * aspect, f.image[k][1]];
     const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     const seenAll = (ks) => frames.map((f) => !!f.image && ks.every((k) => landmarkSeen(f, k)));
@@ -317,7 +395,9 @@ export function solveTake(take, opts = {}) {
       rigLength = R[B.LeftArm][0] - R[B.RightArm][0];
     }
     const metresPerUnit = rigLength / (median(measure) || 1);
-    const hips = smoothTrack(fillGaps(anchorImg).track, take.fps, Math.max(smoothing, 0.3));
+    const hips = opts.predictor !== false
+      ? predictTrack(anchorImg, take.fps, Math.max(smoothing, 0.3), { sigma: 0.004 }).track
+      : smoothTrack(fillGaps(anchorImg).track, take.fps, Math.max(smoothing, 0.3));
     const v = hips.map((h) => -(h[1] - hips[0][1]) * metresPerUnit);
     const ground = percentile(soles.map((s, f) => s + v[f]), 0.1);
     for (let f = 0; f < n; f++) root.push([(hips[f][0] - hips[0][0]) * metresPerUnit, REST_HIPS_HEIGHT + v[f] - ground, 0]);
@@ -327,7 +407,7 @@ export function solveTake(take, opts = {}) {
   }
 
   const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
-  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen } };
+  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked } };
 }
 
 // ---- what the camera sees ------------------------------------------------------------------
@@ -342,6 +422,18 @@ export function landmarkSeen(frame, k) {
   const p = frame.image?.[k];
   if (!p) return true;
   return p[0] >= -IN_FRAME_MARGIN && p[0] <= 1 + IN_FRAME_MARGIN && p[1] >= -IN_FRAME_MARGIN && p[1] <= 1 + IN_FRAME_MARGIN;
+}
+
+/**
+ * How much to trust landmark k in this frame (0..1) for the predictive filter: the detector's
+ * visibility, and very little for points outside the picture (those are the detector's guesses).
+ */
+export function landmarkConfidence(frame, k) {
+  if (!frame.world) return 0;
+  const v = frame.vis ? frame.vis[k] : 1;
+  const p = frame.image?.[k];
+  const inside = !p || (p[0] >= -IN_FRAME_MARGIN && p[0] <= 1 + IN_FRAME_MARGIN && p[1] >= -IN_FRAME_MARGIN && p[1] <= 1 + IN_FRAME_MARGIN);
+  return Math.max(0.02, Math.min(1, inside ? v : v * 0.15));
 }
 
 const DEG = Math.PI / 180;
@@ -442,6 +534,12 @@ function applyVisibility(local, parts) {
       const third = qpow(qmul(qconj(hipsAlt), chestW), 1 / 3);
       q[B.Hips] = qslerp(hipsAlt, q[B.Hips], wh);
       for (const b of spine) q[b] = qslerp(third, q[b], wh);
+    }
+    // A hand out of view mustn't twist the forearm either: take back the forearm's share.
+    for (const side of ["Left", "Right"]) {
+      const wHand = parts[`${side}Hand`].weight[f];
+      const tw = q.forearmTwist?.[side];
+      if (wHand < 1 && tw) q[B[`${side}ForeArm`]] = qmul(q[B[`${side}ForeArm`]], qconj(qpow(tw, 1 - wHand)));
     }
     for (const [name, part] of Object.entries(PARTS)) {
       const w = parts[name].weight[f];

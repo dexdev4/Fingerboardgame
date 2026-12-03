@@ -1,4 +1,5 @@
-// Cleaning up raw pose tracks before solving:
+// Cleaning up raw pose tracks before solving. The solver uses predictTrack (bottom of this file);
+// the One Euro path below is kept for comparison (solveTake's `predictor: false`).
 //  - gap filling: landmarks the detector wasn't confident about (low visibility) or frames with
 //    no person are filled by interpolating between the good samples around them;
 //  - the One Euro filter: smooths jitter when a joint is still, but follows fast motion with
@@ -99,4 +100,108 @@ export function fillGaps(track, maxGap = Infinity) {
     }
   }
   return { track: out, filled, longestGap: Math.max(longest, good[0]), tooLong: longest > maxGap };
+}
+
+// ---- Predictive smoothing (Kalman filter + Rauch–Tung–Striebel smoother) --------------------
+//
+// Each landmark is modelled as moving with a velocity that persists but slowly fades (people
+// don't keep drifting). The filter predicts every frame from the motion so far and corrects the
+// prediction with the detection, trusting confident detections more than faint ones. A second
+// pass runs backwards so every frame uses the frames after it as well. Effects:
+//  - gaps (missing or faint detections) are bridged along the motion's own curve, with no kink
+//    in speed at either end, instead of a straight line;
+//  - jitter is removed without lag;
+//  - one-frame glitches (a point jumping far further than the motion allows) are rejected.
+
+/** Process noise and damping for a smoothing amount 0..1 (0 = follow closely, 1 = very smooth). */
+export function predictorParams(amount, sigma, tune = {}) {
+  const a = Math.min(1, Math.max(0, amount));
+  const cutoffHz = (tune.base ?? 4) * Math.pow(tune.span ?? 0.1, a); // ≈ the frequency above which motion is treated as noise
+  const w = 2 * Math.PI * cutoffHz;
+  return { q: sigma * sigma * w ** 4, r: sigma * sigma, tau: 0.5 };
+}
+
+/**
+ * Smooth and gap-fill a track of points with a Kalman filter + RTS smoother.
+ * @param {Array<number[]|null>} track  per frame [x, y, z] (or null = nothing measured)
+ * @param {number} fps
+ * @param {number} amount  smoothing 0..1
+ * @param {object} [opts]  { conf: per-frame confidence 0..1 (default 1), sigma: measurement noise
+ *                          at full confidence in track units (default 0.015 = 1.5 cm), gate: glitch
+ *                          threshold in standard deviations (default 4; 0 = off) }
+ * @returns {{ track: number[][]|null[], rejected: number }}  every frame filled (if anything was measured)
+ */
+export function predictTrack(track, fps, amount, opts = {}) {
+  const n = track.length;
+  const dims = track.find((p) => p)?.length;
+  if (!dims) return { track: track.map(() => null), rejected: 0 };
+  const sigma = opts.sigma ?? 0.015;
+  const gate2 = opts.gate === 0 ? Infinity : (opts.tune?.gate ?? opts.gate ?? 4) ** 2 * dims;
+  const { q, r, tau } = predictorParams(amount, sigma, opts.tune);
+  const dt = 1 / fps;
+  const d = Math.exp(-dt / tau);
+  // Shared 2×2 covariance [pp, pv, vv] for all axes (same model and noise per axis).
+  const Q = [q * dt ** 3 / 3, q * dt ** 2 / 2, q * dt];
+  const predictP = ([pp, pv, vv]) => [
+    pp + 2 * dt * pv + dt * dt * vv + Q[0],
+    d * (pv + dt * vv) + Q[1],
+    d * d * vv + Q[2],
+  ];
+  const first = track.find((p) => p);
+  let x = first.map((v) => [v, 0]); // per axis [position, velocity]
+  let P = [sigma * sigma * 100, 0, 1];
+  const xp = new Array(n), Pp = new Array(n), xf = new Array(n), Pf = new Array(n);
+  let rejected = 0;
+  let streak = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      x = x.map(([p, v]) => [p + dt * v, d * v]);
+      P = predictP(P);
+    }
+    xp[i] = x;
+    Pp[i] = P;
+    const z = track[i];
+    if (z) {
+      const c = Math.max(0.02, Math.min(1, opts.conf?.[i] ?? 1));
+      const R = r / c ** (opts.tune?.confPow ?? 1.5); // faint detections count for (much) less
+      const S = P[0] + R;
+      const y = z.map((zv, k) => zv - x[k][0]);
+      const m2 = y.reduce((s, v) => s + v * v, 0) / S;
+      // A jump far beyond what the motion allows is a glitch, unless it persists (then it's real).
+      if (m2 > gate2 && streak < 2 && i > 0) {
+        streak++;
+        rejected++;
+      } else {
+        streak = 0;
+        const Kp = P[0] / S;
+        const Kv = P[1] / S;
+        x = x.map(([p, v], k) => [p + Kp * y[k], v + Kv * y[k]]);
+        P = [(1 - Kp) * P[0], (1 - Kp) * P[1], P[2] - Kv * P[1]];
+      }
+    }
+    xf[i] = x;
+    Pf[i] = P;
+  }
+  // Backward pass (RTS): blend in what the later frames say.
+  const out = new Array(n);
+  let xs = xf[n - 1];
+  out[n - 1] = xs.map((s) => s[0]);
+  for (let i = n - 2; i >= 0; i--) {
+    const [a, b, c] = Pf[i]; // filtered P_i
+    const [pa, pb, pc] = Pp[i + 1]; // predicted P_{i+1}
+    // C = P_i Fᵀ P_pred⁻¹, F = [[1, dt], [0, d]]
+    const f00 = a + b * dt, f01 = b * d, f10 = b + c * dt, f11 = c * d; // P_i Fᵀ
+    const det = pa * pc - pb * pb || 1e-30;
+    const i00 = pc / det, i01 = -pb / det, i11 = pa / det;
+    const C00 = f00 * i00 + f01 * i01, C01 = f00 * i01 + f01 * i11;
+    const C10 = f10 * i00 + f11 * i01, C11 = f10 * i01 + f11 * i11;
+    const xn = xs;
+    xs = xf[i].map(([p, v], k) => {
+      const dp = xn[k][0] - xp[i + 1][k][0];
+      const dv = xn[k][1] - xp[i + 1][k][1];
+      return [p + C00 * dp + C01 * dv, v + C10 * dp + C11 * dv];
+    });
+    out[i] = xs.map((s) => s[0]);
+  }
+  return { track: out, rejected };
 }
