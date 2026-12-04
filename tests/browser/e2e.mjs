@@ -206,7 +206,7 @@ async function main() {
   await page.locator(".pip").evaluate((el) => el.remove()).catch(() => {});
   await setPlay(page, false);
   const looks = {};
-  for (const name of ["Human", "Cat", "Dog", "Anime", "Mannequin"]) {
+  for (const name of ["Human", "Cat", "Dog", "Skeleton", "Mannequin"]) {
     const t0 = Date.now();
     await page.locator(".avatar-pick button", { hasText: name }).click();
     await page.locator(`.viewer canvas[data-avatar="${name.toLowerCase()}"]`).waitFor({ timeout: 30000 });
@@ -282,6 +282,18 @@ async function main() {
   const guess = await measureNewestTake(page);
   console.log(`  with "Guess them": knees ${guess.kneeL.toFixed(0)}°, ${guess.kneeR.toFixed(0)}°`);
   expect(Math.max(guess.kneeL, guess.kneeR) > 5, "“Guess them” brings back the detector's guess for the legs");
+
+  console.log("\n== about & licences ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.getByRole("button", { name: "About & licences" }).click();
+  await page.getByText("Quaternius", { exact: false }).first().waitFor();
+  await page.locator("details summary", { hasText: "three.js" }).click();
+  await page.locator(".licence-text", { hasText: "Permission is hereby granted" }).waitFor({ timeout: 5000 });
+  expect(true, "the about screen credits Quaternius and shows the three.js licence");
+  await page.locator("details summary", { hasText: "MediaPipe" }).click();
+  await page.locator(".licence-text", { hasText: "Apache License" }).waitFor({ timeout: 5000 });
+  expect(true, "the MediaPipe Apache 2.0 licence text loads");
+  await shot(page, "about");
 
   console.log("\n== stock animations ==");
   await page.evaluate(() => window.pocketmocap.nav.home());

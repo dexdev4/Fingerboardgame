@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Bake the preview characters into web/assets/avatars/*.glb.
 
-The characters come from free, artist-made models (UBC, OUTFITS, VROID below; credits in
-web/assets/avatars/CREDITS.md). Each one is re-rigged onto the app's 22-bone rig
-(web/js/motion/skeleton.js) so a take plays on it by copying local rotations:
+The human, cat and dog are made from Quaternius' CC0 models (UBC and OUTFITS below; credits
+in web/assets/avatars/CREDITS.md); the skeleton is sculpted entirely by this script. Each
+model is re-rigged onto the app's 22-bone rig (web/js/motion/skeleton.js) so a take plays on
+it by copying local rotations:
 
-  1. Read the source glTF/VRM, put every skinned mesh in its bind pose (world space,
-     metres, facing +Z; VRM 0.x models face -Z and are turned round).
+  1. Read the source glTF, put every skinned mesh in its bind pose (world space, metres,
+     facing +Z).
   2. Map each source joint onto a rig bone (fingers -> hand, twist/leaf/hair -> the
      nearest mapped parent) and record the rig's joint positions from the source joints.
   3. Rotate the arms and legs so they lie exactly along the rig's T-pose directions
@@ -14,11 +15,12 @@ web/assets/avatars/CREDITS.md). Each one is re-rigged onto the app's 22-bone rig
   4. Drop body triangles hidden under the clothes (they poke through when posed).
   5. For the cat and dog: remove the human head and add a sculpted animal head, ears and
      tail (signed distance fields + marching cubes) and tint the skin to fur.
+     The skeleton is built the same way, bone by bone, each piece rigid on its rig bone.
   6. Re-encode textures as WebP (1024 px max) and write a GLB whose skin is the rig, with
      the joint positions in extras.pocketmocap.joints.
 
-Needs numpy, Pillow, scipy and scikit-image. Sources are downloaded once into
-.cache/avatar-src/ (pinned commits, SHA-256 checked). Run: python3 tools/bake_avatars.py
+Needs numpy, Pillow, scipy, scikit-image and fast-simplification. Sources are downloaded once into
+.cache/avatar-src/ (pinned commits). Run: python3 tools/bake_avatars.py [human cat dog skeleton]
 """
 
 import hashlib
@@ -44,7 +46,6 @@ UBC = ("slopwarefactory/terra", "602906d2e4e3e93d0bb0ade63b23b68b37c57bd5",
        "art/characters/quaternius/universal-base-characters", True)
 OUTFITS = ("Mesh2Motion/mesh2motion-assets", "5f5b23426cca0de00093cd6ac81797cf95644278",
            "CC0-packs/Quaternius/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Outfits", False)
-VROID = ("madjin/vrm-samples", "e16eb187100149a315ad92c3c9968f1d5baa6c7d", "vroid/stable", False)
 
 
 def fetch(src, name):
@@ -221,7 +222,7 @@ class Prim:
         return self
 
 
-def read_material(g, mi, toon=False):
+def read_material(g, mi):
     if mi is None:
         return Material("default")
     m = g.j["materials"][mi]
@@ -230,9 +231,9 @@ def read_material(g, mi, toon=False):
     mat.color = pbr.get("baseColorFactor", [1, 1, 1, 1])
     if "baseColorTexture" in pbr:
         mat.base = g.image(pbr["baseColorTexture"]["index"])
-    if "normalTexture" in m and not toon:
+    if "normalTexture" in m:
         mat.normal = g.image(m["normalTexture"]["index"])
-    if "metallicRoughnessTexture" in pbr and not toon:
+    if "metallicRoughnessTexture" in pbr:
         mat.rough_tex = g.image(pbr["metallicRoughnessTexture"]["index"])
     mat.roughness = pbr.get("roughnessFactor", 1.0)
     mat.metalness = pbr.get("metallicFactor", 1.0)
@@ -242,10 +243,9 @@ def read_material(g, mi, toon=False):
     return mat
 
 
-def read_meshes(g, flip=False, toon=False, skip=()):
+def read_meshes(g, skip=()):
     """Every mesh primitive of g, skinned into its bind pose in world space."""
     prims = []
-    turn = np.diag([-1.0, 1, -1]) if flip else np.eye(3)
     mats = {}
     for ni, nd in enumerate(g.nodes):
         if "mesh" not in nd or nd.get("name", "") in skip:
@@ -281,14 +281,12 @@ def read_meshes(g, flip=False, toon=False, skip=()):
                     joints = np.zeros((len(pos), 4), np.int64) + ni
                     ws = np.zeros((len(pos), 4))
                     ws[:, 0] = 1
-                cache[key] = (wp @ turn.T, normalize(wn @ turn.T), uv, joints, ws)
+                cache[key] = (wp, normalize(wn), uv, joints, ws)
             wp, wn, uv, joints, ws = cache[key]
             tris = g.acc(p["indices"]).reshape(-1, 3).astype(np.int64) if "indices" in p else np.arange(len(wp)).reshape(-1, 3)
-            if flip:
-                pass  # a 180° turn keeps the winding
             mi = p.get("material")
             if mi not in mats:
-                mats[mi] = read_material(g, mi, toon)
+                mats[mi] = read_material(g, mi)
             mat = mats[mi]
             prims.append(Prim(nd.get("name", mesh.get("name", "mesh")), wp, wn, uv, None, joints, ws, tris, mat).compact())
     return prims
@@ -614,44 +612,6 @@ def bake_human():
     cull_hidden([p for p in parts if p.source == "body"], [p for p in parts if p.source == "outfit"])
     ubc_materials(parts)
     return parts, joints
-
-
-VRM_MAP = {"hips": "Hips", "spine": "Spine", "chest": "Spine1", "upperChest": "Spine2", "neck": "Neck", "head": "Head"}
-for side, s in (("Left", "left"), ("Right", "right")):
-    VRM_MAP.update({f"{s}Shoulder": f"{side}Shoulder", f"{s}UpperArm": f"{side}Arm", f"{s}LowerArm": f"{side}ForeArm",
-                    f"{s}Hand": f"{side}Hand", f"{s}UpperLeg": f"{side}UpLeg", f"{s}LowerLeg": f"{side}Leg",
-                    f"{s}Foot": f"{side}Foot", f"{s}Toes": f"{side}ToeBase"})
-
-
-def bake_anime():
-    g = Gltf(fetch(VROID, "AvatarSample_A.vrm"))
-    vrm = g.j["extensions"]["VRM"]
-    human = {b["bone"]: b["node"] for b in vrm["humanoid"]["humanBones"]}
-    names = {node: VRM_MAP[bone] for bone, node in human.items() if bone in VRM_MAP}
-    prims = read_meshes(g, flip=True, toon=True)
-    rig_weights(prims, bone_of_nodes(g, names))
-    turn = np.array([-1.0, 1, -1])
-    pos = lambda bone: g.world[human[bone]][:3, 3] * turn
-    joints = np.array([pos([k for k, v in VRM_MAP.items() if v == n][0]) for n in NAMES])
-    assert joints[BI["LeftArm"]][0] > 0
-    tips = {"LeftHand": pos("leftMiddleProximal"), "RightHand": pos("rightMiddleProximal")}
-    props = {m["name"]: m for m in vrm["materialProperties"]}
-    for p in prims:
-        m = p.mat
-        mp = props.get(m.name, {})
-        fp = mp.get("floatProperties", {})
-        m.extras["toon"] = True
-        m.extras["shade"] = [round(c, 3) for c in mp.get("vectorProperties", {}).get("_ShadeColor", [0.85, 0.8, 0.85])[:3]]
-        if fp.get("_OutlineWidthMode", 0) and fp.get("_OutlineWidth", 0) > 0:
-            m.extras["outline"] = 0.0035
-        m.order = mp.get("renderQueue", 2000) - 2000
-        if "Face_00" in m.name or "Body_00" in m.name or "EYE" in m.name:
-            m.extras["size"] = 1024
-        else:
-            m.extras["size"] = 512 if "FACE" in m.name else 1024
-        m.roughness, m.metalness = 1.0, 0.0
-    joints = align_limbs(prims, joints, tips)
-    return prims, joints
 
 
 # ---- sculpted animal parts (signed distance fields + marching cubes) ------------------------
@@ -1052,9 +1012,433 @@ def bake_dog():
     return bake_animal("dog", "Regular_Male_FullBody.gltf", "Male_Peasant.gltf")
 
 
+# ---- the skeleton character (sculpted bone by bone) -----------------------------------------
+
+def rest_joints():
+    out = np.zeros((NB, 3))
+    for b in range(NB):
+        out[b] = OFFSETS[b] + (out[PARENT[b]] if PARENT[b] >= 0 else 0)
+    return out
+
+
+def chain(p, pts, radii, k=0.0):
+    """Round cones through a polyline (radii per point), optionally smoothly joined."""
+    pts = [np.asarray(q, float) for q in pts]
+    d = np.full(len(p), 1e9)
+    for i in range(len(pts) - 1):
+        e = sd_round_cone(p, pts[i], pts[i + 1], radii[i], radii[i + 1])
+        d = smin(d, e, k) if k else np.minimum(d, e)
+    return d
+
+
+def ud_triangle(p, a, b, c):
+    a, b, c = (np.asarray(v, float) for v in (a, b, c))
+    ba, cb, ac = b - a, c - b, a - c
+    pa, pb, pc = p - a, p - b, p - c
+    nor = np.cross(ba, ac)
+    sgn = (np.sign(pa @ np.cross(ba, nor)) + np.sign(pb @ np.cross(cb, nor)) + np.sign(pc @ np.cross(ac, nor)))
+    def edge(e, q):
+        t = np.clip(q @ e / (e @ e), 0, 1)
+        return np.sum((e[None] * t[:, None] - q) ** 2, 1)
+    d_edge = np.minimum(np.minimum(edge(ba, pa), edge(cb, pb)), edge(ac, pc))
+    d_face = (pa @ nor) ** 2 / (nor @ nor)
+    return np.sqrt(np.where(sgn >= 2, d_face, d_edge))
+
+
+def sym(f):
+    """Make a field mirror-symmetric about x = 0 (pieces centred on the body)."""
+    def g(p):
+        q = p.copy()
+        q[:, 0] = np.abs(q[:, 0])
+        return f(q)
+    return g
+
+
+IVORY = np.array([0.9, 0.86, 0.76])
+TOOTH = np.array([0.96, 0.94, 0.87])
+
+
+def bone_colours(pos, nrm, sdf, special=None):
+    """Ivory with slight mottling, darker in crevices and holes (ambient occlusion from the field)."""
+    occ = np.zeros(len(pos))
+    for k in range(1, 7):
+        h = 0.0035 * k
+        occ += np.clip((h - sdf(pos + nrm * h)) / h, 0, 1) / 6
+    col = np.tile(IVORY, (len(pos), 1)) * (1 + 0.05 * noise3(pos, 90, 3) + 0.03 * noise3(pos, 400, 4))[:, None]
+    col = col * np.array([1.0, 0.985, 0.95]) ** (noise3(pos, 25, 5)[:, None] * 3)
+    for m, c in (special if isinstance(special, list) else [special] if special is not None else []):
+        col[m] = c
+    col *= (1 - 0.62 * occ ** 1.3)[:, None]
+    return np.concatenate([np.clip(col, 0, 1), np.ones((len(pos), 1))], 1)
+
+
+class Bones:
+    """Collects rigid pieces: each one polygonized from its own field and fixed to one rig bone."""
+
+    def __init__(self):
+        self.pieces = []
+
+    def add(self, bone, f, lo, hi, step, mirror=False, special=None, keep=0.14):
+        lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        pos, tris, nrm = polygonize(f, lo, hi, step)
+        pos, tris, nrm = simplify(pos, tris, f, keep, step)
+        sp = special(pos) if special else None
+        col = bone_colours(pos, nrm, f, sp)
+        self.pieces.append((bone, pos, tris, nrm, col))
+        if mirror:
+            m = np.array([-1.0, 1, 1])
+            self.pieces.append((bone.replace("Left", "Right"), pos * m, tris[:, [0, 2, 1]], nrm * m, col))
+
+    def prims(self, mat):
+        out = []
+        for bone, pos, tris, nrm, col in self.pieces:
+            rj = np.zeros((len(pos), 4), np.int64)
+            rj[:, 0] = BI[bone]
+            rw = np.zeros((len(pos), 4))
+            rw[:, 0] = 1
+            out.append(make_prim(bone, pos, tris, nrm, col, rj, rw, mat))
+        return out
+
+
+def simplify(pos, tris, f, keep, step):
+    """Quadric decimation (fine marching cubes, then far fewer, better-shaped triangles); normals
+    are taken again from the field's gradient so the surface stays smooth."""
+    import fast_simplification
+    if len(tris) > 2000 and keep < 1:
+        pos, tris = fast_simplification.simplify(pos.astype(np.float32), tris.astype(np.int32), 1 - keep)
+        pos, tris = pos.astype(np.float64), tris.astype(np.int64)
+    e = step * 0.5
+    nrm = normalize(np.stack([f(pos + d) - f(pos - d) for d in np.eye(3) * e], 1))
+    return pos, tris, nrm
+
+
+def box_around(points, pad):
+    P = np.array(points, float)
+    return P.min(0) - pad, P.max(0) + pad
+
+
+def skull_piece(B, J):
+    H = J[BI["Head"]]
+    v = lambda x, y, z: H + np.array([x, y, z])
+
+    def teeth_row(p, y, front, half, depth, h):
+        d = np.full(len(p), 1e9)
+        for i in range(8):
+            a = (i + 0.5) / 8 * 1.2
+            c = v(half * math.sin(a), y, front - depth * (1 - math.cos(a)))
+            w = 0.0032 if i < 2 else (0.003 if i < 3 else 0.0041)
+            d = np.minimum(d, sd_ellipsoid(p, c, np.array([w, h - 0.0003 * i, 0.0034 + 0.0006 * (i > 2)])))
+        return d
+
+    teeth_upper = lambda p: teeth_row(p, 0.036, 0.0795, 0.029, 0.036, 0.0066)
+    teeth_lower = lambda p: teeth_row(p, 0.0245, 0.0755, 0.027, 0.034, 0.006)
+
+    def skull(p):
+        d = sd_ellipsoid(p, v(0, 0.125, -0.014), np.array([0.07, 0.08, 0.094]))                     # cranium
+        d = smin(d, sd_ellipsoid(p, v(0, 0.14, 0.035), np.array([0.062, 0.058, 0.05])), 0.02)         # forehead
+        d = smin(d, sd_ellipsoid(p, v(0, 0.085, -0.082), np.array([0.05, 0.04, 0.028])), 0.02)        # occiput
+        d = smin(d, chain(p, [v(-0.05, 0.114, 0.066), v(-0.02, 0.12, 0.079), v(0.02, 0.12, 0.079), v(0.05, 0.114, 0.066)],
+                          [0.0045, 0.0058, 0.0058, 0.0045]), 0.01)                                     # brow ridge
+        d = smin(d, sd_ellipsoid(p, v(0, 0.068, 0.052), np.array([0.038, 0.028, 0.032])), 0.014)      # maxilla
+        d = smin(d, sd_ellipsoid(p, v(0, 0.045, 0.05), np.array([0.031, 0.012, 0.024])), 0.008)        # upper tooth ridge
+        d = smin(d, chain(p, [v(0, 0.104, 0.084), v(0, 0.088, 0.094)], [0.005, 0.0035]), 0.004)          # nasal bones
+        for sx in (1, -1):
+            d = smin(d, sd_ellipsoid(p, v(sx * 0.046, 0.078, 0.054), np.array([0.015, 0.014, 0.017])), 0.01)   # cheekbones
+            d = smin(d, sd_round_cone(p, v(sx * 0.054, 0.074, 0.042), v(sx * 0.061, 0.078, -0.006), 0.0062, 0.005), 0.012)  # zygomatic arch
+            d = smin(d, sd_ellipsoid(p, v(sx * 0.05, 0.068, -0.026), np.array([0.009, 0.014, 0.011])), 0.016)  # mastoid
+            d = smin(d, chain(p, [v(sx * 0.016, 0.084, 0.082), v(sx * 0.045, 0.081, 0.07), v(sx * 0.054, 0.1, 0.064)],
+                              [0.004, 0.005, 0.005]), 0.006)                                             # lower orbit rim
+        # Mandible: rami from the jaw joints in front of the ears; the body is a solid plate round to the chin.
+        jaw = np.full(len(p), 1e9)
+        for sx in (1, -1):
+            jaw = np.minimum(jaw, chain(p, [v(sx * 0.052, 0.068, -0.014), v(sx * 0.05, 0.035, -0.008), v(sx * 0.046, 0.006, -0.002)],
+                                         [0.0062, 0.0078, 0.0085], 0.004))
+            jaw = smin(jaw, sd_ellipsoid(p, v(sx * 0.049, 0.024, -0.004), np.array([0.0055, 0.022, 0.013])), 0.006)   # ramus plate
+            jaw = smin(jaw, sd_round_cone(p, v(sx * 0.05, 0.035, 0.0), v(sx * 0.047, 0.058, 0.016), 0.0055, 0.0028), 0.004)  # coronoid
+            for y0, z0 in ((0.0, 0.0), (0.018, -0.006)):   # lower and upper edge of the body
+                jaw = smin(jaw, chain(p, [v(sx * 0.046, 0.006 + y0 * 0.6, -0.002), v(sx * 0.038, y0, 0.032 + z0), v(sx * 0.02, y0 - 0.002, 0.058 + z0), v(0, y0 - 0.003, 0.066 + z0)],
+                                      [0.0075, 0.0075, 0.0078, 0.0078], 0.004), 0.012)
+        jaw = smin(jaw, sd_ellipsoid(p, v(0, -0.002, 0.066), np.array([0.018, 0.012, 0.01])), 0.008)    # chin
+        d = np.minimum(d, jaw)
+        # Holes: deep eye sockets, the nose opening, temples, the opening under the skull.
+        for sx in (1, -1):
+            d = smax(d, -sd_ellipsoid(p, v(sx * 0.031, 0.098, 0.082), np.array([0.0195, 0.0175, 0.034])), 0.004)
+            d = smax(d, -sd_ellipsoid(p, v(sx * 0.073, 0.108, 0.008), np.array([0.011, 0.026, 0.03])), 0.02)
+        d = smax(d, -smin(sd_ellipsoid(p, v(0, 0.066, 0.094), np.array([0.0105, 0.0135, 0.022])),
+                          sd_round_cone(p, v(0, 0.064, 0.096), v(0, 0.086, 0.094), 0.008, 0.003), 0.004), 0.003)
+        d = smax(d, -sd_ellipsoid(p, v(0, 0.045, -0.035), np.array([0.014, 0.012, 0.017])), 0.004)
+        d = np.minimum(d, teeth_upper(p))
+        d = np.minimum(d, teeth_lower(p))
+        return d
+
+    def teeth(pos):
+        cav = np.full(len(pos), 1e9)
+        for sx in (1, -1):
+            cav = np.minimum(cav, sd_ellipsoid(pos, v(sx * 0.031, 0.098, 0.07), np.array([0.0225, 0.0205, 0.03])))
+        cav = np.minimum(cav, sd_ellipsoid(pos, v(0, 0.068, 0.082), np.array([0.0125, 0.0165, 0.02])))
+        return [((cav < 0.0) & (np.minimum(teeth_upper(pos), teeth_lower(pos)) > 0.0012), IVORY * 0.2),
+                ((np.minimum(teeth_upper(pos), teeth_lower(pos)) < 0.0012), TOOTH)]
+    B.add("Head", skull, H + [-0.09, -0.03, -0.12], H + [0.09, 0.215, 0.115], 0.0015, special=teeth, keep=0.2)
+
+
+def vertebra(p, c, size, spin_len, spin_drop, trans):
+    """One vertebra at c: body (forward), arch, spinous process (back, angled down), transverse processes."""
+    s = size
+    d = sd_ellipsoid(p, c + [0, 0, 0.012 * s], np.array([0.015, 0.0075, 0.013]) * s)
+    d = smin(d, sd_ellipsoid(p, c + [0, 0.0, -0.004 * s], np.array([0.009, 0.005, 0.008]) * s), 0.003 * s)
+    d = smin(d, sd_round_cone(p, c + [0, 0, -0.008 * s], c + [0, -spin_drop, -spin_len], 0.0042 * s, 0.003 * s), 0.003 * s)
+    for sx in (1, -1):
+        d = smin(d, sd_round_cone(p, c + [sx * 0.006 * s, 0.0, -0.006 * s], c + [sx * trans, 0.002, -0.012 * s], 0.0035 * s, 0.003 * s), 0.003 * s)
+    d = smax(d, -sd_ellipsoid(p, c + [0, 0, -0.0035 * s], np.array([0.006, 0.02, 0.005]) * s), 0.002)   # spinal canal
+    return d
+
+
+def spine_pieces(B, J):
+    ys = []
+    # Cervical (7), thoracic (12), lumbar (5): (y, z, size, spinous length, drop, transverse reach)
+    for i in range(7):
+        y = J[BI["Head"]][1] - 0.012 - i * 0.0155
+        ys.append((y, -0.012 - 0.002 * i, 0.82, 0.016 + 0.003 * i, 0.004 + 0.001 * i, 0.016))
+    top = ys[-1][0] - 0.024
+    for i in range(12):
+        y = top - i * 0.0215
+        ys.append((y, -0.03 - 0.012 * math.sin(i / 11 * math.pi), 0.95 + 0.03 * i, 0.03, 0.012, 0.026 - 0.0005 * i))
+    top = ys[-1][0] - 0.028
+    for i in range(5):
+        y = top - i * 0.026
+        ys.append((y, -0.03 + 0.008 * i, 1.35 + 0.04 * i, 0.024, 0.004, 0.032))
+    owners = []
+    for y, z, size, sl, sd, tr in ys:
+        if y >= J[BI["Neck"]][1]:
+            bone = "Neck"
+        elif y >= J[BI["Spine1"]][1]:
+            bone = "Spine2"
+        elif y >= J[BI["Spine"]][1]:
+            bone = "Spine1" if y >= J[BI["Spine1"]][1] - 0.0 else "Spine"
+        else:
+            bone = "Spine" if y >= J[BI["Hips"]][1] + 0.05 else "Hips"
+        c = np.array([0, y, z])
+        f = (lambda c, size, sl, sd, tr: lambda p: vertebra(p, c, size, sl, sd, tr))(c, size, sl, sd, tr)
+        B.add(bone, f, c + [-0.06, -0.035, -0.07], c + [0.06, 0.025, 0.035], 0.0016)
+        owners.append((y, z, bone))
+    return ys
+
+
+RIB_W = [0.058, 0.083, 0.099, 0.11, 0.119, 0.126, 0.131, 0.133, 0.131, 0.124, 0.108, 0.092]
+
+
+def ribs(B, J, ys):
+    thor = ys[7:19]
+    for i, (yv, zv, *_rest) in enumerate(thor):
+        W = RIB_W[i]
+        Db, Df = 0.05 + 0.002 * i, 0.088 + 0.004 * min(i, 6) - 0.003 * max(0, i - 7)
+        zc = zv + 0.045
+        if i < 7:
+            end = math.pi - math.asin(min(0.024 / W, 0.9))
+        elif i < 10:
+            end = 0.8 * math.pi
+        else:
+            end = 0.6 * math.pi
+        drop = 0.03 + 0.011 * min(i, 6)
+        n = 14
+        pts, radii = [], []
+        for k in range(n + 1):
+            phi = 0.18 + (end - 0.18) * k / n
+            D = Db if phi < math.pi / 2 else Df
+            x = W * math.sin(phi)
+            z = zc - D * math.cos(phi)
+            y = yv - drop * (phi / math.pi) ** 1.5 + 0.004 * math.sin(phi)
+            pts.append([x, y, z])
+            radii.append(0.0048 if i > 0 else 0.0062)
+        pts.insert(0, [0.012, yv, zv - 0.004])
+        radii.insert(0, 0.004)
+        P = np.array(pts)
+        cart = P[-3:] if i < 10 else P[-1:]
+        f = (lambda P, radii: lambda p: chain(p, P, radii, 0.002))(P, radii)
+        special = (lambda cart: lambda pos: (np.min(np.linalg.norm(pos[:, None] - cart[None], axis=2), 1) < 0.018,
+                                             np.array([0.86, 0.85, 0.78])))(cart)
+        lo, hi = box_around(P, 0.012)
+        B.add("Spine2" if i < 10 else "Spine1", f, lo, hi, 0.0018, mirror=True, special=special)
+    # Sternum: manubrium and body, a thin plate down the front.
+    top, bot = thor[0][0] - 0.03, thor[6][0] - 0.05
+    def sternum(p):
+        d = sd_flat(p, np.array([0, top, 0.072]), np.array([0, top - 0.04, 0.083]), 0.022, 0.015, np.array([0, 0.25, 1]), 0.32)
+        d = smin(d, sd_flat(p, np.array([0, top - 0.045, 0.084]), np.array([0, bot, 0.1]), 0.016, 0.013, np.array([0, 0.2, 1]), 0.4), 0.004)
+        d = smin(d, sd_round_cone(p, np.array([0, bot, 0.1]), np.array([0, bot - 0.025, 0.102]), 0.008, 0.003), 0.003)
+        return d
+    B.add("Spine2", sternum, [-0.04, bot - 0.04, 0.05], [0.04, top + 0.03, 0.13], 0.0016)
+
+
+def shoulder_pieces(B, J):
+    def clavicle(p):
+        return chain(p, [[0.028, 1.372, 0.075], [0.07, 1.388, 0.066], [0.118, 1.396, 0.03], [0.158, 1.402, -0.008], [0.168, 1.404, -0.018]],
+                     [0.008, 0.0062, 0.0058, 0.0068, 0.0075], 0.003)
+    B.add("LeftShoulder", clavicle, [0.0, 1.35, -0.04], [0.19, 1.43, 0.1], 0.0016, mirror=True)
+
+    def scapula(p):
+        a, b2, c = np.array([0.066, 1.385, -0.084]), np.array([0.098, 1.215, -0.078]), np.array([0.152, 1.365, -0.05])
+        d = ud_triangle(p, a, b2, c) - 0.0035
+        d = smin(d, chain(p, [a, b2, c, a], [0.004, 0.0045, 0.006, 0.004]), 0.004)                            # thick rim
+        d = smin(d, chain(p, [[0.072, 1.352, -0.09], [0.12, 1.372, -0.09], [0.158, 1.398, -0.06], [0.172, 1.404, -0.03]],
+                          [0.0035, 0.0055, 0.0065, 0.007], 0.003), 0.004)                                        # spine + acromion
+        d = smin(d, sd_ellipsoid(p, np.array([0.158, 1.372, -0.034]), np.array([0.008, 0.016, 0.012])), 0.006)  # glenoid
+        d = smin(d, sd_round_cone(p, np.array([0.145, 1.385, -0.03]), np.array([0.15, 1.39, 0.005]), 0.005, 0.004), 0.004)  # coracoid
+        return d
+    B.add("LeftShoulder", scapula, [0.045, 1.19, -0.11], [0.19, 1.43, 0.02], 0.0018, mirror=True)
+
+
+def long_bone(p, a, b, r_shaft, ends):
+    d = sd_round_cone(p, a, b, r_shaft[0], r_shaft[1])
+    for c, r in ends:
+        d = smin(d, sd_ellipsoid(p, np.asarray(c, float), np.asarray(r, float)), 0.008)
+    return d
+
+
+def arm_pieces(B, J):
+    S, E, W = J[BI["LeftArm"]], J[BI["LeftForeArm"]], J[BI["LeftHand"]]
+    y = S[1]
+    def humerus(p):
+        d = long_bone(p, S + [0.022, 0, 0], E + [-0.016, 0, 0], (0.0115, 0.0098),
+                      [(S + [0.004, 0.003, -0.006], (0.021, 0.021, 0.021)), (S + [0.014, 0.008, 0.012], (0.012, 0.012, 0.012)),
+                       (E + [-0.008, 0, 0], (0.011, 0.01, 0.026))])
+        d = smax(d, -sd_ellipsoid(p, E + [-0.012, 0.0, -0.012], np.array([0.008, 0.007, 0.006])), 0.003)   # olecranon fossa
+        return d
+    B.add("LeftArm", humerus, [S[0] - 0.03, y - 0.035, -0.04], [E[0] + 0.01, y + 0.035, 0.04], 0.0018, mirror=True)
+    def forearm(p):
+        ulna = long_bone(p, E + [0.01, -0.002, -0.011], W + [-0.008, -0.004, -0.012], (0.0075, 0.0048),
+                         [(E + [-0.002, 0.0, -0.015], (0.012, 0.01, 0.009)), (W + [-0.006, -0.004, -0.013], (0.006, 0.006, 0.006))])
+        radius = long_bone(p, E + [0.01, 0.002, 0.012], W + [-0.01, 0.0, 0.009], (0.0058, 0.0098),
+                           [(E + [0.006, 0.002, 0.012], (0.005, 0.01, 0.01)), (W + [-0.008, 0.0, 0.008], (0.008, 0.011, 0.014))])
+        return np.minimum(ulna, radius)
+    B.add("LeftForeArm", forearm, [E[0] - 0.03, y - 0.03, -0.04], [W[0] + 0.01, y + 0.03, 0.04], 0.0016, mirror=True)
+    def hand(p):
+        h = W
+        d = np.full(len(p), 1e9)
+        for i, (dx, dz, r) in enumerate([(0.006, 0.012, 0.0055), (0.006, 0.0, 0.0058), (0.006, -0.012, 0.0055),
+                                          (0.019, 0.016, 0.0058), (0.019, 0.005, 0.006), (0.019, -0.006, 0.0058), (0.018, -0.016, 0.0055),
+                                          (0.006, 0.022, 0.005)]):
+            d = smin(d, sd_ellipsoid(p, h + [dx, -0.002, dz], np.array([r, r * 0.85, r])), 0.002)          # carpals
+        fingers = [(0.016, 1.0, 0.062), (0.005, 1.08, 0.066), (-0.006, 1.02, 0.062), (-0.016, 0.85, 0.056)]  # z, length factor, metacarpal end x
+        for z0, L, mx in fingers:
+            a = h + [0.03, 0.0, z0 * 0.9]
+            m = h + [mx, -0.001, z0 * 1.15]
+            d = np.minimum(d, long_bone(p, a, m, (0.0042, 0.0035), [(a, (0.005, 0.005, 0.005)), (m, (0.0052, 0.0055, 0.005))]))
+            q = m + [0.004, 0, 0]
+            for seg, (ln, r) in enumerate([(0.038, 0.0042), (0.024, 0.0036), (0.017, 0.0031)]):
+                ln *= L
+                drop = 0.002 * (seg + 1)
+                e = q + [ln, -drop, z0 * 0.06]
+                d = np.minimum(d, long_bone(p, q + [0.003, 0, 0], e - [0.002, 0, 0], (r, r * 0.85),
+                                            [(q + [0.004, 0, 0], (r * 1.15, r * 1.1, r * 1.15)), (e - [0.002, 0, 0], (r * 1.05, r, r * 1.05))]))
+                q = e + [0.003, -0.0005, 0]
+        # Thumb: metacarpal and two phalanges pointing forward-out.
+        t = h + [0.012, -0.004, 0.024]
+        direc = normalize(np.array([0.62, -0.12, 0.78]))
+        q = t
+        for ln, r in [(0.04, 0.0048), (0.03, 0.0042), (0.022, 0.0036)]:
+            e = q + direc * ln
+            d = np.minimum(d, long_bone(p, q + direc * 0.003, e - direc * 0.002, (r, r * 0.85),
+                                        [(q + direc * 0.004, (r * 1.15,) * 3), (e - direc * 0.002, (r * 1.05,) * 3)]))
+            q = e + direc * 0.003
+            direc = normalize(direc + np.array([0.18, -0.02, -0.1]))
+        return d
+    B.add("LeftHand", hand, [W[0] - 0.01, W[1] - 0.025, -0.035], [W[0] + 0.2, W[1] + 0.02, 0.1], 0.0011, mirror=True)
+
+
+def pelvis_piece(B, J):
+    H = J[BI["Hips"]]
+    v = lambda x, y, z: H + np.array([x, y, z])
+    def half(p):
+        x = p[:, 0]
+        shell = np.abs(sd_ellipsoid(p, v(0.055, 0.06, -0.005), np.array([0.085, 0.072, 0.07]))) - 0.006
+        region = np.maximum.reduce([0.05 - x, v(0, 0.005, 0)[1] - p[:, 1], p[:, 2] - (H[2] + 0.045), (H[2] - 0.072) - p[:, 2]])
+        ilium = smax(shell, region, 0.007)
+        crest = np.abs(sd_ellipsoid(p, v(0.055, 0.06, -0.005), np.array([0.085, 0.072, 0.07])))
+        crest = np.maximum(crest - 0.0075, np.abs(p[:, 1] - (H[1] + 0.118)) - 0.012)
+        ilium = smin(ilium, np.maximum(crest, region), 0.003)
+        d = ilium
+        d = smin(d, sd_round_cone(p, v(0.075, 0.015, -0.012), v(0.085, -0.04, 0.0), 0.02, 0.022), 0.012)      # body to the socket
+        d = smin(d, sd_ellipsoid(p, v(0.082, -0.045, 0.0), np.array([0.022, 0.028, 0.028])), 0.01)              # acetabulum
+        d = smax(d, -(np.linalg.norm(p - v(0.098, -0.05, 0.0), axis=-1) - 0.024), 0.003)                     # the socket
+        d = smin(d, chain(p, [v(0.072, -0.065, -0.012), v(0.058, -0.105, -0.03), v(0.048, -0.11, -0.012), v(0.03, -0.09, 0.03), v(0.006, -0.075, 0.048)],
+                          [0.013, 0.013, 0.01, 0.008, 0.009], 0.004), 0.008)                                       # ischium, inferior ramus
+        d = smin(d, chain(p, [v(0.07, -0.04, 0.02), v(0.04, -0.058, 0.04), v(0.008, -0.068, 0.05)], [0.01, 0.0085, 0.009], 0.003), 0.006)  # superior ramus
+        d = smin(d, chain(p, [v(0.03, 0.04, -0.058), v(0.055, 0.05, -0.045)], [0.016, 0.014]), 0.01)            # sacroiliac joint
+        # Sacrum (wedge) and coccyx, centred.
+        d = np.minimum(d, sd_flat(p, v(0, 0.06, -0.052), v(0, -0.04, -0.078), 0.034, 0.012, np.array([0, -0.3, 1]), 0.42))
+        d = np.minimum(d, chain(p, [v(0, -0.045, -0.078), v(0, -0.06, -0.07), v(0, -0.07, -0.058)], [0.008, 0.006, 0.004]))
+        for k in range(4):   # sacral foramina
+            d = smax(d, -(np.linalg.norm(p - v(0.014, 0.035 - k * 0.022, -0.04 - k * 0.008), axis=-1) - 0.0045), 0.002)
+        return d
+    B.add("Hips", sym(half), H + [-0.16, -0.14, -0.11], H + [0.16, 0.15, 0.1], 0.0019)
+
+
+def leg_pieces(B, J):
+    Hp, K, A, T = J[BI["LeftUpLeg"]], J[BI["LeftLeg"]], J[BI["LeftFoot"]], J[BI["LeftToeBase"]]
+    def femur(p):
+        d = sd_ellipsoid(p, Hp + [0.006, 0.0, 0.0], np.array([0.022, 0.022, 0.022]))                       # head
+        d = smin(d, sd_round_cone(p, Hp + [0.01, -0.004, 0], Hp + [0.045, -0.03, 0.0], 0.013, 0.016), 0.006)  # neck
+        d = smin(d, sd_ellipsoid(p, Hp + [0.055, -0.018, -0.006], np.array([0.016, 0.022, 0.018])), 0.008)   # greater trochanter
+        d = smin(d, sd_ellipsoid(p, Hp + [0.022, -0.055, -0.012], np.array([0.008, 0.01, 0.008])), 0.006)    # lesser trochanter
+        d = smin(d, sd_round_cone(p, Hp + [0.045, -0.04, 0.0], K + [0.002, 0.04, 0.004], 0.0145, 0.0125), 0.012)  # shaft
+        for dx in (-0.019, 0.018):
+            d = smin(d, sd_ellipsoid(p, K + [dx, 0.016, -0.006], np.array([0.017, 0.022, 0.026])), 0.01)     # condyles
+        d = smax(d, -sd_ellipsoid(p, K + [0, 0.012, -0.024], np.array([0.007, 0.016, 0.012])), 0.004)         # notch
+        return d
+    B.add("LeftUpLeg", femur, [Hp[0] - 0.05, K[1] - 0.02, -0.05], [Hp[0] + 0.09, Hp[1] + 0.035, 0.05], 0.0019, mirror=True)
+    def shin(p):
+        d = sd_ellipsoid(p, K + [0, -0.014, -0.002], np.array([0.036, 0.012, 0.028]))                      # plateau
+        d = smin(d, sd_round_cone(p, K + [0, -0.02, 0.004], A + [0, 0.045, 0.002], 0.016, 0.011), 0.012)     # tibia
+        d = smin(d, sd_ellipsoid(p, K + [0, -0.045, 0.026], np.array([0.008, 0.012, 0.006])), 0.005)          # tuberosity
+        d = smin(d, sd_ellipsoid(p, A + [0.0, 0.035, 0.0], np.array([0.019, 0.013, 0.018])), 0.008)
+        d = smin(d, sd_ellipsoid(p, A + [-0.016, 0.024, 0.002], np.array([0.008, 0.012, 0.009])), 0.004)      # medial malleolus
+        fib = chain(p, [K + [0.026, -0.03, -0.012], K + [0.028, -0.06, -0.012], A + [0.026, 0.06, -0.008], A + [0.027, 0.022, -0.006]],
+                    [0.009, 0.0062, 0.0058, 0.0088], 0.004)
+        d = np.minimum(d, fib)
+        pat = sd_ellipsoid(p, K + [0, 0.02, 0.034], np.array([0.02, 0.022, 0.009]))                         # kneecap
+        return np.minimum(d, pat)
+    B.add("LeftLeg", shin, [K[0] - 0.05, A[1] + 0.005, -0.045], [K[0] + 0.05, K[1] + 0.05, 0.05], 0.0018, mirror=True)
+    def foot(p):
+        d = sd_ellipsoid(p, A + [0, 0.002, 0.004], np.array([0.016, 0.013, 0.022]))                         # talus
+        d = smin(d, sd_ellipsoid(p, A + [0.004, -0.02, -0.032], np.array([0.016, 0.022, 0.03])), 0.008)      # heel bone
+        for i, (dx, dz, r) in enumerate([(-0.012, 0.03, 0.009), (0.0, 0.034, 0.008), (0.012, 0.03, 0.008), (0.022, 0.02, 0.009), (-0.006, 0.048, 0.007), (0.006, 0.05, 0.007), (0.017, 0.045, 0.007)]):
+            d = smin(d, sd_ellipsoid(p, A + [dx, -0.012, dz], np.array([r, r * 0.9, r])), 0.003)               # tarsals
+        meta = [(-0.016, 0.0072), (-0.004, 0.0056), (0.007, 0.0054), (0.017, 0.0052), (0.026, 0.0055)]
+        for dx, r in meta:
+            a = A + [dx * 0.8, -0.016, 0.055]
+            e = np.array([A[0] + dx * 1.05, 0.009, T[2] - 0.006 - abs(dx) * 0.35])
+            d = np.minimum(d, long_bone(p, a, e, (r * 0.75, r * 0.7), [(a, (r, r, r)), (e, (r * 1.05, r, r))]))
+        return d
+    B.add("LeftFoot", foot, [A[0] - 0.04, -0.01, -0.075], [A[0] + 0.045, A[1] + 0.03, T[2] + 0.005], 0.0013, mirror=True)
+    def toes(p):
+        d = np.full(len(p), 1e9)
+        for dx, r, L in [(-0.016, 0.0058, 1.15), (-0.004, 0.0042, 1.0), (0.007, 0.0038, 0.9), (0.017, 0.0036, 0.8), (0.026, 0.0035, 0.7)]:
+            q = np.array([A[0] + dx * 1.07, 0.008, T[2] + 0.006 - abs(dx) * 0.35])
+            for seg, ln in enumerate([0.022, 0.012, 0.009][: 2 if dx == -0.016 else 3]):
+                e = q + [0, -0.0008, ln * L]
+                d = np.minimum(d, long_bone(p, q, e, (r * 0.8, r * 0.7), [(q, (r, r * 0.9, r)), (e, (r * 0.9, r * 0.85, r * 0.9))]))
+                q = e + [0, 0, 0.0025]
+        return d
+    B.add("LeftToeBase", toes, [A[0] - 0.035, -0.005, T[2] - 0.01], [A[0] + 0.045, 0.025, T[2] + 0.08], 0.0011, mirror=True)
+
+
+def bake_skeleton():
+    J = rest_joints()
+    B = Bones()
+    skull_piece(B, J)
+    ys = spine_pieces(B, J)
+    ribs(B, J, ys)
+    shoulder_pieces(B, J)
+    arm_pieces(B, J)
+    pelvis_piece(B, J)
+    leg_pieces(B, J)
+    mat = Material("Bone", roughness=0.72, metalness=0.0, extras={"specular": 0.35})
+    return B.prims(mat), J
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    which = sys.argv[1:] or ["human", "cat", "dog", "anime"]
+    which = sys.argv[1:] or ["human", "cat", "dog", "skeleton"]
     for key in which:
         print("baking", key)
         prims, joints = globals()["bake_" + key]()

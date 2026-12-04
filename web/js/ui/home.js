@@ -34,7 +34,8 @@ export function renderHome(nav) {
           h("li", {}, "Good, even light; a plain background helps."),
           h("li", {}, "Fitted clothes show the joints better than baggy ones."),
           h("li", {}, "One person in view. Start and end standing still for a moment."),
-          h("li", {}, "Side-on or front-on both work; avoid hiding limbs behind the body.")))));
+          h("li", {}, "Side-on or front-on both work; avoid hiding limbs behind the body."))),
+      h("button.link.about-link", { onclick: () => nav.go("about") }, "About & licences")));
 
   async function refresh() {
     let takes = [];

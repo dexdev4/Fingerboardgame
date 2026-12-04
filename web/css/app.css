@@ -162,3 +162,6 @@ button.link { background: transparent; color: var(--accent-2); padding: 4px 8px;
 .blend-part small { font-size: 11px; color: var(--dim); }
 .blend-part.stock { background: var(--accent-2); border-color: var(--accent-2); color: #061524; }
 .blend-part.stock small { color: #0b2a44; }
+
+.about-link { display: block; margin: 18px auto 8px; background: none; border: none; color: var(--dim, #8a93a6); text-decoration: underline; font-size: 13px; }
+.licence-text { white-space: pre-wrap; font-size: 11px; line-height: 1.45; max-height: 50vh; overflow: auto; margin: 10px 0 0; color: var(--dim, #8a93a6); }

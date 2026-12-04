@@ -1,4 +1,4 @@
-// Editor: watch the animation on the 3D mannequin (or a human, cat or anime character), compare with the source video, tweak it with
+// Editor: watch the animation on the 3D mannequin (or the human, cat, dog or skeleton), compare with the source video, tweak it with
 // words ("raise the arms 20°, make it loop"), trim the start/end, set smoothing and root motion,
 // then export.
 

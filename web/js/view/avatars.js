@@ -1,7 +1,7 @@
-// Preview characters for trying out animations: a human, a cat, a dog and an anime girl (plus the
-// plain mannequin in mannequin.js, which is also what the file exports carry). They are
-// artist-made models baked onto the app's 22-bone rig by tools/bake_avatars.py
-// (web/assets/avatars/*.glb, credits in CREDITS.md next to them).
+// Preview characters for trying out animations: a human, a cat, a dog and a skeleton (plus the
+// plain mannequin in mannequin.js, which is also what the file exports carry). They are baked
+// onto the app's 22-bone rig by tools/bake_avatars.py (web/assets/avatars/*.glb): the human, cat
+// and dog from Quaternius' CC0 models, the skeleton sculpted entirely in code (CREDITS.md).
 //
 // Each GLB's skin IS the rig: joint b is rig bone b, its rest pose is the T-pose with identity
 // local rotations, and extras.pocketmocap.joints gives the character's own joint positions. So a
@@ -16,7 +16,7 @@ export const AVATARS = {
   human: { label: "Human", file: "human.glb" },
   cat: { label: "Cat", file: "cat.glb" },
   dog: { label: "Dog", file: "dog.glb" },
-  anime: { label: "Anime", file: "anime.glb" },
+  skeleton: { label: "Skeleton", file: "skeleton.glb" },
 };
 
 const BASE_URL = new URL("../../assets/avatars/", import.meta.url);
@@ -110,8 +110,6 @@ export function parseAvatar(buffer) {
 
 // ---- materials (browser) --------------------------------------------------------------------
 
-let toonRamp = null;
-
 async function texture(img, srgb) {
   if (!img) return null;
   const bitmap = await createImageBitmap(new Blob([img.bytes], { type: img.mime }), { imageOrientation: "none", premultiplyAlpha: "none" });
@@ -137,14 +135,6 @@ async function makeMaterial(d) {
     depthWrite: d.alpha !== "BLEND",
     alphaTest: d.alpha === "MASK" ? d.cutoff : 0,
   };
-  if (d.toon) {
-    if (!toonRamp) {
-      toonRamp = new THREE.DataTexture(new Uint8Array([178, 178, 178, 255, 222, 222, 222, 255, 255, 255, 255, 255]), 3, 1);
-      toonRamp.minFilter = toonRamp.magFilter = THREE.NearestFilter;
-      toonRamp.needsUpdate = true;
-    }
-    return new THREE.MeshToonMaterial({ ...common, gradientMap: toonRamp });
-  }
   const m = new THREE.MeshPhysicalMaterial({
     ...common,
     roughness: d.roughness,
@@ -152,23 +142,13 @@ async function makeMaterial(d) {
     normalMap: await texture(d.normalMap, false),
     roughnessMap: await texture(d.roughnessMap, false),
     clearcoat: d.clearcoat || 0,
+    specularIntensity: d.specular ?? 1,
     clearcoatRoughness: 0.1,
     sheen: d.sheen ? 1 : 0,
     sheenRoughness: 0.6,
     sheenColor: d.sheen ? new THREE.Color().setRGB(...d.sheen, THREE.SRGBColorSpace) : undefined,
   });
   return m;
-}
-
-/** An inverted-hull outline for toon parts: the same skinned mesh pushed out along its normals. */
-function outlineOf(geometry, width, source) {
-  const g = geometry.clone();
-  const p = g.attributes.position, n = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + n.getX(i) * width, p.getY(i) + n.getY(i) * width, p.getZ(i) + n.getZ(i) * width);
-  // Cut-out (alpha-masked) parts keep their holes in the outline too.
-  const m = new THREE.MeshBasicMaterial({ color: 0x3a3040, side: THREE.BackSide, map: source.alphaTest ? source.map : null, alphaTest: source.alphaTest });
-  m.toneMapped = false;
-  return { geometry: g, material: m, renderOrder: -1 };
 }
 
 // ---- loading --------------------------------------------------------------------------------
@@ -195,7 +175,6 @@ export function loadAvatar(key) {
       for (const p of parsed.parts) {
         const material = await makeMaterial(p.material);
         parts.push({ geometry: p.geometry, material, renderOrder: p.material.order || 0 });
-        if (p.material.outline) parts.push(outlineOf(p.geometry, p.material.outline, material));
       }
       const avatar = { joints: parsed.joints, parts };
       cache.set(key, avatar);

@@ -1,4 +1,4 @@
-// The preview characters (human, cat, dog, anime): baked GLBs that are valid skinned meshes on
+// The preview characters (human, cat, dog, skeleton): baked GLBs that are valid skinned meshes on
 // the rig, stand on the floor in the T-pose, and whose skinning carries every part with its bones.
 
 import assert from "node:assert/strict";
@@ -52,7 +52,7 @@ function skin(g, joints, local) {
 }
 
 test("every model character has a baked file", () => {
-  assert.deepEqual(KEYS.sort(), ["anime", "cat", "dog", "human"]);
+  assert.deepEqual(KEYS.sort(), ["cat", "dog", "human", "skeleton"]);
 });
 
 for (const key of KEYS) {
@@ -80,10 +80,11 @@ for (const key of KEYS) {
       for (const v of g.index.array) assert.ok(v < P.count);
       assert.ok(material.map || material.vertexColors || material.color, "has a colour");
     }
-    assert.ok(verts > 5000 && verts < 150000, `${verts} vertices`);
+    assert.ok(verts > 5000 && verts < 160000, `${verts} vertices`);
     assert.ok(Math.abs(minY) < 0.002, `feet on the floor (${minY.toFixed(3)})`);
     assert.ok(maxY > 1.5 && maxY < 2.0, `height ${maxY.toFixed(2)} m`);
-    assert.ok(parts.some((p) => p.material.map), "textured");
+    if (key !== "skeleton") assert.ok(parts.some((p) => p.material.map), "textured");
+    else assert.ok(parts.every((p) => p.material.vertexColors), "the skeleton is coloured per vertex");
   });
 
   test(`${key}: hands, feet and head move rigidly with their bones; nothing flies off`, () => {

@@ -107,7 +107,7 @@ def check_gif(path):
 def check_avatars():
     """The baked preview characters open in Blender as a 22-bone armature with a textured skinned mesh."""
     folder = os.path.join(HERE, "..", "..", "web", "assets", "avatars")
-    for name in ["human", "cat", "dog", "anime"]:
+    for name in ["human", "cat", "dog", "skeleton"]:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.gltf(filepath=os.path.join(folder, f"{name}.glb"))
         arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
@@ -115,7 +115,7 @@ def check_avatars():
         assert len(arms) == 1 and len(arms[0].data.bones) == 22, f"{name}: 22-bone armature"
         assert meshes and all(m.find_armature() for m in meshes), f"{name}: skinned mesh"
         images = [i for i in bpy.data.images if i.size[0] > 0]
-        assert images, f"{name}: textures load"
+        assert images or name == "skeleton", f"{name}: textures load"  # the skeleton is coloured per vertex
         print(f"  {name}.glb: {len(meshes[0].data.polygons)} faces, {len(images)} textures, {len(bpy.data.materials)} materials")
 
 
