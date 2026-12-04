@@ -21,6 +21,8 @@ export function renderHome(nav) {
       h("div.row", { style: { margin: "18px 0 6px" } },
         h("button.primary.big", { onclick: () => nav.go("record") }, "● Record"),
         h("button.secondary.big", { onclick: () => file.click() }, "Import video")),
+      h("button.secondary.big.stock-btn", { onclick: () => nav.go("library") }, "Stock animations",
+        h("small.dim", {}, "Sit, lie down, walk, run, jump, wave and more: ready to use, no video needed")),
       file,
       h("h2", {}, "Your takes"),
       list,
@@ -42,7 +44,7 @@ export function renderHome(nav) {
       console.error(e);
     }
     if (!takes.length) {
-      list.replaceChildren(h("p.dim.small", {}, "No takes yet. Record a video or import one to get started."));
+      list.replaceChildren(h("p.dim.small", {}, "No takes yet. Record a video, import one, or start from a stock animation."));
       return;
     }
     list.replaceChildren(...takes.map((t) => h("div.card.take", { onclick: () => nav.go("editor", { id: t.id }) },

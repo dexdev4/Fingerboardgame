@@ -21,6 +21,15 @@ The editor's 3D preview can show the animation on four characters. Tap the chips
 
 They're all built in code on the same 22-bone skeleton, so they need no model downloads, and every take plays on any of them. The app remembers your pick, and the video/GIF export renders whichever character you choose. FBX/GLB/BVH files contain the skeleton (plus the optional mannequin) to retarget onto your own characters.
 
+## Stock animations
+
+No video needed: **Stock animations** on the home screen opens a library of ready-made animations on the same rig. Tap one to preview it, then **Use this** to open it in the editor like any take.
+
+- **Poses (still):** T-pose, A-pose, standing, hands on hips, arms crossed, arms up (cheer), hands up, pointing, sitting on a chair, sitting cross-legged, sitting with legs out, kneeling, kneeling on one knee, crouching, lying on the back, lying face down, lying on the side, push-up plank.
+- **Moves (loops):** idle breathing, walk, run, sprint, sneak, jump, jumping jacks, squats, wave, clap, punch combo, dance bounce, sitting idle.
+
+Every loop's last frame leads straight back into its first. With **Follow movement**, walks and runs travel forward exactly as far as their steps carry them, so the planted feet don't slide. **In place** keeps them on the spot for game engines that move the character themselves. Trimming, prompt tweaks ("mirror it", "slower", "raise the arms 20°", "make it look tired"), the clean-up switches, the characters and every export format all work on stock animations. They're generated in code (`web/js/motion/stock.js`), so they add nothing to the download.
+
 ## Clean-up options
 
 The editor's **Clean-up** section has switches for common mocap fixes:

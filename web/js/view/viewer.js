@@ -278,6 +278,7 @@ export function createStudio(clip, { width, height, background = "dark", view = 
       figure.dispose();
       scene.environment?.dispose();
       renderer.dispose();
+      renderer.forceContextLoss(); // free the WebGL context now (browsers cap how many are open)
     },
   };
 }

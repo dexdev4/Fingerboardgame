@@ -9,6 +9,7 @@ import { AVATARS, Viewer } from "../view/viewer.js";
 import { getPref, setPref } from "./prefs.js";
 import { drawLandmarks } from "../view/overlay.js";
 import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
+import { STOCK } from "../motion/stock.js";
 
 /** Clean-up switches (take.settings keys → label, hint). See motion/cleanup.js. */
 const LOCKS = {
@@ -200,6 +201,7 @@ export function renderEditor(nav, { id }) {
   function buildPanel() {
     renderTweaks();
     const s = take.settings;
+    const stock = !!take.stock;
     const n = take.frames.length;
     const startLabel = h("span");
     const endLabel = h("span");
@@ -238,8 +240,8 @@ export function renderEditor(nav, { id }) {
       h("h2", {}, "Trim"),
       h("div.kv", {}, h("span", {}, "Start"), startLabel), startIn,
       h("div.kv", {}, h("span", {}, "End"), endLabel), endIn,
-      h("h2", {}, "Smoothing"),
-      h("div.kv", {}, h("span", {}, "Less jitter vs. more detail"), smoothLabel), smoothIn,
+      ...(stock ? [] : [h("h2", {}, "Smoothing"),
+        h("div.kv", {}, h("span", {}, "Less jitter vs. more detail"), smoothLabel), smoothIn]),
       h("h2", {}, "Movement"),
       segmented([["inplace", "In place"], ["track", "Follow movement"]], s.root, (v) => {
         s.root = v;
@@ -247,11 +249,13 @@ export function renderEditor(nav, { id }) {
         buildPanel();
         persist();
       }),
-      h("p.dim.small", {}, s.root === "track"
+      h("p.dim.small", {}, stock ? (s.root === "track"
+        ? "Walks and runs travel forward at the speed of their steps."
+        : "The character stays on the spot (best for game loops: the engine moves it).") : s.root === "track"
         ? "The character travels and jumps like the person did: across the picture, toward and away from the camera, and up for jumps."
         : "The character stays on the spot with its feet on the floor (best for loops and game moves)."),
       h("h2", {}, "Clean-up"),
-      ...Object.entries(LOCKS).map(([k, [label, hint]]) => {
+      ...Object.entries(LOCKS).filter(([k]) => !(stock && k === "footLock")).map(([k, [label, hint]]) => {
         const on = k === "footLock" ? s.footLock !== false : !!s[k];
         const disabled = k === "footLock" && s.root !== "track";
         return h(`label.switch${disabled ? ".disabled" : ""}`, { title: hint },
@@ -265,23 +269,28 @@ export function renderEditor(nav, { id }) {
       }),
       h("h2", {}, "Playback"),
       segmented([[0.25, "¼×"], [0.5, "½×"], [1, "1×"]], speed, (v) => (speed = v)),
-      h("h2", {}, "Body in view"),
-      ...bodyInView(clip?.stats?.seen),
-      segmented([["still", "Keep hidden parts still"], ["guess", "Guess them"]], s.visibleOnly === false ? "guess" : "still", (v) => {
-        snapshot();
-        s.visibleOnly = v === "still";
-        resolve();
-        buildPanel();
-        persist();
-      }),
-      h("p.dim.small", {}, s.visibleOnly === false
-        ? "Parts the camera couldn't see follow the detector's guess (can be wrong or jittery)."
-        : "Only what the camera saw is animated. Parts out of view stand relaxed (legs straight, arms at the sides, head level)."),
-      h("h2", {}, "Capture"),
-      h("div.kv", {}, h("span", {}, "Person found"), h("span", { style: { color: rate < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(rate * 100)}% of frames`)),
-      h("div.kv", {}, h("span", {}, "Frames"), h("span", {}, `${n} at ${take.fps} fps`)),
-      h("div.kv", {}, h("span", {}, "Longest gap filled"), h("span", {}, `${clip?.stats?.longestGap ?? 0} frames`)),
-      rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
+      ...(stock ? [
+        h("h2", {}, "Stock animation"),
+        h("p.dim.small", {}, `${STOCK[take.stock]?.description || ""} Made in the app, not captured: tweak it with words, e.g. “raise the arms”, “slower”, “mirror it”.`),
+      ] : [
+        h("h2", {}, "Body in view"),
+        ...bodyInView(clip?.stats?.seen),
+        segmented([["still", "Keep hidden parts still"], ["guess", "Guess them"]], s.visibleOnly === false ? "guess" : "still", (v) => {
+          snapshot();
+          s.visibleOnly = v === "still";
+          resolve();
+          buildPanel();
+          persist();
+        }),
+        h("p.dim.small", {}, s.visibleOnly === false
+          ? "Parts the camera couldn't see follow the detector's guess (can be wrong or jittery)."
+          : "Only what the camera saw is animated. Parts out of view stand relaxed (legs straight, arms at the sides, head level)."),
+        h("h2", {}, "Capture"),
+        h("div.kv", {}, h("span", {}, "Person found"), h("span", { style: { color: rate < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(rate * 100)}% of frames`)),
+        h("div.kv", {}, h("span", {}, "Frames"), h("span", {}, `${n} at ${take.fps} fps`)),
+        h("div.kv", {}, h("span", {}, "Longest gap filled"), h("span", {}, `${clip?.stats?.longestGap ?? 0} frames`)),
+        rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
+      ]),
     ].filter(Boolean));
   }
 

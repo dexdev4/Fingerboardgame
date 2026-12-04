@@ -259,6 +259,48 @@ async function main() {
   console.log(`  with "Guess them": knees ${guess.kneeL.toFixed(0)}°, ${guess.kneeR.toFixed(0)}°`);
   expect(Math.max(guess.kneeL, guess.kneeR) > 5, "“Guess them” brings back the detector's guess for the legs");
 
+  console.log("\n== stock animations ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.getByRole("button", { name: /Stock animations/ }).click();
+  await page.locator(".lib-item", { hasText: "Sitting (chair)" }).waitFor();
+  expect(await page.locator(".lib-item").count() >= 25, `the library lists poses and moves (${await page.locator(".lib-item").count()})`);
+  await page.waitForTimeout(800);
+  await shot(page, "stock_1_library");
+  await page.locator(".lib-item", { hasText: "Sitting (chair)" }).click();
+  await page.waitForTimeout(600);
+  expect((await page.locator(".lib-title").textContent()) === "Sitting (chair)", "tapping an item previews it");
+  await shot(page, "stock_2_sit");
+  await page.locator(".lib-item", { hasText: /^Run/ }).click();
+  await page.getByRole("button", { name: "Use this" }).click();
+  await page.getByRole("button", { name: "Export" }).waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1200);
+  await shot(page, "stock_3_editor");
+  const run = await page.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings } = await import("/js/motion/take.js");
+    const take = await loadTake((await listTakes())[0].id);
+    const clip = solveWithSettings(take);
+    take.settings.root = "track";
+    const moving = solveWithSettings(take);
+    return { stock: take.stock, frames: clip.frameCount, thumb: !!take.thumb, travel: moving.root.at(-1)[2],
+      panel: document.querySelector(".panel").textContent };
+  });
+  expect(run.stock === "run" && run.frames > 20, `“Use this” makes a take from the stock run (${run.frames} frames)`);
+  expect(run.thumb, "the stock take gets a thumbnail for the takes list");
+  expect(run.travel > 1, `with Follow movement the run travels forward (${run.travel.toFixed(2)} m)`);
+  expect(/Stock animation/.test(run.panel) && !/Person found/.test(run.panel), "the editor shows stock info instead of capture stats");
+  await page.locator(".promptbox input").fill("mirror it and make it slower");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await page.waitForTimeout(600);
+  expect(/Mirrored/i.test(await page.locator(".reply").textContent()), "prompt tweaks work on stock animations");
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByText("For game engines").waitFor();
+  const sfbx = await download(page, "FBX — Unreal");
+  expect(sfbx.name.endsWith(".fbx") && sfbx.bytes.length > 10000, `the stock run exports as FBX (${sfbx.bytes.length} bytes)`);
+  const sglb = await download(page, "glTF / GLB");
+  const srep = await require("gltf-validator").validateBytes(new Uint8Array(sglb.bytes));
+  expect(srep.issues.numErrors === 0, "the stock run's GLB passes the glTF validator");
+
   console.log("\n== record with the (fake) camera ==");
   await page.evaluate(() => window.pocketmocap.nav.home());
   await page.getByRole("button", { name: "● Record" }).click();

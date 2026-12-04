@@ -6,8 +6,9 @@ import { renderRecord } from "./ui/record.js";
 import { renderProcess } from "./ui/process.js";
 import { renderEditor } from "./ui/editor.js";
 import { renderExport } from "./ui/export.js";
+import { renderLibrary } from "./ui/library.js";
 
-const SCREENS = { home: renderHome, record: renderRecord, process: renderProcess, editor: renderEditor, export: renderExport };
+const SCREENS = { home: renderHome, record: renderRecord, process: renderProcess, editor: renderEditor, export: renderExport, library: renderLibrary };
 const root = document.getElementById("app");
 const stack = []; // [{ name, params, view }]
 

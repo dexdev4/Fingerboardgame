@@ -8,6 +8,7 @@
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
 import { applyEdits } from "./edits.js";
 import { applyCleanup } from "./cleanup.js";
+import { STOCK, buildStock } from "./stock.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
@@ -29,6 +30,20 @@ export function createTake({ name, fps, width, height, duration, frames }) {
     duration,
     frames,
     settings: { ...DEFAULT_SETTINGS, end: frames.length, edits: [] },
+  };
+}
+
+/**
+ * A take made from a stock animation (stock.js) instead of a video: no landmarks, the clip is
+ * generated from `take.stock` whenever it is solved. Empty frames keep the frame count (trim).
+ */
+export function createStockTake(key) {
+  const def = STOCK[key];
+  const clip = buildStock(key);
+  return {
+    ...createTake({ name: def.label, fps: clip.fps, width: 1, height: 1, duration: clip.frameCount / clip.fps,
+      frames: Array.from({ length: clip.frameCount }, () => ({ world: null, image: null, vis: null })) }),
+    stock: key,
   };
 }
 
@@ -80,12 +95,21 @@ export function unpackFrames(packed) {
  */
 export function solveWithSettings(take) {
   const s = { ...DEFAULT_SETTINGS, ...take.settings };
+  if (take.stock) {
+    // Stock clips: generated, then trimmed; their steps already match their travel (no foot lock).
+    const full = buildStock(take.stock, { root: s.root });
+    const start = Math.max(0, Math.min(s.start || 0, full.frameCount - 1));
+    const end = Math.max(start + 1, Math.min(s.end ?? full.frameCount, full.frameCount));
+    const clip = { ...full, frameCount: end - start, local: full.local.slice(start, end), root: full.root.slice(start, end).map((r) => [r[0] - full.root[start][0], r[1], r[2] - full.root[start][2]]) };
+    return applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []);
+  }
   const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly });
   return applyEdits(applyCleanup(clip, s), s.edits || []);
 }
 
 /** Share of frames where a person was found (0..1). */
 export function detectionRate(take) {
+  if (take.stock) return 1;
   if (!take.frames.length) return 0;
   return take.frames.filter((f) => f.world).length / take.frames.length;
 }
