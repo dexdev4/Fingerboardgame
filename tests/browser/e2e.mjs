@@ -133,6 +133,29 @@ async function main() {
   await page.locator("label.switch", { hasText: "Level shoulders" }).click(); // back off for the checks below
   await page.waitForTimeout(800);
 
+  console.log("\n== blend with a stock animation ==");
+  await page.locator(".blend-select").selectOption("sitChair");
+  await page.waitForTimeout(900);
+  const sat = await measureNewestTake(page);
+  const hipsY = await page.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings } = await import("/js/motion/take.js");
+    const { forwardKinematics, BONE_INDEX: B } = await import("/js/motion/skeleton.js");
+    const take = await loadTake((await listTakes())[0].id);
+    const clip = solveWithSettings(take);
+    const f = Math.floor(clip.frameCount / 2);
+    return forwardKinematics(clip.local[f], clip.root[f]).pos[B.Hips][1];
+  });
+  expect(hipsY > 0.4 && hipsY < 0.6, `blending with “Sitting (chair)” seats the character (hips at ${hipsY.toFixed(2)} m)`);
+  expect(Math.abs(sat.armElevL) < 25 && Math.abs(sat.armElevR) < 25, "the arms still follow the video (warrior arms held out while seated)");
+  expect(await page.locator(".blend-part.stock").count() === 3, "legs, hips and position come from the stock pose");
+  await page.locator(".blend-select").scrollIntoViewIfNeeded();
+  await shot(page, "yoga_3d_blend");
+  await page.locator(".blend-select").selectOption("");
+  await page.waitForTimeout(800);
+  const back = await measureNewestTake(page);
+  expect(Math.max(back.kneeL, back.kneeR) > 50, "choosing None brings back the captured lunge");
+
   console.log("\n== tweak with words ==");
   const prompt = page.getByPlaceholder(/raise the arms/);
   await prompt.fill("raise the arms 30 degrees and slow it down by half");

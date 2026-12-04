@@ -13,6 +13,7 @@
 // ("make it look tired", "walk like a zombie"), target lengths ("make it 3 seconds long"),
 // polite filler ("could you please…") and typos ("rasie the arsm").
 
+import { STOCK, defaultBlend } from "./stock.js";
 const SMALL = 0.5;
 const LARGE = 2;
 
@@ -60,6 +61,7 @@ const VOCAB = new Set(`
   please could would want like help example examples what same also then turn nod chin stance crouch squat kick step steps stride
   strides arm leg the and with this that them they these those make look looks looking down cancel scrap ditch without tweak tweaks
   high low wide tight near enough fully completely away still apart lot way far out too now put bit all but for not set use try its his her one two few big top low end yes off our get got see say
+  kneel kneeling lie lying laying lay seated chair cross legged blend blended blending combine mix layer base stock sitting sprinting sneaking stomach onto over while crossed plank cheer pointing pose poses
   level levelled leveled lock locked locking unlock unlocked pelvis waist slide sliding slides skate skating glide gliding plant planted
   horizontal flat tilting rolling wobble wobbling free release natural let lets stop stops keep keeps allow even square
   edit edits change changes walk walking run running dance dancing jump jumping wave waving punch kick throw stand standing sit
@@ -389,6 +391,28 @@ function parseOne(c, ctx = {}) {
   }
 
   // Settings
+  // Blending with a stock animation: "make it sitting", "lie down", "while walking", "stand up".
+  {
+    if (/\b(stand(ing)? (back )?up|get(s|ting)? up|no (stock|base|blend)\w*|(remove|drop|turn off|undo) (the )?(stock|base|blend\w*|sitting|lying|kneeling)( (pose|animation))?|stop (sitting|lying|kneeling|blending)|unblend\w*|whole body from (the )?video)\b/.test(c)) {
+      return [{ setting: { blend: null } }];
+    }
+    let key = null;
+    if (/\bkneel\w*\b/.test(c)) key = /\b(one|1|single) knee\b/.test(c) ? "kneelOne" : "kneel";
+    else if (/\b(lie|lying|laying|lay) (down|flat)\b|\b(lying|laying) (on|face)\b|\bon (his|her|their|the|its) (back|side|front|stomach)\b|\bface ?down\b/.test(c)) {
+      key = /\b(face ?down|front|stomach)\b/.test(c) ? "lieFront" : /\bside\b/.test(c) ? "lieSide" : "lieBack";
+    } else if (/\b(sit|sitting|seated|sat)( down)?\b|\b(on|in) a chair\b|\bcross ?legged\b/.test(c) && !/\b(sit|get) (up|lower)\b/.test(c)) {
+      key = /\bcross ?legged\b/.test(c) ? "sitFloor" : /\b(legs (out|stretched)|on the floor|on the ground)\b/.test(c) ? "sitLegsOut" : "sitChair";
+    } else if (/\b(while|and|keep|start|make (it|him|her|them)) (walking|running|sprinting|sneaking)\b|\blegs (walk|run)\w*\b/.test(c)) {
+      key = /\bsprint/.test(c) ? "sprint" : /\brun/.test(c) ? "run" : /\bsneak/.test(c) ? "sneak" : "walk";
+    } else if (/\b(blend|combine|mix|layer|put)\w*\b.*\b(with|on|onto|over|under)\b/.test(c)) {
+      // "blend it with the arms crossed pose": any stock animation named in the request.
+      const words = (d) => d.label.toLowerCase().match(/[a-z]+/g).filter((w) => w.length > 2 && !STOP.has(w));
+      const hit = Object.entries(STOCK).sort((a, b) => words(b[1]).length - words(a[1]).length)
+        .find(([, d]) => words(d).length && words(d).every((w) => new RegExp(`\\b${w.slice(0, 4)}`).test(c)));
+      if (hit) key = hit[0];
+    }
+    if (key) return [{ setting: { blend: { stock: key } } }];
+  }
   // Clean-up locks: "keep the shoulders level", "lock the head", "unlock the hips", "stop the feet sliding".
   {
     const keepLocked = /\b(dont|do not|never|stop|no) (let|allow)\w*\b/.test(c);
@@ -549,7 +573,7 @@ function parseOne(c, ctx = {}) {
 
 const HELP = "You can describe changes in your own words, for example: “raise the arms 20°”, “bend the knees more”, “lean forward a bit”, " +
   "“look left”, “the arms are too low”, “it's too fast”, “make it look tired”, “walk like a zombie”, “make it 3 seconds long”, " +
-  "“make it loop”, “mirror it”, “less jitter”, “keep the shoulders level”, “stop the feet sliding”. Follow up with “more”, “a bit less”, “the other way”, “now the left arm”, " +
+  "“make it loop”, “mirror it”, “less jitter”, “keep the shoulders level”, “stop the feet sliding”, “make it sitting” (stock legs, your upper body), “lie down”, “while walking”, “stand up”. Follow up with “more”, “a bit less”, “the other way”, “now the left arm”, " +
   "“same for the legs”, “make it 30 degrees”, “remove the loop” or “undo”.";
 
 /** Phrases used to suggest something close when a request isn't understood. */
@@ -626,7 +650,7 @@ function removalTargets(c, edits) {
  * @param {string} text
  * @param {{ edits?: object[], duration?: number }} [ctx]  current tweaks; the clip's length in seconds
  * @returns {{ ops: object[], edits: object[], editsChanged: boolean, done: string[], notes: string[],
- *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock? }, action: null|"undo"|"reset", unknown: string[] }}
+ *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock?, blend?: {stock, parts}|null }, action: null|"undo"|"reset", unknown: string[] }}
  *   ops = new tweaks added; edits = the full tweak list after this prompt (removals and changes included).
  */
 export function parsePrompt(text, ctx = {}) {
@@ -862,6 +886,7 @@ export function parsePrompt(text, ctx = {}) {
       if (r.setting?.root) out.settings.root = r.setting.root;
       if (r.setting?.visibleOnly !== undefined) out.settings.visibleOnly = r.setting.visibleOnly;
       for (const k of ["levelHips", "levelShoulders", "levelHead", "footLock"]) if (r.setting?.[k] !== undefined) out.settings[k] = r.setting[k];
+      if (r.setting && "blend" in r.setting) out.settings.blend = r.setting.blend ? defaultBlend(r.setting.blend.stock) : null;
       if (r.setting?.smoothing) {
         const sm = r.setting.smoothing;
         const prev = out.settings.smoothing;

@@ -9,7 +9,7 @@ import { AVATARS, Viewer } from "../view/viewer.js";
 import { getPref, setPref } from "./prefs.js";
 import { drawLandmarks } from "../view/overlay.js";
 import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
-import { STOCK } from "../motion/stock.js";
+import { BLEND_PARTS, BLEND_RULES, STOCK, STOCK_GROUPS, blendRule, defaultBlend } from "../motion/stock.js";
 
 /** Clean-up switches (take.settings keys → label, hint). See motion/cleanup.js. */
 const LOCKS = {
@@ -142,7 +142,8 @@ export function renderEditor(nav, { id }) {
     }
     const st = r.settings;
     const lockKeys = Object.keys(LOCKS).filter((k) => st[k] !== undefined);
-    if (r.editsChanged || st.smoothing || st.root || st.visibleOnly !== undefined || lockKeys.length) {
+    const blendAsked = st.blend !== undefined;
+    if (r.editsChanged || st.smoothing || st.root || st.visibleOnly !== undefined || lockKeys.length || blendAsked) {
       if (r.action !== "reset") snapshot();
       if (r.editsChanged) s.edits = r.edits;
       done.push(...r.done);
@@ -158,6 +159,16 @@ export function renderEditor(nav, { id }) {
       if (st.root) {
         s.root = st.root;
         done.push(st.root === "track" ? "Movement: follows the person" : "Movement: in place");
+      }
+      if (blendAsked) {
+        if (take.stock) done.push("(blending is for video captures: this take is already a stock animation)");
+        else if (st.blend) {
+          s.blend = st.blend;
+          done.push(`Blended with ${STOCK[st.blend.stock].label}: ${BLEND_RULES[blendRule(st.blend.stock)].text}`);
+        } else {
+          s.blend = null;
+          done.push("Whole body from the video again");
+        }
       }
       for (const k of lockKeys) {
         s[k] = st[k];
@@ -267,6 +278,7 @@ export function renderEditor(nav, { id }) {
             persist();
           } }));
       }),
+      ...(stock ? [] : blendSection(s)),
       h("h2", {}, "Playback"),
       segmented([[0.25, "¼×"], [0.5, "½×"], [1, "1×"]], speed, (v) => (speed = v)),
       ...(stock ? [
@@ -292,6 +304,42 @@ export function renderEditor(nav, { id }) {
         rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
       ]),
     ].filter(Boolean));
+  }
+
+  /** "Blend with a stock animation": a stock pose or loop under the capture, chosen parts from each. */
+  function blendSection(s) {
+    const b = s.blend?.stock ? s.blend : null;
+    const select = h("select.blend-select", { "aria-label": "Stock animation to blend with", onchange: () => {
+      snapshot();
+      s.blend = select.value ? defaultBlend(select.value) : null;
+      resolve(true);
+      buildPanel();
+      persist();
+    } },
+    h("option", { value: "" }, "None: the whole body from the video"),
+    ...STOCK_GROUPS.map((g) => h("optgroup", { label: g }, ...Object.entries(STOCK).filter(([, d]) => d.group === g)
+      .map(([k, d]) => h("option", { value: k, selected: b?.stock === k }, d.label)))));
+    const out = [h("h2", {}, "Blend with a stock animation"), select];
+    if (!b) {
+      out.push(h("p.dim.small", {}, "Put your capture on top of a stock pose or loop, e.g. sitting: the seated legs stay while your video moves the torso, arms and head."));
+      return out;
+    }
+    const parts = new Set(b.parts || defaultBlend(b.stock).parts);
+    out.push(h("p.dim.small", {}, `${STOCK[b.stock].label} ${BLEND_RULES[blendRule(b.stock)].text}. Tap a part to switch where it comes from.`),
+      h("div.blend-parts", {}, ...Object.entries(BLEND_PARTS).map(([key, part]) => {
+        const fromStock = parts.has(key);
+        return h(`button.chip.blend-part${fromStock ? ".stock" : ""}`, { type: "button", "aria-pressed": String(fromStock), title: fromStock ? "From the stock animation" : "From your video",
+          onclick: () => {
+            snapshot();
+            if (fromStock) parts.delete(key);
+            else parts.add(key);
+            s.blend = { stock: b.stock, parts: Object.keys(BLEND_PARTS).filter((k) => parts.has(k)) };
+            resolve(true);
+            buildPanel();
+            persist();
+          } }, h("b", {}, part.label), h("small", {}, fromStock ? "stock" : "video"));
+      })));
+    return out;
   }
 
   /** "In view: head, torso, arms" / "Out of view: legs, feet" rows from the share of frames each part was seen. */

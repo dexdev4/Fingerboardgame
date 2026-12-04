@@ -341,3 +341,85 @@ export function buildStock(key, opts = {}) {
   }
   return { fps: FPS, frameCount: n, local, root, stats: { stock: key } };
 }
+
+// ---- Blending a stock animation under a capture ----------------------------------------------
+//
+// A captured take can sit on a stock animation (take.settings.blend = { stock, parts }): the
+// body parts in `parts` come from the stock clip and the rest from the video. Each kind of stock
+// animation has a sensible default, e.g. sitting keeps the seated legs and hips while the video
+// drives the torso, arms and head; lying down keeps the whole body horizontal while the video
+// moves the arms and head; an arm pose (arms crossed, hands on hips) keeps the arms only.
+
+/** Body parts that can be taken from either source, and their bones. */
+export const BLEND_PARTS = {
+  root: { label: "Position", bones: [] },
+  hips: { label: "Hips", bones: ["Hips"] },
+  legs: { label: "Legs", bones: ["LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"] },
+  spine: { label: "Torso", bones: ["Spine", "Spine1", "Spine2"] },
+  arms: { label: "Arms", bones: ["LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"] },
+  head: { label: "Head", bones: ["Neck", "Head"] },
+};
+
+/** Kinds of stock animation → the parts the stock keeps by default, with a plain explanation. */
+export const BLEND_RULES = {
+  lower: { parts: ["root", "hips", "legs"], text: "keeps the legs, hips and position; your video moves the torso, arms and head" },
+  lying: { parts: ["root", "hips", "spine", "legs"], text: "keeps the body lying flat; your video moves the arms and head" },
+  hold: { parts: ["root", "hips", "spine", "legs", "arms"], text: "holds the body; your video moves the head" },
+  arms: { parts: ["arms"], text: "keeps the arms; your video moves everything else" },
+};
+const LAYER = {
+  lying: ["lieBack", "lieFront", "lieSide"],
+  hold: ["plank"],
+  arms: ["tpose", "apose", "handsHips", "armsCrossed", "cheer", "handsUp", "point", "wave", "clap", "punch"],
+};
+/** The blend rule key of a stock animation (anything not listed keeps the lower body). */
+export function blendRule(key) {
+  return Object.keys(LAYER).find((k) => LAYER[k].includes(key)) || "lower";
+}
+/** Default blend settings for a stock animation. */
+export function defaultBlend(key) {
+  return { stock: key, parts: BLEND_RULES[blendRule(key)].parts.slice() };
+}
+
+/**
+ * Combine a solved capture clip with a stock animation. The stock clip loops in time with the
+ * capture (still poses hold). opts.root "track" lets stock walks travel. Returns a new clip.
+ */
+export function blendWithStock(clip, blend, opts = {}) {
+  if (!blend?.stock || !STOCK[blend.stock] || !clip?.frameCount) return clip;
+  const parts = new Set(blend.parts || defaultBlend(blend.stock).parts);
+  const stock = buildStock(blend.stock, { root: opts.root });
+  const fromStock = new Set();
+  for (const p of parts) for (const name of BLEND_PARTS[p]?.bones || []) fromStock.add(B[name]);
+  const ratio = stock.fps / (clip.fps || 30);
+  const stockLen = stock.frameCount;
+  const cycleTravel = stock.root[stockLen - 1].map((v, i) => v - stock.root[0][i] + (stock.root[1]?.[i] ?? v) - stock.root[0][i]);
+  const local = [], root = [];
+  for (let f = 0; f < clip.frameCount; f++) {
+    const sf = STOCK[blend.stock].loop || STOCK[blend.stock].gait ? Math.floor(f * ratio) % stockLen : 0;
+    const laps = STOCK[blend.stock].gait ? Math.floor((f * ratio) / stockLen) : 0;
+    const cap = clip.local[f], st = stock.local[sf];
+    const q = cap.map((r, b) => (fromStock.has(b) ? st[b].slice() : r.slice()));
+    // Stock hips under a video torso: the video's lean (its hips' tilt, without the turn) goes
+    // into the spine, so bending forward or sideways still shows.
+    if (parts.has("hips") && !parts.has("spine")) {
+      const H = cap[B.Hips];
+      const fwd = qrotate(H, [0, 0, 1]);
+      const yaw = qfromAxisAngle([0, 1, 0], Math.atan2(fwd[0], fwd[2]));
+      const tilt = qmul(qconj(yaw), H);
+      q[B.Spine] = qmul(tilt, q[B.Spine]);
+    }
+    local.push(q);
+    if (parts.has("root")) {
+      const r = stock.root[sf];
+      // Walks keep travelling lap after lap.
+      root.push([r[0] + laps * cycleTravel[0], r[1], r[2] + laps * cycleTravel[2]]);
+    } else if (parts.has("legs") || parts.has("hips")) {
+      // Video position, stock legs: keep the stock height so the feet stay on the floor.
+      root.push([clip.root[f][0], stock.root[sf][1], clip.root[f][2]]);
+    } else {
+      root.push(clip.root[f].slice());
+    }
+  }
+  return { ...clip, local, root, stats: { ...clip.stats, blend: blend.stock } };
+}

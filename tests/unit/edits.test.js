@@ -334,3 +334,25 @@ test("parser turns level and foot lock requests into clean-up settings", () => {
   assert.equal(parsePrompt("tilt the head left").ops.length, 1);
   assert.deepEqual(parsePrompt("tilt the head left").settings, {});
 });
+
+test("parser blends captures with stock animations from plain words", () => {
+  const blend = (t) => parsePrompt(t).settings.blend;
+  assert.equal(blend("make it sitting").stock, "sitChair");
+  assert.deepEqual(blend("sit down").parts, ["root", "hips", "legs"]);
+  assert.equal(blend("sitting cross legged").stock, "sitFloor");
+  assert.equal(blend("kneel on one knee").stock, "kneelOne");
+  assert.equal(blend("lie down").stock, "lieBack");
+  assert.deepEqual(blend("lie down").parts, ["root", "hips", "spine", "legs"]);
+  assert.equal(blend("lying face down").stock, "lieFront");
+  assert.equal(blend("lying on the side").stock, "lieSide");
+  assert.equal(blend("while walking").stock, "walk");
+  assert.equal(blend("keep running").stock, "run");
+  assert.equal(blend("blend it with the arms crossed pose").stock, "armsCrossed");
+  assert.deepEqual(blend("blend it with the arms crossed pose").parts, ["arms"]);
+  assert.equal(blend("stand up"), null);
+  assert.equal(blend("remove the sitting"), null);
+  // Existing phrases keep their meaning.
+  assert.equal(parsePrompt("sit lower").settings.blend, undefined);
+  assert.equal(parsePrompt("walk like a zombie").settings.blend, undefined);
+  assert.ok(parsePrompt("walk like a zombie").ops.length > 0);
+});

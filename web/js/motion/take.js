@@ -8,7 +8,7 @@
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
 import { applyEdits } from "./edits.js";
 import { applyCleanup } from "./cleanup.js";
-import { STOCK, buildStock } from "./stock.js";
+import { STOCK, blendWithStock, buildStock, defaultBlend } from "./stock.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
@@ -104,6 +104,12 @@ export function solveWithSettings(take) {
     return applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []);
   }
   const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly });
+  if (s.blend?.stock) {
+    // Layered on a stock animation (settings.blend): some parts from the stock, the rest from the video.
+    const blended = blendWithStock(clip, s.blend, { root: s.root });
+    const stockRoot = (s.blend.parts || defaultBlend(s.blend.stock).parts).includes("root");
+    return applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), s.edits || []);
+  }
   return applyEdits(applyCleanup(clip, s), s.edits || []);
 }
 

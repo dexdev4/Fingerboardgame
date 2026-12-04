@@ -106,3 +106,81 @@ test("stock takes trim, take tweaks and clean-up, and export", () => {
   for (const out of [exportFBX(leveled), exportGLB(leveled)]) assert.ok(out.length > 10000);
   assert.match(exportBVH(leveled), /Frames: 30/);
 });
+
+// ---- Blending a stock animation under a capture ----------------------------------------------
+
+import { BLEND_PARTS, blendWithStock, defaultBlend } from "../../web/js/motion/stock.js";
+import { qfromAxisAngle, qmul } from "../../web/js/motion/math.js";
+import { poseLandmarks, toImage, toMediaPipeWorld } from "./synthetic.js";
+
+const same = (a, b) => qangle(a, b) < 1e-6;
+const bonesOf = (part) => BLEND_PARTS[part].bones.map((n) => B[n]);
+
+test("sitting blend: seated legs and hips stay, the video moves the torso, arms and head", () => {
+  const capture = buildStock("wave"); // stands in for a captured clip: waving while standing
+  // The "person" also leans forward from the pelvis: that lean must still show on the torso.
+  capture.local.forEach((q) => (q[B.Hips] = qmul(qfromAxisAngle([0, 1, 0], 0.3), qfromAxisAngle([1, 0, 0], 0.25))));
+  const sit = buildStock("sitChair");
+  const out = blendWithStock(capture, defaultBlend("sitChair"));
+  assert.equal(out.frameCount, capture.frameCount);
+  for (let f = 0; f < out.frameCount; f += 7) {
+    for (const b of [...bonesOf("legs"), ...bonesOf("hips")]) assert.ok(same(out.local[f][b], sit.local[0][b]), `frame ${f}: leg/hip bone ${b} from the stock`);
+    for (const b of [...bonesOf("arms"), ...bonesOf("head")]) assert.ok(same(out.local[f][b], capture.local[f][b]), `frame ${f}: arm/head bone ${b} from the video`);
+    assert.ok(Math.abs(out.root[f][1] - sit.root[0][1]) < 1e-9, "seated height");
+    const p = fk(out, f);
+    assert.ok(Math.abs(lowestSole(p)) < 0.01, "feet on the floor");
+    assert.ok(p.pos[B.RightHand][1] > 1.0, "still waving (hand above the shoulders while seated)");
+    // The lean from the video's pelvis (not its turn) is carried into the spine.
+    assert.ok(qrotate(p.rot[B.Spine2], [0, 1, 0])[2] > 0.2, "torso leans forward like the video");
+    assert.ok(Math.abs(Math.atan2(...[0, 2].map((i) => qrotate(p.rot[B.Hips], [0, 0, 1])[i]))) < 1e-6, "seat keeps the stock facing");
+  }
+});
+
+test("lying blend keeps the body horizontal whatever the video does; arm poses keep only the arms", () => {
+  const walking = buildStock("walk", { root: "track" });
+  const lying = blendWithStock(walking, defaultBlend("lieBack"));
+  for (let f = 0; f < lying.frameCount; f++) {
+    const p = fk(lying, f);
+    assert.ok(Math.abs(p.pos[B.Head][1] - p.pos[B.Hips][1]) < 0.2 && p.pos[B.Hips][1] < 0.2, `frame ${f}: lying flat`);
+    for (const b of bonesOf("arms")) assert.ok(same(lying.local[f][b], walking.local[f][b]), "arms from the video");
+  }
+  const crossed = blendWithStock(walking, defaultBlend("armsCrossed"));
+  const stock = buildStock("armsCrossed");
+  for (let f = 0; f < crossed.frameCount; f += 5) {
+    for (const b of bonesOf("arms")) assert.ok(same(crossed.local[f][b], stock.local[0][b]));
+    for (const b of bonesOf("legs")) assert.ok(same(crossed.local[f][b], walking.local[f][b]), "still walking");
+    assert.deepEqual(crossed.root[f], walking.root[f], "and travelling like the video");
+  }
+  // Any part can be switched: lying, but with the legs from the video.
+  const custom = blendWithStock(walking, { stock: "lieBack", parts: ["root", "hips", "spine"] });
+  assert.ok(same(custom.local[3][B.LeftUpLeg], walking.local[3][B.LeftUpLeg]));
+});
+
+test("a stock walk under a longer capture keeps walking and travelling", () => {
+  const still = { fps: 30, frameCount: 200, local: Array.from({ length: 200 }, () => buildStock("stand").local[0]), root: Array.from({ length: 200 }, () => [0, 0.95, 0]), stats: {} };
+  const out = blendWithStock(still, defaultBlend("walk"), { root: "track" });
+  const z = out.root.map((r) => r[2]);
+  for (let f = 1; f < z.length; f++) assert.ok(z[f] >= z[f - 1] - 1e-9, "never steps back");
+  assert.ok(z.at(-1) > 5, `kept travelling (${z.at(-1).toFixed(1)} m over ${(200 / 30).toFixed(1)} s)`);
+  // No jump in position where the stock clip loops.
+  for (let f = 1; f < z.length; f++) assert.ok(z[f] - z[f - 1] < 0.08);
+});
+
+test("a captured take with settings.blend solves to the blend", () => {
+  const n = 20;
+  const frames = Array.from({ length: n }, (_, f) => {
+    const q = buildStock("stand").local[0].map((r) => r.slice());
+    q[B.RightArm] = qfromAxisAngle([0, 0, 1], (40 + f) * (Math.PI / 180)); // raising the right arm
+    const { P } = poseLandmarks(q, [0, 0.95, 0]);
+    return { world: toMediaPipeWorld(P), image: toImage(P, 16 / 9, [0, 0, 0]), vis: P.map(() => 0.99) };
+  });
+  const take = { fps: 30, aspect: 16 / 9, frames, settings: { smoothing: 0.3, root: "inplace", start: 0, end: n, visibleOnly: true, edits: [] } };
+  const plain = solveWithSettings(take);
+  take.settings.blend = defaultBlend("sitFloor");
+  const sat = solveWithSettings(take);
+  const p = fk(sat, 10);
+  assert.ok(p.pos[B.Hips][1] < 0.3, "sitting on the floor");
+  assert.ok(qangle(sat.local[10][B.RightArm], plain.local[10][B.RightArm]) < 1e-6, "the arm still moves like the video");
+  take.settings.blend = null;
+  assert.ok(fk(solveWithSettings(take), 10).pos[B.Hips][1] > 0.8, "standing again without the blend");
+});

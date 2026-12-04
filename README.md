@@ -30,6 +30,19 @@ No video needed: **Stock animations** on the home screen opens a library of read
 
 Every loop's last frame leads straight back into its first. With **Follow movement**, walks and runs travel forward exactly as far as their steps carry them, so the planted feet don't slide. **In place** keeps them on the spot for game engines that move the character themselves. Trimming, prompt tweaks ("mirror it", "slower", "raise the arms 20°", "make it look tired"), the clean-up switches, the characters and every export format all work on stock animations. They're generated in code (`web/js/motion/stock.js`), so they add nothing to the download.
 
+### Blend a stock animation with your video
+
+In a captured take's editor, **Blend with a stock animation** puts your capture on top of a stock pose or loop. Each kind of stock animation keeps the parts that define it, and your video drives the rest:
+
+| Stock animation | Kept from the stock | From your video |
+|---|---|---|
+| Sitting, kneeling, crouching, standing, idle, walk/run/sprint/sneak, jump, squats, jacks, dance | Legs, hips, position | Torso, arms, head |
+| Lying on the back, face down or on the side | Legs, hips, torso, position (stays horizontal) | Arms, head |
+| Push-up plank | Everything but the head | Head |
+| Arm poses: arms crossed, hands on hips, cheer, hands up, pointing, wave, clap, punches, T/A-pose | Arms | Everything else, including travel |
+
+Tap a part (Position, Hips, Legs, Torso, Arms, Head) to switch where it comes from. With stock hips under a video torso, the video's lean still shows: its pelvis tilt goes into the spine, but not its turn. Loops repeat in time with the video, and stock walks keep travelling. You can also type "make it sitting", "sit cross-legged", "kneel", "lie down", "lying face down", "while walking", "blend it with the arms crossed pose", or "stand up" to remove the blend.
+
 ## Clean-up options
 
 The editor's **Clean-up** section has switches for common mocap fixes:
