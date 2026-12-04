@@ -18,12 +18,26 @@ import { sampleClip } from "./sample_clip.js";
 const require = createRequire(import.meta.url);
 const DEG = Math.PI / 180;
 
-test("mannequin: closed boxes, every vertex bound to a real bone, outward faces", () => {
+test("mannequin: closed pieces, every vertex bound to a real bone, outward faces, three material slots", () => {
   const m = buildMannequin();
   assert.equal(m.positions.length / 3, m.joints.length);
   assert.equal(m.indices.length % 3, 0);
   assert.ok(m.joints.every((j) => j >= 0 && j < BONES.length));
-  assert.ok(m.boxes.length >= 20);
+  assert.ok(m.parts.length >= 40, "a segmented figure");
+  assert.equal(m.materials.length, 3);
+  assert.equal(m.groups.reduce((n, g) => n + g.count, 0), m.indices.length, "groups cover every triangle");
+  assert.ok(m.groups.every((g) => g.count > 0 && g.count % 3 === 0));
+  // Every bone that moves something visible owns geometry (no floating, unbound pieces).
+  for (const name of ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftArm", "LeftForeArm", "LeftHand", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"]) {
+    assert.ok(m.joints.includes(BONES.findIndex((b) => b[0] === name)), `${name} has geometry`);
+  }
+  // Stands on the floor, about 1.75 m tall, arms reach the end of the hands.
+  const ys = m.positions.filter((_, i) => i % 3 === 1), xs = m.positions.filter((_, i) => i % 3 === 0);
+  assert.ok(Math.abs(Math.min(...ys)) < 1e-6);
+  assert.ok(Math.max(...ys) > 1.7 && Math.max(...ys) < 1.8);
+  assert.ok(Math.max(...xs) > 0.85 && Math.min(...xs) < -0.85);
+  // Normals are unit length.
+  for (let i = 0; i < m.normals.length; i += 3) assert.ok(Math.abs(Math.hypot(m.normals[i], m.normals[i + 1], m.normals[i + 2]) - 1) < 1e-6);
   // Each triangle's winding normal agrees with its vertex normal.
   for (let t = 0; t < m.indices.length; t += 3) {
     const [a, b, c] = [m.indices[t], m.indices[t + 1], m.indices[t + 2]].map((i) => m.positions.slice(i * 3, i * 3 + 3));

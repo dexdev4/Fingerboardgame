@@ -7,10 +7,14 @@
 
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
 import { applyEdits } from "./edits.js";
+import { applyCleanup } from "./cleanup.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
-export const DEFAULT_SETTINGS = Object.freeze({ smoothing: 0.5, root: "inplace", start: 0, end: null, visibleOnly: true });
+export const DEFAULT_SETTINGS = Object.freeze({
+  smoothing: 0.5, root: "inplace", start: 0, end: null, visibleOnly: true,
+  levelHips: false, levelShoulders: false, levelHead: false, footLock: true,
+});
 
 /** A new take from detection results. */
 export function createTake({ name, fps, width, height, duration, frames }) {
@@ -77,7 +81,7 @@ export function unpackFrames(packed) {
 export function solveWithSettings(take) {
   const s = { ...DEFAULT_SETTINGS, ...take.settings };
   const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly });
-  return applyEdits(clip, s.edits || []);
+  return applyEdits(applyCleanup(clip, s), s.edits || []);
 }
 
 /** Share of frames where a person was found (0..1). */

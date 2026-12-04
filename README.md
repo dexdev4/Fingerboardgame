@@ -14,12 +14,23 @@ A part that leaves the picture eases into a relaxed neutral pose (legs straight,
 
 The editor's 3D preview can show the animation on four characters. Tap the chips under the preview to switch:
 
-- **Mannequin**: the plain block figure that's included in FBX/GLB exports.
+- **Mannequin**: a clean, segmented stand-in figure in the style engines and mocap tools use: light-grey shell pieces, graphite ball joints, and orange accents (chest badge, backs of the hands, heel tabs) that show which way it faces. It's the one included in FBX/GLB exports, with three material slots (Shell, Joints, Accent).
 - **Human**: a realistic adult in a T-shirt, jeans and sneakers, with skin, cloth and hair shading.
 - **Cat**: a cartoon tabby cat with a tail, whiskers, a scarf and shorts, cel-shaded with outlines.
 - **Anime**: an anime-style girl with big eyes, long hair, a blouse with a ribbon, a pleated skirt and knee socks, cel-shaded.
 
 They're all built in code on the same 22-bone skeleton, so they need no model downloads, and every take plays on any of them. The app remembers your pick, and the video/GIF export renders whichever character you choose. FBX/GLB/BVH files contain the skeleton (plus the optional mannequin) to retarget onto your own characters.
+
+## Clean-up options
+
+The editor's **Clean-up** section has switches for common mocap fixes:
+
+- **Level hips**: the pelvis stays level and keeps its facing, with no side-to-side or forward tilt.
+- **Level shoulders**: the shoulder line stays horizontal. The roll is taken out smoothly across the spine.
+- **Level head**: no sideways head tilt, but the head still turns and nods.
+- **Lock feet** (on by default, used with *Follow movement*): a foot on the floor stays planted instead of sliding. The overall path still follows the video.
+
+Only the chosen bones change, and the feet stay on the floor. You can also type them: "keep the shoulders level", "lock the hips", "don't let the head tilt", "stop the feet sliding", "unlock the head".
 
 ## Tweak with words
 
@@ -86,7 +97,7 @@ The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftS
 
 1. **Detect**: MediaPipe Pose Landmarker (on-device, GPU with CPU fallback) gives 33 3D body landmarks per frame.
 2. **Solve**: landmarks → bone rotations, only for the parts in view. Torso frames come from the hips and shoulders, limbs from two-bone hinge solves with twist from hands and feet, and the head from ears and nose. Monocular depth errors on straight limbs are corrected.
-3. **Clean up**: each landmark goes through a predictive filter before solving. A Kalman filter estimates where the point is and how fast it's moving, and a backward smoothing pass also uses the frames after it, so there's no lag. When the detector loses a point or is unsure, the filter predicts it along its own path, so gaps join up without a kink in speed. Faint detections count for less than confident ones, and a point that suddenly jumps further than a body can move in one frame is ignored as a glitch. After solving, joints are kept within a natural range, the wrist's twist stays continuous through a full turn (so hands don't flip), and any leftover one- to three-frame rotation glitches are removed. Then comes root motion: either *in place* (feet planted on the floor) or *follow movement* (travel scaled from the person's leg length).
+3. **Clean up**: each landmark goes through a predictive filter before solving. A Kalman filter estimates where the point is and how fast it's moving, and a backward smoothing pass also uses the frames after it, so there's no lag. When the detector loses a point or is unsure, the filter predicts it along its own path, so gaps join up without a kink in speed. Faint detections count for less than confident ones, and a point that suddenly jumps further than a body can move in one frame is ignored as a glitch. After solving, joints are kept within a natural range, the wrist's twist stays continuous through a full turn (so hands don't flip), and any leftover one- to three-frame rotation glitches are removed. Then comes root motion: either *in place* (feet planted on the floor) or *follow movement*. Follow movement uses perspective: how big the person looks gives their distance from the camera, so walking toward or away moves the character in depth rather than up and down, and sideways travel is scaled by that distance. Jumps are counted only when the feet and the hips rise together. Finally the clean-up options are applied (level locks, foot lock).
 
    On synthetic people with realistic detector noise, this cut the average joint-position error from 10.3 cm to 3.2 cm and the frame-to-frame jitter by about 75% compared with the earlier One Euro filter.
 4. **Export**: hand-written FBX, GLB, BVH and GIF writers; video goes through MediaRecorder.

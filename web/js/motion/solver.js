@@ -394,13 +394,53 @@ export function solveTake(take, opts = {}) {
       measure = frames.map((f) => (f.image ? d2(img(f, LM.LEFT_SHOULDER), img(f, LM.RIGHT_SHOULDER)) : NaN));
       rigLength = R[B.LeftArm][0] - R[B.RightArm][0];
     }
-    const metresPerUnit = rigLength / (median(measure) || 1);
+    // Perspective: how big the person looks gives their distance from the camera (a phone's
+    // main camera sees about 66° across its long side), so walking toward or away from the
+    // camera moves the character in depth instead of up and down, and sideways travel is scaled
+    // by the distance at each moment.
+    const focal = Math.max(aspect, 1) / 2 / Math.tan(33 * DEGREE); // in image-height units
+    const med = median(measure) || 1;
+    const filled = measure.map((m) => (Number.isFinite(m) && m > 0 ? [Math.log(m), 0, 0] : null));
+    const logM = filled.some(Boolean) ? predictTrack(filled, take.fps, Math.max(smoothing, 0.7), { sigma: 0.03 }).track.map((t) => t[0]) : frames.map(() => Math.log(med));
+    const dist = logM.map((lm) => (rigLength * focal) / Math.exp(lm));
     const hips = opts.predictor !== false
       ? predictTrack(anchorImg, take.fps, Math.max(smoothing, 0.3), { sigma: 0.004 }).track
       : smoothTrack(fillGaps(anchorImg).track, take.fps, Math.max(smoothing, 0.3));
-    const v = hips.map((h) => -(h[1] - hips[0][1]) * metresPerUnit);
-    const ground = percentile(soles.map((s, f) => s + v[f]), 0.1);
-    for (let f = 0; f < n; f++) root.push([(hips[f][0] - hips[0][0]) * metresPerUnit, REST_HIPS_HEIGHT + v[f] - ground, 0]);
+    const cx = aspect / 2;
+    const worldX = hips.map((h, f) => ((h[0] - cx) * dist[f]) / focal);
+    // Height: the feet rest on the floor (as in place), plus real jumps, read from the lowest
+    // foot in the picture rising quickly above where it has been (slow drifts are perspective).
+    const jump = new Array(n).fill(0);
+    if (share(legsOK) >= 0.5) {
+      const feetK = [LM.LEFT_ANKLE, LM.RIGHT_ANKLE, LM.LEFT_HEEL, LM.RIGHT_HEEL];
+      const low = frames.map((f) => {
+        const ys = feetK.filter((k) => f.image && landmarkSeen(f, k)).map((k) => f.image[k][1]);
+        return ys.length ? Math.max(...ys) : null;
+      });
+      // How far a track rises above the chord between where it was shortly before and where it
+      // is shortly after (a bump, in metres). Steady drifts, such as walking toward or away from
+      // the camera, lie on the chord and don't count.
+      const rise = (ys) => {
+        const y = fillGaps(ys.map((v) => (v === null ? null : [v, 0, 0]))).track.map((t) => t?.[0] ?? 0);
+        return y.map((v, f) => {
+          let best = 0;
+          for (const sec of [0.2, 0.3, 0.45]) {
+            const r = Math.max(2, Math.round(take.fps * sec));
+            if (f - r < 0 || f + r >= n) continue;
+            best = Math.max(best, (((y[f - r] + y[f + r]) / 2 - v) * dist[f]) / focal);
+          }
+          return best;
+        });
+      };
+      // A jump lifts the feet AND the hips; a walking step lifts one foot while the hips barely bob.
+      const feetUp = rise(low);
+      const hipsUp = rise(anchorImg.map((a) => (a ? a[1] : null)));
+      for (let f = 0; f < n; f++) {
+        const j = Math.min(feetUp[f], hipsUp[f]);
+        jump[f] = j > 0.06 ? j - 0.03 : 0;
+      }
+    }
+    for (let f = 0; f < n; f++) root.push([worldX[f] - worldX[0], REST_HIPS_HEIGHT - soles[f] + jump[f], -(dist[f] - dist[0])]);
   } else {
     // In place: the lowest foot rests on the floor every frame (crouches, kneels and leans work).
     for (let f = 0; f < n; f++) root.push([0, REST_HIPS_HEIGHT - soles[f], 0]);

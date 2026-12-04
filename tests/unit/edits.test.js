@@ -315,3 +315,22 @@ test("parser understands complaints, moods, lengths, typos and polite wording", 
   assert.match(p("the head").notes[0], /What should the head do/);
   assert.match(p("rais the legs").ops[0]?.label || "", /Raised both legs/);
 });
+
+test("parser turns level and foot lock requests into clean-up settings", () => {
+  const set = (t) => parsePrompt(t).settings;
+  assert.deepEqual(set("keep the shoulders level"), { levelShoulders: true });
+  assert.deepEqual(set("lock the hips"), { levelHips: true });
+  assert.deepEqual(set("level the hips and the head"), { levelHips: true, levelHead: true });
+  assert.deepEqual(set("dont let the head tilt"), { levelHead: true });
+  assert.deepEqual(set("stop the hips tilting"), { levelHips: true });
+  assert.deepEqual(set("unlock the head"), { levelHead: false });
+  assert.deepEqual(set("keep the sholders levle"), { levelShoulders: true });
+  assert.deepEqual(set("level everything"), { levelHips: true, levelShoulders: true, levelHead: true });
+  assert.deepEqual(set("the feet are sliding"), { footLock: true });
+  assert.deepEqual(set("stop the feet sliding"), { footLock: true });
+  assert.deepEqual(set("let the feet slide"), { footLock: false });
+  assert.deepEqual(set("foot lock off"), { footLock: false });
+  // Pose tweaks with the same words stay pose tweaks.
+  assert.equal(parsePrompt("tilt the head left").ops.length, 1);
+  assert.deepEqual(parsePrompt("tilt the head left").settings, {});
+});

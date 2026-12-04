@@ -71,7 +71,7 @@ class BinBuilder {
 /**
  * Export a solved clip as GLB bytes.
  * @param {object} clip  solver output
- * @param {object} opts  { name, color: [r, g, b] 0..1, mesh: include the mannequin (default true) }
+ * @param {object} opts  { name, color: [r, g, b] 0..1 shell colour (optional), mesh: include the mannequin (default true) }
  * @returns {Uint8Array}
  */
 export function exportGLB(clip, opts = {}) {
@@ -111,8 +111,13 @@ export function exportGLB(clip, opts = {}) {
     const jnt = bin.accessor(jointsArr, UNSIGNED_SHORT, "VEC4", nv, { target: ARRAY_BUFFER });
     const wgt = bin.accessor(weightsArr, FLOAT, "VEC4", nv, { target: ARRAY_BUFFER });
     const big = nv > 65535;
-    const idx = bin.accessor(big ? new Uint32Array(m.indices) : new Uint16Array(m.indices), big ? UNSIGNED_INT : UNSIGNED_SHORT,
-      "SCALAR", m.indices.length, { target: ELEMENT_ARRAY_BUFFER });
+    // One primitive per material slot (shell, joints, accent), all sharing the vertex data.
+    const prims = m.groups.filter((g) => g.count).map((g) => {
+      const part = m.indices.slice(g.start, g.start + g.count);
+      const idx = bin.accessor(big ? new Uint32Array(part) : new Uint16Array(part), big ? UNSIGNED_INT : UNSIGNED_SHORT,
+        "SCALAR", part.length, { target: ELEMENT_ARRAY_BUFFER });
+      return { attributes: { POSITION: pos, NORMAL: nor, JOINTS_0: jnt, WEIGHTS_0: wgt }, indices: idx, material: g.material };
+    });
     // Inverse bind matrices: rest world transforms are pure translations, so the inverse
     // just translates back (column-major 4×4).
     const ibm = new Float32Array(BONES.length * 16);
@@ -120,8 +125,10 @@ export function exportGLB(clip, opts = {}) {
       const p = REST_POSITIONS[b];
       ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1], b * 16);
     }
-    gltf.materials = [{ name: "Mannequin", pbrMetallicRoughness: { baseColorFactor: [...color, 1], metallicFactor: 0, roughnessFactor: 0.8 } }];
-    gltf.meshes = [{ name: "Mannequin", primitives: [{ attributes: { POSITION: pos, NORMAL: nor, JOINTS_0: jnt, WEIGHTS_0: wgt }, indices: idx, material: 0 }] }];
+    // Shell colour can be overridden (opts.color); joints and accents keep the house style.
+    gltf.materials = m.materials.map((mat, i) => ({ name: `Mannequin_${mat.name}`,
+      pbrMetallicRoughness: { baseColorFactor: [...(i === 0 && opts.color ? color : mat.color), 1], metallicFactor: mat.metalness, roughnessFactor: mat.roughness } }));
+    gltf.meshes = [{ name: "Mannequin", primitives: prims }];
     gltf.skins = [{ name: "Armature", joints: BONES.map((_, b) => b), skeleton: 0,
       inverseBindMatrices: bin.accessor(ibm, FLOAT, "MAT4", BONES.length) }];
     gltf.nodes.push({ name: "Mannequin", mesh: 0, skin: 0 });

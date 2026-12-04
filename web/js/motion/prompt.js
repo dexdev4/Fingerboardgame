@@ -60,6 +60,8 @@ const VOCAB = new Set(`
   please could would want like help example examples what same also then turn nod chin stance crouch squat kick step steps stride
   strides arm leg the and with this that them they these those make look looks looking down cancel scrap ditch without tweak tweaks
   high low wide tight near enough fully completely away still apart lot way far out too now put bit all but for not set use try its his her one two few big top low end yes off our get got see say
+  level levelled leveled lock locked locking unlock unlocked pelvis waist slide sliding slides skate skating glide gliding plant planted
+  horizontal flat tilting rolling wobble wobbling free release natural let lets stop stops keep keeps allow even square
   edit edits change changes walk walking run running dance dancing jump jumping wave waving punch kick throw stand standing sit
 `.trim().split(/\s+/));
 
@@ -387,6 +389,30 @@ function parseOne(c, ctx = {}) {
   }
 
   // Settings
+  // Clean-up locks: "keep the shoulders level", "lock the head", "unlock the hips", "stop the feet sliding".
+  {
+    const keepLocked = /\b(dont|do not|never|stop|no) (let|allow)\w*\b/.test(c);
+    const off = !keepLocked && /\b(unlock\w*|unlevel\w*|free|release|let (the |it |them )?\w* ?(tilt|roll|slide|move|lean)|allow\w* (\w+ )?(tilt|roll|slid)\w*|natural (tilt|sway)|dont (keep|lock|level)|do not (keep|lock|level)|stop (keeping|locking|levell?ing)|turn off|switch off|disable|no (more )?(lock|level)\w*)\b|\boff\b/.test(c);
+    const feet = /\b(feet|foot)\b/.test(c) && /\b(slid\w*|slip\w*|skat\w*|glid\w*|lock\w*|plant\w*|stick\w*|pin\w*|moonwalk\w*|float\w*)\b/.test(c);
+    if (feet || /\b(foot ?lock|no (foot )?(sliding|skating)|foot (sliding|skating))\b/.test(c)) {
+      const slideWanted = !keepLocked && /\blet (the )?(feet|foot) slide\b/.test(c);
+      return [{ setting: { footLock: !(off || slideWanted) } }];
+    }
+    const lockWord = /\b(unlock\w*|level\w*|lock\w*|horizontal|flat|even|square|straight|stop (\w+ )*(tilt|roll|wobbl|lean)\w*|no (tilt|roll)\w*|tilt\w*|roll\w*|wobbl\w*)\b/.test(c);
+    if (lockWord) {
+      const which = {};
+      if (/\b(hips?|pelvis|waist)\b/.test(c)) which.levelHips = true;
+      if (/\b(shoulders?|upper body|chest|torso|spine)\b/.test(c)) which.levelShoulders = true;
+      if (/\b(head|neck)\b/.test(c)) which.levelHead = true;
+      if (/\b(everything|all of them|all three|whole body|body)\b/.test(c) && !Object.keys(which).length) Object.assign(which, { levelHips: true, levelShoulders: true, levelHead: true });
+      // "tilt the head" or "roll the shoulders" without level/lock words is a pose tweak, not a lock.
+      const explicit = /\b(level\w*|lock\w*|unlock\w*|horizontal|flat|even|square|stop|no|dont|keep|stay|stays|let|allow\w*|natural)\b/.test(c);
+      if (Object.keys(which).length && explicit) {
+        for (const k of Object.keys(which)) which[k] = !off;
+        return [{ setting: which }];
+      }
+    }
+  }
   if (/\b(dont guess|do not guess|no guessing|only (animate|move|show) what|keep (the )?(hidden|unseen|missing|invisible|offscreen) (parts |limbs |bits )?still|freeze (the )?(hidden|unseen|missing) (parts|limbs))\b/.test(c)) {
     return [{ setting: { visibleOnly: true } }];
   }
@@ -523,11 +549,11 @@ function parseOne(c, ctx = {}) {
 
 const HELP = "You can describe changes in your own words, for example: “raise the arms 20°”, “bend the knees more”, “lean forward a bit”, " +
   "“look left”, “the arms are too low”, “it's too fast”, “make it look tired”, “walk like a zombie”, “make it 3 seconds long”, " +
-  "“make it loop”, “mirror it”, “less jitter”. Follow up with “more”, “a bit less”, “the other way”, “now the left arm”, " +
+  "“make it loop”, “mirror it”, “less jitter”, “keep the shoulders level”, “stop the feet sliding”. Follow up with “more”, “a bit less”, “the other way”, “now the left arm”, " +
   "“same for the legs”, “make it 30 degrees”, “remove the loop” or “undo”.";
 
 /** Phrases used to suggest something close when a request isn't understood. */
-const SUGGESTIONS = [...EXAMPLES, "raise the left arm", "lower the arms", "spread the legs", "straighten the elbows", "look up",
+const SUGGESTIONS = [...EXAMPLES, "raise the left arm", "keep the hips level", "lock the head level", "stop the feet sliding", "lower the arms", "spread the legs", "straighten the elbows", "look up",
   "tilt the head left", "turn left 45 degrees", "stand up straighter", "make it look tired", "make it look happy", "walk like a zombie",
   "make it 2 seconds long", "cut the first second", "play it backwards", "keep it in place", "follow the movement", "more detail",
   "tone down the arms", "speed it up", "bend the elbows", "move it down 5 cm", "guess the hidden parts"];
@@ -573,6 +599,8 @@ function removalTargets(c, edits) {
   const verb = REMOVE_VERB.test(c);
   const neg = NEGATE.test(c);
   if (!verb && !neg) return null;
+  // "dont let the head tilt", "stop the feet sliding": clean-up locks, not removals.
+  if (!verb && /\b(level\w*|lock\w*|tilt\w*|roll\w*|wobbl\w*|slid\w*|skat\w*|glid\w*)\b/.test(c)) return null;
   const idx = c.match(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last|latest|previous|newest) (tweak|edit|change|one)\b|\b(tweak|edit|change) (?:number |no |#)?(\d+)\b/);
   if (verb && idx) {
     const i = idx[4] ? +idx[4] - 1 : idx[1] in ORDINALS ? ORDINALS[idx[1]] : edits.length - 1;
@@ -598,7 +626,7 @@ function removalTargets(c, edits) {
  * @param {string} text
  * @param {{ edits?: object[], duration?: number }} [ctx]  current tweaks; the clip's length in seconds
  * @returns {{ ops: object[], edits: object[], editsChanged: boolean, done: string[], notes: string[],
- *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly? }, action: null|"undo"|"reset", unknown: string[] }}
+ *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock? }, action: null|"undo"|"reset", unknown: string[] }}
  *   ops = new tweaks added; edits = the full tweak list after this prompt (removals and changes included).
  */
 export function parsePrompt(text, ctx = {}) {
@@ -833,6 +861,7 @@ export function parsePrompt(text, ctx = {}) {
       if (r.action) out.action = r.action;
       if (r.setting?.root) out.settings.root = r.setting.root;
       if (r.setting?.visibleOnly !== undefined) out.settings.visibleOnly = r.setting.visibleOnly;
+      for (const k of ["levelHips", "levelShoulders", "levelHead", "footLock"]) if (r.setting?.[k] !== undefined) out.settings[k] = r.setting[k];
       if (r.setting?.smoothing) {
         const sm = r.setting.smoothing;
         const prev = out.settings.smoothing;

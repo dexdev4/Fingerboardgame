@@ -22,8 +22,8 @@ export const VIEWS = {
   side: { label: "Side", dir: [1, 0.12, 0] },
 };
 
-/** The mannequin as a mesh description (flat-shaded boxes, one bone each). */
-function mannequinMeshes(color) {
+/** The mannequin as a mesh description: one geometry, a material per slot (shell, joints, accent). */
+function mannequinMeshes(accent) {
   const m = buildMannequin();
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
@@ -37,11 +37,16 @@ function mannequinMeshes(color) {
   geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(idx, 4));
   geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(wgt, 4));
   geo.setIndex(m.indices);
-  return [{ geometry: geo, material: new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.0, flatShading: true }) }];
+  for (const g of m.groups) geo.addGroup(g.start, g.count, g.material);
+  const materials = m.materials.map((mat, i) => new THREE.MeshPhysicalMaterial({
+    color: i === 2 && accent !== undefined ? new THREE.Color(accent) : new THREE.Color().setRGB(...mat.color, THREE.SRGBColorSpace),
+    roughness: mat.roughness, metalness: mat.metalness, clearcoat: mat.clearcoat, clearcoatRoughness: 0.35,
+  }));
+  return [{ geometry: geo, material: materials }];
 }
 
 /** The rig + a character (AVATARS key) as three.js objects, posable from a clip frame. */
-export function buildFigure(avatar = "mannequin", color = 0xd98c40) {
+export function buildFigure(avatar = "mannequin", color) {
   const bones = BONES.map(([name], b) => {
     const bone = new THREE.Bone();
     bone.name = name;

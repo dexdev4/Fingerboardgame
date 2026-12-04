@@ -126,3 +126,15 @@ summary { cursor: pointer; color: var(--accent-2); }
 .tweaks .kv { margin-top: 8px; align-items: center; }
 .tweak { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 button.link { background: transparent; color: var(--accent-2); padding: 4px 8px; font-weight: 600; }
+
+/* Clean-up switches (editor) */
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.switch:last-of-type { border-bottom: 0; }
+.switch > span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.switch b { font-weight: 600; }
+.switch small { font-size: 12px; }
+.switch.disabled { opacity: 0.5; cursor: default; }
+.switch input { appearance: none; -webkit-appearance: none; width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; flex: none; transition: background 0.15s; margin: 0; }
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.switch input:checked { background: var(--accent-2); }
+.switch input:checked::after { transform: translateX(18px); }

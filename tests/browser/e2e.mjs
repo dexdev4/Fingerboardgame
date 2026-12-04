@@ -121,6 +121,18 @@ async function main() {
   expect(yoga.handSpan > 1.2, `warrior pose: arms spread wide (${yoga.handSpan.toFixed(2)} m between hands)`);
   expect(Math.max(yoga.kneeL, yoga.kneeR) > 50, `warrior pose: front knee clearly bent (${Math.max(yoga.kneeL, yoga.kneeR).toFixed(0)}°)`);
 
+  console.log("\n== clean-up switches ==");
+  const lvl = page.getByRole("checkbox", { name: "Level shoulders" });
+  expect(!(await lvl.isChecked()), "level shoulders is off by default");
+  await page.locator("label.switch", { hasText: "Level shoulders" }).click();
+  await page.waitForTimeout(800);
+  expect(await page.getByRole("checkbox", { name: "Level shoulders" }).isChecked(), "tapping Level shoulders turns it on");
+  expect(await page.getByRole("checkbox", { name: "Lock feet" }).isDisabled(), "Lock feet waits for Follow movement");
+  await page.locator("h2", { hasText: "Clean-up" }).scrollIntoViewIfNeeded();
+  await shot(page, "yoga_3c_cleanup");
+  await page.locator("label.switch", { hasText: "Level shoulders" }).click(); // back off for the checks below
+  await page.waitForTimeout(800);
+
   console.log("\n== tweak with words ==");
   const prompt = page.getByPlaceholder(/raise the arms/);
   await prompt.fill("raise the arms 30 degrees and slow it down by half");

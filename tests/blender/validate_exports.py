@@ -84,6 +84,11 @@ def check(kind, path, expected):
     assert worst < TOLERANCE_M, f"{kind}: joint off by {worst * 100:.2f} cm at {worst_at}"
     if kind != "bvh":
         assert skinned, f"{kind}: mannequin mesh is not skinned to the armature"
+        # Shell, joints and accent material slots, each used by some faces.
+        slots = {m.name: len(m.material_slots) for m in meshes}
+        used = {len({p.material_index for p in m.data.polygons}) for m in meshes}
+        print(f"  {kind.upper()}: material slots {slots}, used {sorted(used)}")
+        assert any(n == 3 for n in slots.values()) and 3 in used, f"{kind}: expected 3 material slots in use"
 
 
 def check_gif(path):

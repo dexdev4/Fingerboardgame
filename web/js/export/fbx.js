@@ -100,9 +100,12 @@ export function exportFBX(clip, opts = {}) {
     const lm = geom.add("LayerElementMaterial", [P.int(0)]);
     lm.add("Version", [P.int(101)]);
     lm.add("Name", [P.str("")]);
-    lm.add("MappingInformationType", [P.str("AllSame")]);
+    // One material slot per polygon (shell, joints, accent).
+    const polyMat = [];
+    for (const g of m.groups) for (let t = 0; t < g.count; t += 3) polyMat.push(g.material);
+    lm.add("MappingInformationType", [P.str("ByPolygon")]);
     lm.add("ReferenceInformationType", [P.str("IndexToDirect")]);
-    lm.add("Materials", [P.ints([0])]);
+    lm.add("Materials", [P.ints(polyMat)]);
     const layer = geom.add("Layer", [P.int(0)]);
     layer.add("Version", [P.int(100)]);
     const le1 = layer.add("LayerElement");
@@ -124,16 +127,24 @@ export function exportFBX(clip, opts = {}) {
     mesh.add("Culling", [P.str("CullingOff")]);
     count("Model");
 
-    const mat = objects.add("Material", [P.long(matId), P.str(nm("Mannequin", "Material")), P.str("")]);
-    mat.add("Version", [P.int(102)]);
-    mat.add("ShadingModel", [P.str("Phong")]);
-    mat.add("MultiLayer", [P.int(0)]);
-    const matp = mat.add("Properties70");
-    prop(matp, "DiffuseColor", "Color", "", "A", ...color.map((c) => P.double(c)));
-    prop(matp, "DiffuseFactor", "Number", "", "A", P.double(1));
-    count("Material");
+    const matIds = m.materials.map((mt, i) => {
+      const mid = i === 0 ? matId : id();
+      const mat = objects.add("Material", [P.long(mid), P.str(nm(`Mannequin_${mt.name}`, "Material")), P.str("")]);
+      mat.add("Version", [P.int(102)]);
+      mat.add("ShadingModel", [P.str("Phong")]);
+      mat.add("MultiLayer", [P.int(0)]);
+      const matp = mat.add("Properties70");
+      const c = i === 0 && opts.color ? color : mt.color;
+      prop(matp, "DiffuseColor", "Color", "", "A", ...c.map((v) => P.double(v)));
+      prop(matp, "DiffuseFactor", "Number", "", "A", P.double(1));
+      prop(matp, "SpecularColor", "Color", "", "A", ...[0.25, 0.25, 0.25].map((v) => P.double(v)));
+      prop(matp, "Shininess", "Number", "", "A", P.double(Math.round((1 - mt.roughness) * 60)));
+      count("Material");
+      return mid;
+    });
 
-    conns.push(["OO", meshId, 0], ["OO", geomId, meshId], ["OO", matId, meshId]);
+    // Materials connect to the mesh model in slot order.
+    conns.push(["OO", meshId, 0], ["OO", geomId, meshId], ...matIds.map((mid) => ["OO", mid, meshId]));
 
     const skin = objects.add("Deformer", [P.long(skinId), P.str(nm("Skin", "Deformer")), P.str("Skin")]);
     skin.add("Version", [P.int(101)]);

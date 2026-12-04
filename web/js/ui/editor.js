@@ -10,6 +10,14 @@ import { getPref, setPref } from "./prefs.js";
 import { drawLandmarks } from "../view/overlay.js";
 import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
 
+/** Clean-up switches (take.settings keys → label, hint). See motion/cleanup.js. */
+const LOCKS = {
+  levelHips: ["Level hips", "Pelvis stays level, keeps its facing"],
+  levelShoulders: ["Level shoulders", "Shoulder line stays horizontal"],
+  levelHead: ["Level head", "No sideways head tilt"],
+  footLock: ["Lock feet", "Planted feet don't slide"],
+};
+
 export function renderEditor(nav, { id }) {
   let take = null;
   let clip = null;
@@ -132,7 +140,8 @@ export function renderEditor(nav, { id }) {
       changed = true;
     }
     const st = r.settings;
-    if (r.editsChanged || st.smoothing || st.root || st.visibleOnly !== undefined) {
+    const lockKeys = Object.keys(LOCKS).filter((k) => st[k] !== undefined);
+    if (r.editsChanged || st.smoothing || st.root || st.visibleOnly !== undefined || lockKeys.length) {
       if (r.action !== "reset") snapshot();
       if (r.editsChanged) s.edits = r.edits;
       done.push(...r.done);
@@ -148,6 +157,11 @@ export function renderEditor(nav, { id }) {
       if (st.root) {
         s.root = st.root;
         done.push(st.root === "track" ? "Movement: follows the person" : "Movement: in place");
+      }
+      for (const k of lockKeys) {
+        s[k] = st[k];
+        done.push(`${LOCKS[k][0]}: ${st[k] ? "on" : "off"}`);
+        if (k === "footLock" && st[k] && s.root !== "track") done.push("(feet are locked when Movement is set to Follow movement)");
       }
       changed = true;
     }
@@ -230,11 +244,25 @@ export function renderEditor(nav, { id }) {
       segmented([["inplace", "In place"], ["track", "Follow movement"]], s.root, (v) => {
         s.root = v;
         resolve();
+        buildPanel();
         persist();
       }),
       h("p.dim.small", {}, s.root === "track"
-        ? "The character travels and jumps like the person did (side to side and up/down)."
+        ? "The character travels and jumps like the person did: across the picture, toward and away from the camera, and up for jumps."
         : "The character stays on the spot with its feet on the floor (best for loops and game moves)."),
+      h("h2", {}, "Clean-up"),
+      ...Object.entries(LOCKS).map(([k, [label, hint]]) => {
+        const on = k === "footLock" ? s.footLock !== false : !!s[k];
+        const disabled = k === "footLock" && s.root !== "track";
+        return h(`label.switch${disabled ? ".disabled" : ""}`, { title: hint },
+          h("span", {}, h("b", {}, label), h("small.dim", {}, disabled ? "Used with Follow movement" : hint)),
+          h("input", { type: "checkbox", checked: on, disabled, "aria-label": label, onchange: (e) => {
+            snapshot();
+            s[k] = e.target.checked;
+            resolve(true);
+            persist();
+          } }));
+      }),
       h("h2", {}, "Playback"),
       segmented([[0.25, "¼×"], [0.5, "½×"], [1, "1×"]], speed, (v) => (speed = v)),
       h("h2", {}, "Body in view"),
