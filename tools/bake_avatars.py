@@ -1065,9 +1065,12 @@ def bone_colours(pos, nrm, sdf, special=None):
         h = 0.0035 * k
         occ += np.clip((h - sdf(pos + nrm * h)) / h, 0, 1) / 6
     col = np.tile(IVORY, (len(pos), 1)) * (1 + 0.05 * noise3(pos, 90, 3) + 0.03 * noise3(pos, 400, 4))[:, None]
-    col = col * np.array([1.0, 0.985, 0.95]) ** (noise3(pos, 25, 5)[:, None] * 3)
+    col = col * np.array([1.0, 0.985, 0.95]) ** (noise3(pos, 25, 5)[:, None] * 1.3)
     for m, c in (special if isinstance(special, list) else [special] if special is not None else []):
-        col[m] = c
+        if m.dtype == bool:
+            col[m] = c
+        else:
+            col = col * (1 - m[:, None]) + np.asarray(c) * m[:, None]
     col *= (1 - 0.62 * occ ** 1.3)[:, None]
     return np.concatenate([np.clip(col, 0, 1), np.ones((len(pos), 1))], 1)
 
@@ -1078,13 +1081,22 @@ class Bones:
     def __init__(self):
         self.pieces = []
 
-    def add(self, bone, f, lo, hi, step, mirror=False, special=None, keep=0.14):
+    def add(self, bone, f, lo, hi, step, mirror=False, special=None, keep=0.14, centred=False):
+        """Polygonize one piece. mirror: also add its mirror image on the Right bone. centred: the
+        piece straddles x = 0, so only its left half is sculpted and the right half is that half
+        mirrored, which makes it exactly symmetric (quadric decimation alone isn't)."""
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        if centred:
+            lo[0] = 0.0
         pos, tris, nrm = polygonize(f, lo, hi, step)
         pos, tris, nrm = simplify(pos, tris, f, keep, step)
         sp = special(pos) if special else None
         col = bone_colours(pos, nrm, f, sp)
+        if centred:
+            pos, tris, nrm, col = mirror_halves(pos, tris, nrm, col, step)
         self.pieces.append((bone, pos, tris, nrm, col))
+        if VERBOSE:
+            print(f"    {bone:14s} {len(tris) * (2 if mirror else 1):7d} triangles")
         if mirror:
             m = np.array([-1.0, 1, 1])
             self.pieces.append((bone.replace("Left", "Right"), pos * m, tris[:, [0, 2, 1]], nrm * m, col))
@@ -1100,6 +1112,134 @@ class Bones:
         return out
 
 
+def mirror_halves(pos, tris, nrm, col, step):
+    """Join a left half (cut open at x = 0) with its mirror image, welding the seam."""
+    e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), 1)
+    edges, count = np.unique(e, axis=0, return_counts=True)
+    seam = np.unique(edges[count == 1])
+    seam = seam[pos[seam, 0] < step]
+    pos, nrm = pos.copy(), nrm.copy()
+    pos[seam, 0] = 0.0
+    nrm[seam, 0] = 0.0
+    nrm[seam] = normalize(nrm[seam])
+    n = len(pos)
+    m = np.array([-1.0, 1, 1])
+    remap = np.arange(n) + n
+    remap[seam] = seam
+    t2 = remap[tris[:, [0, 2, 1]]]
+    P, N, C = np.vstack([pos, pos * m]), np.vstack([nrm, nrm * m]), np.vstack([col, col])
+    T = np.vstack([tris, t2])
+    used = np.zeros(2 * n, bool)
+    used[T.ravel()] = True
+    new = np.cumsum(used) - 1
+    return P[used], new[T], N[used], C[used]
+
+
+def spline(ctrl, step=0.0007, values=()):
+    """A Catmull-Rom curve through control points, resampled every `step` m. Per-point values
+    (radii...) are interpolated along it. Returns (points, [values...])."""
+    C = np.asarray(ctrl, float)
+    n = len(C)
+    P = np.vstack([2 * C[0] - C[1], C, 2 * C[-1] - C[-2]])
+    pts, par = [], []
+    for i in range(n - 1):
+        p0, p1, p2, p3 = P[i:i + 4]
+        t = np.linspace(0, 1, 200)[: None if i == n - 2 else -1]
+        seg = 0.5 * (2 * p1[None] + np.outer(t, p2 - p0) + np.outer(t * t, 2 * p0 - 5 * p1 + 4 * p2 - p3)
+                     + np.outer(t ** 3, -p0 + 3 * p1 - 3 * p2 + p3))
+        pts.append(seg)
+        par.append(i + t)
+    pts, par = np.vstack(pts), np.concatenate(par)
+    L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    s = np.linspace(0, L[-1], max(int(L[-1] / step), 2) + 1)
+    out = np.stack([np.interp(s, L, pts[:, k]) for k in range(3)], 1)
+    u = np.interp(s, L, par)
+    return out, [np.interp(u, np.arange(n), np.asarray(v, float)) for v in values]
+
+
+FAR = 0.04
+VERBOSE = False
+
+
+def sweep(P, U, ra, rb):
+    """A tube along dense samples P with an elliptical section: semi-axis ra along U (per sample,
+    made perpendicular to the curve), rb across. Ends are rounded."""
+    from scipy.spatial import cKDTree
+    P = np.asarray(P, float)
+    T = normalize(np.gradient(P, axis=0))
+    U = np.broadcast_to(np.asarray(U, float), P.shape)
+    U = normalize(U - T * np.sum(U * T, 1)[:, None])
+    N = np.cross(T, U)
+    ra, rb = np.broadcast_to(ra, len(P)).astype(float), np.broadcast_to(rb, len(P)).astype(float)
+    rm = np.minimum(ra, rb)
+    h = np.median(np.linalg.norm(np.diff(P, axis=0), axis=1)) * 0.6
+    tree = cKDTree(P)
+    def f(p):
+        d, i = tree.query(p, distance_upper_bound=FAR)
+        far = ~np.isfinite(d)
+        i = np.minimum(i, len(P) - 1)
+        o = p - P[i]
+        a, b = np.sum(o * U[i], 1) / ra[i], np.sum(o * N[i], 1) / rb[i]
+        t = np.maximum(np.abs(np.sum(o * T[i], 1)) - h, 0) / rm[i]
+        out = (np.sqrt(a * a + b * b + t * t) - 1) * rm[i]
+        out[far] = FAR
+        return out
+    return f
+
+
+def tube(ctrl, radii, step=0.0006):
+    P, (r,) = spline(ctrl, step, [radii])
+    return sweep(P, [0, 1, 0], r, r)
+
+
+def sheet(P, t, N=None):
+    """A thin plate through dense surface samples P (normals N), half-thickness t per sample,
+    rounded edges. With normals, the distance inside the plate is measured along the normal, so
+    the surface is smooth rather than dimpled by the samples."""
+    from scipy.spatial import cKDTree
+    P = np.asarray(P, float)
+    tree = cKDTree(P)
+    t = np.broadcast_to(t, len(P)).astype(float)
+    h = np.median(tree.query(P[:: max(len(P) // 2000, 1)], k=2)[0][:, 1]) * 0.75
+    def f(p):
+        d, i = tree.query(p, distance_upper_bound=FAR)
+        far = ~np.isfinite(d)
+        i = np.minimum(i, len(P) - 1)
+        if N is None:
+            out = d - t[i]
+        else:
+            o = p - P[i]
+            dn = np.sum(o * N[i], 1)
+            dt = np.linalg.norm(o - dn[:, None] * N[i], axis=1)
+            out = np.hypot(dn, np.maximum(dt - h, 0)) - t[i]
+        out[far] = FAR
+        return out
+    return f
+
+
+def grid_normals(G):
+    """Unit normals of a surface sampled on a (u, v) grid G[u, v, 3]."""
+    du, dv = np.gradient(G, axis=0), np.gradient(G, axis=1)
+    return normalize(np.cross(du, dv).reshape(-1, 3))
+
+
+def rounded_cyl(p, c, wx, wz, h, r):
+    """A vertical elliptical cylinder (half-widths wx, wz, half-height h) with edges rounded by r."""
+    q = p - c
+    e = (np.sqrt((q[:, 0] / wx) ** 2 + (q[:, 2] / wz) ** 2) - 1) * min(wx, wz) + r
+    dy = np.abs(q[:, 1]) - h + r
+    return np.hypot(np.maximum(e, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(e, dy), 0) - r
+
+
+def stretch_y(f, cy, k):
+    """f stretched k times taller about height cy."""
+    def g(p):
+        q = p.copy()
+        q[:, 1] = cy + (p[:, 1] - cy) / k
+        return f(q)
+    return g
+
+
 def simplify(pos, tris, f, keep, step):
     """Quadric decimation (fine marching cubes, then far fewer, better-shaped triangles); normals
     are taken again from the field's gradient so the surface stays smooth."""
@@ -1107,7 +1247,7 @@ def simplify(pos, tris, f, keep, step):
     if len(tris) > 2000 and keep < 1:
         pos, tris = fast_simplification.simplify(pos.astype(np.float32), tris.astype(np.int32), 1 - keep)
         pos, tris = pos.astype(np.float64), tris.astype(np.int64)
-    e = step * 0.5
+    e = step * 1.0
     nrm = normalize(np.stack([f(pos + d) - f(pos - d) for d in np.eye(3) * e], 1))
     return pos, tris, nrm
 
@@ -1117,180 +1257,525 @@ def box_around(points, pad):
     return P.min(0) - pad, P.max(0) + pad
 
 
+def sd_ellipsoid_r(p, c, R, r):
+    """An ellipsoid with semi-axes r along the columns of R."""
+    return sd_ellipsoid((p - c) @ R, np.zeros(3), np.asarray(r, float))
+
+
+def dental_arch(H, y, z0, depth, half):
+    """A parabolic dental arch at height y, front at z0, through both sides (dense samples)."""
+    x = np.linspace(-half * 1.15, half * 1.15, 1200)
+    return np.stack([x, np.full_like(x, y), z0 - depth * (x / half) ** 2], 1) + H
+
+
+TEETH = [(0.0085, 1.0, 0.0034), (0.0066, 0.92, 0.0032), (0.0076, 1.08, 0.0042), (0.007, 0.8, 0.0048),
+         (0.0068, 0.78, 0.0048), (0.0102, 0.7, 0.0055), (0.0096, 0.68, 0.0054), (0.0088, 0.62, 0.005)]
+
+
+def teeth_field(H, y_bite, up, z0, depth, half, crown):
+    """Sixteen teeth along an arch: incisors, canines, premolars and molars, crowns meeting at y_bite."""
+    A = dental_arch(H, y_bite, z0, depth, half)
+    mid = len(A) // 2
+    side = A[mid:]
+    L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(side, axis=0), axis=1))])
+    scale = 1.0
+    total = sum(w for w, _, _ in TEETH)
+    scale = min(1.0, L[-1] / total)
+    parts = []
+    s0 = 0.0
+    for w, hk, dz in TEETH:
+        w *= scale
+        sc = s0 + w / 2
+        s0 += w
+        i = min(np.searchsorted(L, sc), len(side) - 2)
+        c = side[i].copy()
+        tng = normalize(side[i + 1] - side[i])
+        h = crown * hk
+        c[1] = H[1] + y_bite + up * h * 0.72
+        for sx in (1, -1):
+            cc = c * [sx, 1, 1] + H * [1 - sx, 0, 0]
+            t = tng * [sx, 1, 1]
+            out = normalize(np.cross(t, [0, 1, 0])) * sx
+            R = np.stack([t, [0, 1, 0], out], 1)
+            parts.append((cc, R, (w * 0.45, h * 0.72, dz)))
+    def f(p):
+        d = np.full(len(p), 1e9)
+        for c, R, (a, b, e) in parts:
+            q = (p - c) @ R
+            rr = min(a, e) * 0.7
+            k = np.clip(1 - q[:, 1] * np.sign(b) / abs(b), 0, 1) if False else 1
+            box = np.abs(q) - np.array([a, b, e]) + rr
+            d = np.minimum(d, np.linalg.norm(np.maximum(box, 0), axis=1) + np.minimum(box.max(1), 0) - rr)
+        return d
+    return f
+
+
 def skull_piece(B, J):
     H = J[BI["Head"]]
-    v = lambda x, y, z: H + np.array([x, y, z])
+    V = lambda x, y, z: H + np.array([x, y, z], float)
+    up_teeth = teeth_field(H, 0.0305, 1, 0.081, 0.046, 0.029, 0.0098)
+    lo_teeth = teeth_field(H, 0.0293, -1, 0.0775, 0.043, 0.0272, 0.0092)
+    up_alv = sweep(dental_arch(H, 0.046, 0.0795, 0.046, 0.0295), [0, 1, 0], 0.0095, 0.0068)
+    lo_alv = sweep(dental_arch(H, 0.0145, 0.0762, 0.043, 0.0277), [0, 1, 0], 0.0085, 0.0062)
 
-    def teeth_row(p, y, front, half, depth, h):
-        d = np.full(len(p), 1e9)
-        for i in range(8):
-            a = (i + 0.5) / 8 * 1.2
-            c = v(half * math.sin(a), y, front - depth * (1 - math.cos(a)))
-            w = 0.0032 if i < 2 else (0.003 if i < 3 else 0.0041)
-            d = np.minimum(d, sd_ellipsoid(p, c, np.array([w, h - 0.0003 * i, 0.0034 + 0.0006 * (i > 2)])))
-        return d
+    # Mandible body: a curved plate from the tooth sockets down to the jaw line, both sides.
+    top = [[-0.046, 0.014, 0.004], [-0.04, 0.0135, 0.026], [-0.028, 0.0135, 0.05], [-0.014, 0.013, 0.066], [0, 0.013, 0.072]]
+    bot = [[-0.0485, -0.001, -0.006], [-0.044, -0.004, 0.02], [-0.033, -0.007, 0.048], [-0.017, -0.0095, 0.067], [0, -0.0105, 0.074]]
+    mirror = lambda c: c + [[-x, y, z] for x, y, z in c[-2::-1]]
+    Tp, _ = spline(mirror(top), 0.0008)
+    Bp, _ = spline(mirror(bot), 0.0008)
+    n = 240
+    Tp = Tp[np.linspace(0, len(Tp) - 1, n).astype(int)] + H
+    Bp = Bp[np.linspace(0, len(Bp) - 1, n).astype(int)] + H
+    v = np.linspace(0, 1, 40)[None, :, None]
+    G = (1 - v) * Tp[:, None] + v * Bp[:, None]
+    u = np.linspace(-1, 1, n)[:, None]
+    G[..., 2] += 0.0045 * np.exp(-(u / 0.22) ** 2) * v[..., 0] ** 1.5          # chin
+    G[..., 0] *= 1 + 0.03 * v[..., 0] * np.abs(u)                               # flare at the angle
+    t = (0.0037 + 0.0016 * v[..., 0] ** 2) * np.ones_like(G[..., 0])
+    body = sheet(G.reshape(-1, 3), t.ravel(), grid_normals(G))
 
-    teeth_upper = lambda p: teeth_row(p, 0.036, 0.0795, 0.029, 0.036, 0.0066)
-    teeth_lower = lambda p: teeth_row(p, 0.0245, 0.0755, 0.027, 0.034, 0.006)
+    # Ramus (left; the field is mirrored): from the angle up to the condyle and coronoid process.
+    front, back = spline([[0.044, 0.014, 0.024], [0.046, 0.04, 0.022], [0.047, 0.064, 0.016]], 0.0008)[0], \
+                  spline([[0.0485, -0.001, -0.004], [0.05, 0.03, -0.011], [0.05, 0.058, -0.01]], 0.0008)[0]
+    m = 120
+    front = front[np.linspace(0, len(front) - 1, m).astype(int)] + H
+    back = back[np.linspace(0, len(back) - 1, m).astype(int)] + H
+    w = np.linspace(0, 1, 50)[None, :, None]
+    R = (1 - w) * front[:, None] + w * back[:, None]
+    keep = R[..., 1] - H[1] < 0.065 - 0.017 * np.sin(math.pi * np.clip((w[..., 0] - 0.1) / 0.75, 0, 1))  # sigmoid notch
+    Rn = grid_normals(R)
+    tr = (0.0031 + 0.0012 * np.exp(-np.minimum(w[..., 0], 1 - w[..., 0]) / 0.05)) * np.ones_like(R[..., 0])
+    ramus = sheet(R.reshape(-1, 3)[keep.ravel()], tr.ravel()[keep.ravel()], Rn[keep.ravel()])
 
-    def skull(p):
-        d = sd_ellipsoid(p, v(0, 0.125, -0.014), np.array([0.07, 0.08, 0.094]))                     # cranium
-        d = smin(d, sd_ellipsoid(p, v(0, 0.14, 0.035), np.array([0.062, 0.058, 0.05])), 0.02)         # forehead
-        d = smin(d, sd_ellipsoid(p, v(0, 0.085, -0.082), np.array([0.05, 0.04, 0.028])), 0.02)        # occiput
-        d = smin(d, chain(p, [v(-0.05, 0.114, 0.066), v(-0.02, 0.12, 0.079), v(0.02, 0.12, 0.079), v(0.05, 0.114, 0.066)],
-                          [0.0045, 0.0058, 0.0058, 0.0045]), 0.01)                                     # brow ridge
-        d = smin(d, sd_ellipsoid(p, v(0, 0.068, 0.052), np.array([0.038, 0.028, 0.032])), 0.014)      # maxilla
-        d = smin(d, sd_ellipsoid(p, v(0, 0.045, 0.05), np.array([0.031, 0.012, 0.024])), 0.008)        # upper tooth ridge
-        d = smin(d, chain(p, [v(0, 0.104, 0.084), v(0, 0.088, 0.094)], [0.005, 0.0035]), 0.004)          # nasal bones
-        for sx in (1, -1):
-            d = smin(d, sd_ellipsoid(p, v(sx * 0.046, 0.078, 0.054), np.array([0.015, 0.014, 0.017])), 0.01)   # cheekbones
-            d = smin(d, sd_round_cone(p, v(sx * 0.054, 0.074, 0.042), v(sx * 0.061, 0.078, -0.006), 0.0062, 0.005), 0.012)  # zygomatic arch
-            d = smin(d, sd_ellipsoid(p, v(sx * 0.05, 0.068, -0.026), np.array([0.009, 0.014, 0.011])), 0.016)  # mastoid
-            d = smin(d, chain(p, [v(sx * 0.016, 0.084, 0.082), v(sx * 0.045, 0.081, 0.07), v(sx * 0.054, 0.1, 0.064)],
-                              [0.004, 0.005, 0.005]), 0.006)                                             # lower orbit rim
-        # Mandible: rami from the jaw joints in front of the ears; the body is a solid plate round to the chin.
-        jaw = np.full(len(p), 1e9)
-        for sx in (1, -1):
-            jaw = np.minimum(jaw, chain(p, [v(sx * 0.052, 0.068, -0.014), v(sx * 0.05, 0.035, -0.008), v(sx * 0.046, 0.006, -0.002)],
-                                         [0.0062, 0.0078, 0.0085], 0.004))
-            jaw = smin(jaw, sd_ellipsoid(p, v(sx * 0.049, 0.024, -0.004), np.array([0.0055, 0.022, 0.013])), 0.006)   # ramus plate
-            jaw = smin(jaw, sd_round_cone(p, v(sx * 0.05, 0.035, 0.0), v(sx * 0.047, 0.058, 0.016), 0.0055, 0.0028), 0.004)  # coronoid
-            for y0, z0 in ((0.0, 0.0), (0.018, -0.006)):   # lower and upper edge of the body
-                jaw = smin(jaw, chain(p, [v(sx * 0.046, 0.006 + y0 * 0.6, -0.002), v(sx * 0.038, y0, 0.032 + z0), v(sx * 0.02, y0 - 0.002, 0.058 + z0), v(0, y0 - 0.003, 0.066 + z0)],
-                                      [0.0075, 0.0075, 0.0078, 0.0078], 0.004), 0.012)
-        jaw = smin(jaw, sd_ellipsoid(p, v(0, -0.002, 0.066), np.array([0.018, 0.012, 0.01])), 0.008)    # chin
+    brow = tube([V(-0.052, 0.11, 0.064), V(-0.032, 0.116, 0.081), V(0, 0.112, 0.086), V(0.032, 0.116, 0.081), V(0.052, 0.11, 0.064)],
+                [0.0045, 0.0058, 0.0048, 0.0058, 0.0045])
+    arch_z = sweep(spline([V(0.05, 0.074, 0.052), V(0.062, 0.074, 0.026), V(0.068, 0.077, 0.0), V(0.067, 0.079, -0.01)], 0.0006)[0],
+                   [0, 1, 0], 0.0066, 0.0032)
+    lat_rim = tube([V(0.05, 0.078, 0.064), V(0.055, 0.096, 0.068), V(0.052, 0.112, 0.07)], [0.0055, 0.0045, 0.005])
+    O = V(0.033, 0.093, 0.088)                      # left orbit opening
+
+    def orbit_rim(p):
+        dx, dy = p[:, 0] - O[0], p[:, 1] - O[1]
+        e = (np.sqrt((dx / 0.0205) ** 2 + (dy / 0.018) ** 2) - 1) * 0.018
+        zr = O[2] - 0.004 - 0.32 * np.maximum(dx, 0) - 0.12 * np.maximum(-dy, 0)
+        return np.hypot(e, p[:, 2] - zr) - (0.0042 + 0.0016 * (dy > 0))
+
+    def socket(p):
+        q = p.copy()
+        q[:, 0] = O[0] + (p[:, 0] - O[0]) / 1.12
+        q[:, 1] = O[1] + (p[:, 1] - O[1]) / 0.96
+        return sd_round_cone(q, O + [0, 0, 0.012], V(0.017, 0.089, 0.032), 0.0185, 0.006)
+
+    def nose(p):
+        return smin(sd_ellipsoid(p, V(0, 0.058, 0.09), np.array([0.0112, 0.0115, 0.026])),
+                    sd_round_cone(p, V(0, 0.061, 0.093), V(0, 0.079, 0.093), 0.0086, 0.0032), 0.004)
+
+    def left(p):
+        q = p - V(0, 0.121, -0.012)
+        k = (1 - 0.07 * np.clip(q[:, 2] / 0.095, 0, 1)) * (1 - 0.04 * np.clip((-q[:, 2] - 0.06) / 0.04, 0, 1))
+        qq = q.copy()
+        qq[:, 0] /= k
+        d = sd_ellipsoid(qq, np.zeros(3), np.array([0.0735, 0.089, 0.097])) * k                    # cranium
+        d = smax(d, (H[1] + 0.046 + 0.012 * np.clip((p[:, 2] - H[2] + 0.02) / 0.05, 0, 1)) - p[:, 1], 0.02)   # cranial base
+        d = smax(d, -sd_ellipsoid(p, V(0.086, 0.098, 0.022), np.array([0.018, 0.03, 0.03])), 0.016)  # temple
+        d = smin(d, sd_ellipsoid(p, V(0, 0.084, 0.047), np.array([0.056, 0.05, 0.042])), 0.016)      # face
+        d = smin(d, brow(p), 0.01)
+        d = smin(d, sd_ellipsoid(p, V(0, 0.064, 0.054), np.array([0.034, 0.03, 0.031])), 0.016)      # maxilla
+        d = smin(d, sd_ellipsoid(p, V(0.045, 0.077, 0.058), np.array([0.016, 0.015, 0.014])), 0.01)  # cheekbone
+        d = smin(d, arch_z(p), 0.008)
+        d = smin(d, lat_rim(p), 0.006)
+        d = smin(d, up_alv(p), 0.01)
+        d = smin(d, tube([V(0, 0.101, 0.086), V(0, 0.08, 0.096)], [0.0048, 0.004])(p), 0.004)         # nasal bones
+        d = smin(d, sd_ellipsoid(p, V(0.058, 0.062, -0.026), np.array([0.008, 0.011, 0.009])), 0.012)  # mastoid
+        d = smin(d, sd_ellipsoid(p, V(0.014, 0.041, -0.026), np.array([0.006, 0.005, 0.011])), 0.004)  # condyles
+        d = smax(d, -socket(p), 0.003)
+        d = smax(d, -nose(p), 0.002)
+        d = smax(d, -sd_ellipsoid(p, V(0, 0.044, -0.036), np.array([0.0135, 0.02, 0.018])), 0.004)  # foramen magnum
+        d = smax(d, -sd_round_cone(p, V(0.08, 0.075, -0.012), V(0.06, 0.075, -0.012), 0.0045, 0.004), 0.002)  # ear hole
+        jaw = smin(body(p), lo_alv(p), 0.006)
+        jaw = smin(jaw, ramus(p), 0.006)
+        jaw = smin(jaw, sd_ellipsoid(p, V(0.05, 0.066, -0.008), np.array([0.0095, 0.0052, 0.0058])), 0.004)  # condyle
         d = np.minimum(d, jaw)
-        # Holes: deep eye sockets, the nose opening, temples, the opening under the skull.
+        d = np.minimum(d, up_teeth(p))
+        return np.minimum(d, lo_teeth(p))
+
+    skull = sym(left)
+
+    def colours(pos):
+        q = pos.copy()
+        q[:, 0] = np.abs(q[:, 0])
+        teeth = np.minimum(up_teeth(q), lo_teeth(q)) < 0.0007
+        cav = np.clip(1.15 - np.minimum(socket(q), nose(q)) / 0.006, 0, 1) * ~teeth
+        return [(cav, IVORY * 0.045), (teeth, TOOTH)]
+    B.add("Head", skull, H + [-0.09, -0.022, -0.118], H + [0.09, 0.218, 0.105], 0.0011, special=colours, keep=0.09, centred=True)
+
+
+# Vertebral column: (name, y, z of the body centre). C1-C2 ride on the head, the rest on the
+# spine bones by height. The curves: cervical lordosis, thoracic kyphosis, lumbar lordosis.
+def column():
+    out = [("C1", 1.556, -0.03), ("C2", 1.537, -0.026)]
+    for i, z in enumerate([-0.019, -0.015, -0.013, -0.014, -0.018]):
+        out.append((f"C{i + 3}", 1.516 - i * 0.0212, z))
+    for i in range(12):
+        out.append((f"T{i + 1}", 1.41 - i * 0.0225, -0.022 - 0.022 * math.sin(math.pi * (i + 1) / 13)))
+    for i, z in enumerate([-0.03, -0.022, -0.016, -0.015, -0.02]):
+        out.append((f"L{i + 1}", 1.134 - i * 0.0285, z))
+    return out
+
+
+def vertebra_field(name, y, z):
+    """One vertebra: body (a rounded elliptical drum), the arch round the spinal canal, articular
+    pillars, transverse processes and the spinous process, shaped by region."""
+    kind, n = name[0], int(name[1:])
+    c = np.array([0.0, y, z])
+    if kind == "C":
+        bw, bd, bh, cr, s = 0.0085 + 0.0005 * n, 0.0075, 0.0055, 0.0075, 0.85
+    elif kind == "T":
+        bw, bd, bh, cr, s = 0.0115 + 0.0005 * n, 0.0105 + 0.0004 * n, 0.0075 + 0.00025 * n, 0.0062, 1.0
+    else:
+        bw, bd, bh, cr, s = 0.019 + 0.0012 * n, 0.0145 + 0.0005 * n, 0.0105, 0.0075, 1.2
+    zc = z - bd - cr + 0.0015                       # spinal canal centre
+    def f(p):
+        k = 1 - 0.07 * np.clip(1 - ((p[:, 1] - y) / bh) ** 2, 0, 1)          # waisted body
+        q = c + (p - c) / np.stack([k, np.ones_like(k), k], 1)
+        d = rounded_cyl(q, c, bw, bd, bh, min(0.0035 * s, bh * 0.45)) * k
+        arch = np.full(len(p), 1e9)
         for sx in (1, -1):
-            d = smax(d, -sd_ellipsoid(p, v(sx * 0.031, 0.098, 0.082), np.array([0.0195, 0.0175, 0.034])), 0.004)
-            d = smax(d, -sd_ellipsoid(p, v(sx * 0.073, 0.108, 0.008), np.array([0.011, 0.026, 0.03])), 0.02)
-        d = smax(d, -smin(sd_ellipsoid(p, v(0, 0.066, 0.094), np.array([0.0105, 0.0135, 0.022])),
-                          sd_round_cone(p, v(0, 0.064, 0.096), v(0, 0.086, 0.094), 0.008, 0.003), 0.004), 0.003)
-        d = smax(d, -sd_ellipsoid(p, v(0, 0.045, -0.035), np.array([0.014, 0.012, 0.017])), 0.004)
-        d = np.minimum(d, teeth_upper(p))
-        d = np.minimum(d, teeth_lower(p))
+            pts = [[sx * bw * 0.55, y, z - bd * 0.75], [sx * (cr + 0.0028), y, zc + 0.001],
+                   [sx * cr * 0.75, y - 0.001, zc - cr * 0.9], [0, y - 0.0015, zc - cr - 0.0022]]
+            arch = np.minimum(arch, chain(p, pts, [0.0032 * s, 0.003 * s, 0.0028 * s, 0.0032 * s], 0.002))
+            # articular pillars up and down at the pedicle-lamina corner
+            ax = sx * (cr + 0.002)
+            arch = smin(arch, sd_round_cone(p, np.array([ax, y + bh + 0.004, zc - 0.0005]),
+                                           np.array([ax, y - bh - 0.003, zc - 0.004]), 0.0028 * s, 0.0026 * s), 0.002)
+            # transverse processes
+            if kind == "C":
+                tip = [sx * (bw + 0.0135), y - 0.001, z - 0.004]
+                arch = smin(arch, chain(p, [[sx * bw * 0.7, y, z - 0.002], tip, [sx * (cr + 0.003), y, zc + 0.002]],
+                                        [0.0026, 0.0032, 0.0026]), 0.002)
+            elif kind == "T":
+                reach = 0.031 - 0.0006 * n
+                arch = smin(arch, sd_round_cone(p, np.array([sx * (cr + 0.003), y + 0.001, zc]),
+                                               np.array([sx * reach, y + 0.002, z - bd - 0.014]), 0.0036, 0.0042), 0.002)
+            else:
+                arch = smin(arch, stretch_y(lambda q, sx=sx: sd_round_cone(q, np.array([sx * (cr + 0.003), y, zc + 0.002]),
+                                                                          np.array([sx * (0.036 + 0.002 * min(n, 3)), y - 0.001, zc + 0.006]),
+                                                                          0.0034, 0.0024), y, 1.6)(p), 0.002)
+        # spinous process
+        root = np.array([0, y - 0.0015, zc - cr - 0.002])
+        if kind == "C":
+            L = 0.03 if n == 7 else 0.014 + 0.002 * n
+            tip = root + [0, -0.006 - 0.001 * n, -L]
+            sp = sd_round_cone(p, root, tip, 0.0032, 0.0026)
+            if n < 7:
+                for sx in (1, -1):
+                    sp = smin(sp, sd_ellipsoid(p, tip + [sx * 0.0035, 0, 0.001], np.array([0.0028, 0.0026, 0.0028])), 0.002)
+        elif kind == "T":
+            steep = 0.012 + 0.016 * math.sin(math.pi * min(n, 11) / 12)
+            tip = root + [0, -steep, -0.026]
+            sp = stretch_y(lambda q: sd_round_cone(q, root, tip, 0.003, 0.0034), root[1], 1.35)(p)
+        else:
+            tip = root + [0, -0.004, -0.024]
+            sp = stretch_y(lambda q: sd_round_cone(q, root, tip, 0.0034, 0.0036), root[1] - 0.002, 2.6)(p)
+        arch = smin(arch, sp, 0.003)
+        d = smin(d, arch, 0.003)
+        # the canal stays open
+        canal = (np.hypot((p[:, 0]) / 1.0, (p[:, 2] - zc)) - cr * 0.95)
+        return smax(d, -canal, 0.0015)
+    return f, c, s
+
+
+def atlas_field(y, z):
+    def f(p):
+        ring = np.full(len(p), 1e9)
+        for sx in (1, -1):
+            ring = np.minimum(ring, chain(p, [[0, y, z + 0.011], [sx * 0.012, y, z + 0.008], [sx * 0.017, y, z - 0.004],
+                                              [sx * 0.013, y + 0.001, z - 0.018], [0, y + 0.001, z - 0.024]],
+                                          [0.003, 0.004, 0.0045, 0.0035, 0.0032], 0.002))
+            ring = smin(ring, sd_ellipsoid(p, np.array([sx * 0.0145, y, z - 0.003]), np.array([0.0065, 0.0055, 0.0085])), 0.003)
+            ring = smin(ring, sd_round_cone(p, np.array([sx * 0.018, y, z - 0.003]), np.array([sx * 0.036, y - 0.001, z - 0.004]), 0.0042, 0.0045), 0.003)
+        ring = smin(ring, sd_ellipsoid(p, np.array([0, y, z - 0.025]), np.array([0.004, 0.004, 0.0035])), 0.002)
+        return ring
+    return f
+
+
+def axis_field(y, z):
+    fv, c, s = vertebra_field("C3", y, z)
+    def f(p):
+        d = fv(p)
+        d = smin(d, sd_round_cone(p, np.array([0, y + 0.004, z + 0.002]), np.array([0, y + 0.02, z + 0.004]), 0.0055, 0.0042), 0.003)  # dens
+        d = smin(d, stretch_y(lambda q: sd_round_cone(q, np.array([0, y - 0.002, z - 0.016]), np.array([0, y - 0.006, z - 0.03]), 0.004, 0.0045), y - 0.004, 1.5)(p), 0.003)
         return d
-
-    def teeth(pos):
-        cav = np.full(len(pos), 1e9)
-        for sx in (1, -1):
-            cav = np.minimum(cav, sd_ellipsoid(pos, v(sx * 0.031, 0.098, 0.07), np.array([0.0225, 0.0205, 0.03])))
-        cav = np.minimum(cav, sd_ellipsoid(pos, v(0, 0.068, 0.082), np.array([0.0125, 0.0165, 0.02])))
-        return [((cav < 0.0) & (np.minimum(teeth_upper(pos), teeth_lower(pos)) > 0.0012), IVORY * 0.2),
-                ((np.minimum(teeth_upper(pos), teeth_lower(pos)) < 0.0012), TOOTH)]
-    B.add("Head", skull, H + [-0.09, -0.03, -0.12], H + [0.09, 0.215, 0.115], 0.0015, special=teeth, keep=0.2)
+    return f
 
 
-def vertebra(p, c, size, spin_len, spin_drop, trans):
-    """One vertebra at c: body (forward), arch, spinous process (back, angled down), transverse processes."""
-    s = size
-    d = sd_ellipsoid(p, c + [0, 0, 0.012 * s], np.array([0.015, 0.0075, 0.013]) * s)
-    d = smin(d, sd_ellipsoid(p, c + [0, 0.0, -0.004 * s], np.array([0.009, 0.005, 0.008]) * s), 0.003 * s)
-    d = smin(d, sd_round_cone(p, c + [0, 0, -0.008 * s], c + [0, -spin_drop, -spin_len], 0.0042 * s, 0.003 * s), 0.003 * s)
-    for sx in (1, -1):
-        d = smin(d, sd_round_cone(p, c + [sx * 0.006 * s, 0.0, -0.006 * s], c + [sx * trans, 0.002, -0.012 * s], 0.0035 * s, 0.003 * s), 0.003 * s)
-    d = smax(d, -sd_ellipsoid(p, c + [0, 0, -0.0035 * s], np.array([0.006, 0.02, 0.005]) * s), 0.002)   # spinal canal
-    return d
+def spine_owner(J, y):
+    for bone in ("Head", "Neck", "Spine2", "Spine1", "Spine"):
+        if y >= J[BI[bone]][1]:
+            return bone
+    return "Hips"
 
 
 def spine_pieces(B, J):
-    ys = []
-    # Cervical (7), thoracic (12), lumbar (5): (y, z, size, spinous length, drop, transverse reach)
-    for i in range(7):
-        y = J[BI["Head"]][1] - 0.012 - i * 0.0155
-        ys.append((y, -0.012 - 0.002 * i, 0.82, 0.016 + 0.003 * i, 0.004 + 0.001 * i, 0.016))
-    top = ys[-1][0] - 0.024
-    for i in range(12):
-        y = top - i * 0.0215
-        ys.append((y, -0.03 - 0.012 * math.sin(i / 11 * math.pi), 0.95 + 0.03 * i, 0.03, 0.012, 0.026 - 0.0005 * i))
-    top = ys[-1][0] - 0.028
-    for i in range(5):
-        y = top - i * 0.026
-        ys.append((y, -0.03 + 0.008 * i, 1.35 + 0.04 * i, 0.024, 0.004, 0.032))
-    owners = []
-    for y, z, size, sl, sd, tr in ys:
-        if y >= J[BI["Neck"]][1]:
-            bone = "Neck"
-        elif y >= J[BI["Spine1"]][1]:
-            bone = "Spine2"
-        elif y >= J[BI["Spine"]][1]:
-            bone = "Spine1" if y >= J[BI["Spine1"]][1] - 0.0 else "Spine"
+    col = column()
+    for name, y, z in col:
+        if name == "C1":
+            f = atlas_field(y, z)
+        elif name == "C2":
+            f = axis_field(y, z)
         else:
-            bone = "Spine" if y >= J[BI["Hips"]][1] + 0.05 else "Hips"
-        c = np.array([0, y, z])
-        f = (lambda c, size, sl, sd, tr: lambda p: vertebra(p, c, size, sl, sd, tr))(c, size, sl, sd, tr)
-        B.add(bone, f, c + [-0.06, -0.035, -0.07], c + [0.06, 0.025, 0.035], 0.0016)
-        owners.append((y, z, bone))
-    return ys
+            f = vertebra_field(name, y, z)[0]
+        c = np.array([0.0, y, z])
+        B.add(spine_owner(J, y), f, c + [-0.05, -0.04, -0.06], c + [0.05, 0.03, 0.03], 0.0011, centred=True, keep=0.08)
+    return col
 
 
-RIB_W = [0.058, 0.083, 0.099, 0.11, 0.119, 0.126, 0.131, 0.133, 0.131, 0.124, 0.108, 0.092]
+# ---- rib cage ---------------------------------------------------------------------------------
+
+CARTILAGE = np.array([0.8, 0.79, 0.72])
 
 
-def ribs(B, J, ys):
-    thor = ys[7:19]
-    for i, (yv, zv, *_rest) in enumerate(thor):
-        W = RIB_W[i]
-        Db, Df = 0.05 + 0.002 * i, 0.088 + 0.004 * min(i, 6) - 0.003 * max(0, i - 7)
-        zc = zv + 0.045
-        if i < 7:
-            end = math.pi - math.asin(min(0.024 / W, 0.9))
-        elif i < 10:
-            end = 0.8 * math.pi
+def sternum_z(y):
+    return float(np.clip(0.068 + (1.39 - y) / 0.18 * 0.044, 0.064, 0.116))
+
+
+STERNAL_Y = [1.378, 1.344, 1.317, 1.291, 1.266, 1.241, 1.218]
+
+
+def rib_paths(col):
+    """Each rib's bony curve and costal cartilage: (points, ra, rb, cartilage flags)."""
+    thor = [(y, z) for n, y, z in col if n[0] == "T"]
+    W = [0.058, 0.084, 0.101, 0.113, 0.122, 0.129, 0.134, 0.137, 0.137, 0.133, 0.124, 0.11]
+    x_end = [0.034, 0.056, 0.07, 0.08, 0.087, 0.091, 0.094, 0.097, 0.1, 0.104]
+    drop = [0.034, 0.058, 0.077, 0.092, 0.103, 0.112, 0.118, 0.12, 0.118, 0.11]
+    ribs = []
+    cart_pts = []
+    for i, (yv, zv) in enumerate(thor):
+        w = W[i]
+        Db = 0.04 + 0.03 * min(i, 5) / 5 - 0.005 * max(0, i - 8) / 3
+        phi0 = math.asin(min(0.044 / w, 0.85))
+        zc = zv - 0.036 + math.cos(phi0) * Db
+        if i < 10:
+            phi_end = math.pi - math.asin(x_end[i] / w)
+            y_end = yv - drop[i]
+            z_end = sternum_z(min(y_end, 1.39)) - 0.012 - 0.22 * x_end[i]
+            Df = (z_end - zc) / -math.cos(phi_end)
+            dr = drop[i]
         else:
-            end = 0.6 * math.pi
-        drop = 0.03 + 0.011 * min(i, 6)
-        n = 14
-        pts, radii = [], []
-        for k in range(n + 1):
-            phi = 0.18 + (end - 0.18) * k / n
+            phi_end = (0.66 if i == 10 else 0.5) * math.pi
+            Df = Db
+            dr = 0.075 if i == 10 else 0.055
+        ctrl, ra, rb = [], [], []
+        ctrl.append([0.017, yv - 0.005, zv - 0.004])          # head, on the vertebral body
+        ra.append(0.0042); rb.append(0.0036)
+        ctrl.append([0.031, yv - 0.002, zv - 0.024])          # tubercle, at the transverse process
+        ra.append(0.0045); rb.append(0.0038)
+        K = 10
+        for k in range(K + 1):
+            phi = phi0 + (phi_end - phi0) * k / K
+            s = k / K
             D = Db if phi < math.pi / 2 else Df
-            x = W * math.sin(phi)
-            z = zc - D * math.cos(phi)
-            y = yv - drop * (phi / math.pi) ** 1.5 + 0.004 * math.sin(phi)
-            pts.append([x, y, z])
-            radii.append(0.0048 if i > 0 else 0.0062)
-        pts.insert(0, [0.012, yv, zv - 0.004])
-        radii.insert(0, 0.004)
-        P = np.array(pts)
-        cart = P[-3:] if i < 10 else P[-1:]
-        f = (lambda P, radii: lambda p: chain(p, P, radii, 0.002))(P, radii)
-        special = (lambda cart: lambda pos: (np.min(np.linalg.norm(pos[:, None] - cart[None], axis=2), 1) < 0.018,
-                                             np.array([0.86, 0.85, 0.78])))(cart)
+            ctrl.append([w * math.sin(phi), yv - 0.004 - dr * s ** 1.45 + 0.004 * math.sin(math.pi * s), zc - D * math.cos(phi)])
+            big = 0.0058 if i > 0 else 0.0075
+            ra.append(big * (0.85 + 0.15 * s) if i < 10 else big * (1 - 0.6 * s ** 3))
+            rb.append(0.0029 if i > 0 else 0.0032)
+        bone = len(ctrl)
+        if i < 10:
+            E = np.array(ctrl[-1])
+            Tn = normalize(E - np.array(ctrl[-2]))
+            if i < 7:
+                S = np.array([0.0155, STERNAL_Y[i], sternum_z(STERNAL_Y[i]) - 0.002])
+                mid = E + Tn * (0.006 + 0.002 * i)
+                via = 0.45 * mid + 0.55 * S + np.array([0.004, -0.0025 * i, -0.002])
+                ctrl += [list(mid), list(via), list(S)]
+                ra += [0.0058, 0.005, 0.0045]; rb += [0.0036, 0.0036, 0.0034]
+            else:
+                prev = cart_pts[i - 1]
+                S = prev[int(len(prev) * (0.45 if i == 7 else 0.6))]
+                mid = E + Tn * 0.006
+                via = 0.5 * (mid + S) + np.array([0.002, -0.004, 0.0])
+                ctrl += [list(mid), list(via), list(S)]
+                ra += [0.0055, 0.0048, 0.0042]; rb += [0.0034, 0.0034, 0.0032]
+        P, (A, Bv, u) = spline(ctrl, 0.0007, [ra, rb, np.arange(len(ctrl))])
+        cart = u > bone - 1 + 1e-6
+        cart_pts.append(P[cart] if cart.any() else P[-1:])
+        ribs.append((P, A, Bv, cart, zc))
+    return ribs
+
+
+def ribs(B, J, col):
+    for i, (P, A, Bv, cart, zc) in enumerate(rib_paths(col)):
+        radial = P.copy()
+        radial[:, 1] = 0
+        radial[:, 2] -= zc
+        T = normalize(np.gradient(P, axis=0))
+        U = normalize(np.cross(T, normalize(radial)))
+        f = sweep(P, U, A, Bv)
+        from scipy.spatial import cKDTree
+        tree = cKDTree(P)
+        special = (lambda tree, cart: lambda pos: [(cart[tree.query(pos)[1]], CARTILAGE)])(tree, cart)
         lo, hi = box_around(P, 0.012)
-        B.add("Spine2" if i < 10 else "Spine1", f, lo, hi, 0.0018, mirror=True, special=special)
-    # Sternum: manubrium and body, a thin plate down the front.
-    top, bot = thor[0][0] - 0.03, thor[6][0] - 0.05
-    def sternum(p):
-        d = sd_flat(p, np.array([0, top, 0.072]), np.array([0, top - 0.04, 0.083]), 0.022, 0.015, np.array([0, 0.25, 1]), 0.32)
-        d = smin(d, sd_flat(p, np.array([0, top - 0.045, 0.084]), np.array([0, bot, 0.1]), 0.016, 0.013, np.array([0, 0.2, 1]), 0.4), 0.004)
-        d = smin(d, sd_round_cone(p, np.array([0, bot, 0.1]), np.array([0, bot - 0.025, 0.102]), 0.008, 0.003), 0.003)
-        return d
-    B.add("Spine2", sternum, [-0.04, bot - 0.04, 0.05], [0.04, top + 0.03, 0.13], 0.0016)
+        B.add("Spine2" if i < 10 else "Spine1", f, lo, hi, 0.0011, mirror=True, special=special, keep=0.05)
 
 
-def shoulder_pieces(B, J):
-    def clavicle(p):
-        return chain(p, [[0.028, 1.372, 0.075], [0.07, 1.388, 0.066], [0.118, 1.396, 0.03], [0.158, 1.402, -0.008], [0.168, 1.404, -0.018]],
-                     [0.008, 0.0062, 0.0058, 0.0068, 0.0075], 0.003)
-    B.add("LeftShoulder", clavicle, [0.0, 1.35, -0.04], [0.19, 1.43, 0.1], 0.0016, mirror=True)
+def sternum(B, J):
+    def wid(s):
+        man = 0.027 - 0.012 * np.clip(s / 0.26, 0, 1) ** 1.2
+        body = 0.0135 + 0.004 * np.sin(np.clip((s - 0.26) / 0.62, 0, 1) * math.pi * 0.85)
+        xi = 0.0115 * np.clip(1 - (s - 0.88) / 0.12, 0, 1) ** 0.7 + 0.0035
+        return np.where(s < 0.26, man, np.where(s < 0.88, body, np.minimum(body, xi)))
+    S = np.linspace(0, 1, 260)
+    Wv = np.linspace(-1, 1, 70)
+    s, w = np.meshgrid(S, Wv, indexing="ij")
+    y = 1.395 - s * 0.215
+    z = np.vectorize(sternum_z)(y) + 0.002 - 0.0045 * w ** 2
+    x = wid(s) * w
+    G = np.stack([x, y, z], -1)
+    P, Nn = G.reshape(-1, 3), grid_normals(G)
+    t = np.interp(s, [0, 0.2, 0.32, 0.85, 0.95, 1], [0.0055, 0.0055, 0.0042, 0.0042, 0.0026, 0.0024]).ravel() * (1 - 0.25 * w.ravel() ** 2)
+    keep = ~((s < 0.05) & (np.abs(x) < 0.008 * (1 - s / 0.05))).ravel()       # jugular notch
+    f0 = sheet(P[keep], t[keep], Nn[keep])
+    f = lambda p: smax(f0(p), -sd_ellipsoid(p, np.array([0, 1.399, sternum_z(1.395)]), np.array([0.009, 0.006, 0.02])), 0.003)
+    B.add("Spine2", f, [-0.04, 1.165, 0.04], [0.04, 1.41, 0.135], 0.0011, centred=True, keep=0.15)
 
+
+# ---- shoulder girdle --------------------------------------------------------------------------
+
+def inside(xy, poly):
+    """Point-in-polygon (even-odd rule) for 2D points."""
+    x, y = xy[:, 0:1], xy[:, 1:2]
+    a, b = poly, np.roll(poly, -1, 0)
+    cross = ((a[:, 1] > y) != (b[:, 1] > y)) & (x < (b[:, 0] - a[:, 0]) * (y - a[:, 1]) / (b[:, 1] - a[:, 1] + 1e-12) + a[:, 0])
+    return cross.sum(1) % 2 == 1
+
+
+def cage_back(col):
+    """z of the rib cage's back surface as a function of (x, y), from the ribs' back halves."""
+    from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+    pts, zs = [], []
+    for P, A, Bv, cart, zc in rib_paths(col):
+        back = (P[:, 2] < zc) & (P[:, 0] > 0.04)
+        pts.append(P[back][:, :2]); zs.append(P[back][:, 2] - Bv[back])
+    pts, zs = np.vstack(pts), np.concatenate(zs)
+    lin, near = LinearNDInterpolator(pts, zs), NearestNDInterpolator(pts, zs)
+    def z(x, y):
+        v = lin(x, y)
+        return np.where(np.isfinite(v), v, near(x, y))
+    return z
+
+
+def shoulder_pieces(B, J, col):
+    clav = [[0.02, 1.386, 0.066], [0.05, 1.394, 0.072], [0.09, 1.405, 0.06], [0.125, 1.414, 0.032], [0.15, 1.42, 0.006], [0.162, 1.423, -0.006]]
+    P, (A, Bv) = spline(clav, 0.0006, [[0.0075, 0.0062, 0.0056, 0.0056, 0.0062, 0.0068], [0.0068, 0.0055, 0.0052, 0.005, 0.0045, 0.0042]])
+    f = sweep(P, [0, 1, 0], Bv, A)
+    lo, hi = box_around(P, 0.012)
+    B.add("LeftShoulder", f, lo, hi, 0.001, mirror=True, keep=0.1)
+
+    outline = np.array([[0.064, 1.392], [0.09, 1.398], [0.118, 1.401], [0.126, 1.393], [0.136, 1.392],
+                        [0.139, 1.372], [0.132, 1.34], [0.117, 1.29], [0.1, 1.245], [0.088, 1.226],
+                        [0.079, 1.235], [0.07, 1.275], [0.062, 1.33], [0.06, 1.37]])
+    back = cage_back(col)
+    gx, gy = np.meshgrid(np.arange(0.055, 0.145, 0.0009), np.arange(1.22, 1.405, 0.0009), indexing="ij")
+    def surf(x, y):
+        z = back(x, np.clip(y, 1.24, 1.39)) - 0.011
+        return z + 0.35 * np.maximum(x - 0.112, 0)
+    G = np.stack([gx, gy, surf(gx.ravel(), gy.ravel()).reshape(gx.shape)], -1)
+    # smooth the interpolated cage surface so the blade is a clean curve
+    from scipy.ndimage import gaussian_filter
+    G[..., 2] = gaussian_filter(G[..., 2], 6, mode="nearest")
+    Nn = grid_normals(G)
+    xy = G[..., :2].reshape(-1, 2)
+    ins = inside(xy, outline)
+    P, Nn = G.reshape(-1, 3)[ins], Nn[ins]
+    xy = xy[ins]
+    edge = np.min(np.linalg.norm(xy[:, None] - outline[None], axis=2), 1)
+    t = 0.0017 + 0.0024 * np.exp(-edge / 0.004)
+    body = sheet(P, t, Nn)
+    zsurf = lambda x, y: float(G[np.abs(gx[:, 0] - x).argmin(), np.abs(gy[0] - y).argmin(), 2])
+    on = lambda x, y, dz=0.0: [x, y, zsurf(x, y) + dz]
+    spine_ctrl = [on(0.064, 1.362, -0.002), on(0.09, 1.37, -0.007), on(0.118, 1.38, -0.011), [0.142, 1.396, -0.055],
+                  [0.158, 1.414, -0.042], [0.166, 1.424, -0.022], [0.164, 1.426, -0.008]]
+    SP, (sa, sb) = spline(spine_ctrl, 0.0006, [[0.0018, 0.0045, 0.0062, 0.0062, 0.0085, 0.0095, 0.008], [0.0016, 0.0022, 0.0028, 0.0035, 0.0034, 0.0034, 0.003]])
+    spine = sweep(SP, [0, 0, 1], sa, sb)
+    lat = tube([on(0.088, 1.228), on(0.1, 1.25), on(0.118, 1.295), on(0.132, 1.34), [0.139, 1.368, -0.032]], [0.004, 0.0042, 0.0045, 0.005, 0.0055])
+    cor = tube([[0.134, 1.395, -0.03], [0.14, 1.404, -0.008], [0.138, 1.4, 0.014], [0.132, 1.393, 0.024]], [0.0055, 0.0052, 0.0045, 0.0036])
+    head = J[BI["LeftArm"]] + [0.004, 0.003, -0.006]
     def scapula(p):
-        a, b2, c = np.array([0.066, 1.385, -0.084]), np.array([0.098, 1.215, -0.078]), np.array([0.152, 1.365, -0.05])
-        d = ud_triangle(p, a, b2, c) - 0.0035
-        d = smin(d, chain(p, [a, b2, c, a], [0.004, 0.0045, 0.006, 0.004]), 0.004)                            # thick rim
-        d = smin(d, chain(p, [[0.072, 1.352, -0.09], [0.12, 1.372, -0.09], [0.158, 1.398, -0.06], [0.172, 1.404, -0.03]],
-                          [0.0035, 0.0055, 0.0065, 0.007], 0.003), 0.004)                                        # spine + acromion
-        d = smin(d, sd_ellipsoid(p, np.array([0.158, 1.372, -0.034]), np.array([0.008, 0.016, 0.012])), 0.006)  # glenoid
-        d = smin(d, sd_round_cone(p, np.array([0.145, 1.385, -0.03]), np.array([0.15, 1.39, 0.005]), 0.005, 0.004), 0.004)  # coracoid
-        return d
-    B.add("LeftShoulder", scapula, [0.045, 1.19, -0.11], [0.19, 1.43, 0.02], 0.0018, mirror=True)
+        d = smin(body(p), spine(p), 0.003)
+        d = smin(d, lat(p), 0.004)
+        d = smin(d, cor(p), 0.004)
+        d = smin(d, sd_ellipsoid(p, np.array([0.145, 1.382, -0.022]), np.array([0.0075, 0.019, 0.013])), 0.006)   # glenoid
+        d = smin(d, sd_round_cone(p, np.array([0.128, 1.38, -0.04]), np.array([0.142, 1.382, -0.024]), 0.007, 0.008), 0.006)  # neck
+        return smax(d, -(np.linalg.norm(p - head, axis=-1) - 0.0225), 0.002)
+    B.add("LeftShoulder", scapula, [0.05, 1.21, -0.115], [0.18, 1.44, 0.035], 0.0011, mirror=True, keep=0.08)
 
 
-def long_bone(p, a, b, r_shaft, ends):
+# ---- pelvis -----------------------------------------------------------------------------------
+
+def pelvis_piece(B, J):
+    hc = J[BI["LeftUpLeg"]] + [0.006, 0, 0]            # the femoral head's centre
+    crest = [[0.118, 0.996, 0.056], [0.136, 1.022, 0.03], [0.141, 1.038, -0.004], [0.128, 1.046, -0.036],
+             [0.098, 1.04, -0.062], [0.066, 1.024, -0.076], [0.047, 1.002, -0.077]]
+    bottom = [[0.1, 0.952, 0.046], [0.1, 0.932, 0.022], [0.092, 0.926, -0.01], [0.078, 0.93, -0.04],
+              [0.062, 0.945, -0.062], [0.05, 0.965, -0.072], [0.046, 0.975, -0.074]]
+    C, _ = spline(crest, 0.001)
+    Bt, _ = spline(bottom, 0.001)
+    n = 200
+    C = C[np.linspace(0, len(C) - 1, n).astype(int)]
+    Bt = Bt[np.linspace(0, len(Bt) - 1, n).astype(int)]
+    u = np.linspace(0, 1, n)[:, None, None]
+    v = np.linspace(0, 1, 90)[None, :, None]
+    Pw = (1 - v) * C[:, None] + v * Bt[:, None]
+    Pw = Pw + np.array([1.0, 0, 0.3]) * (0.009 * np.sin(math.pi * u) * np.sin(math.pi * v ** 0.8))
+    vv, uu = np.broadcast_to(v[..., 0], Pw.shape[:2]), np.broadcast_to(u[..., 0], Pw.shape[:2])
+    t = 0.0024 + 0.0048 * np.exp(-vv / 0.05) + 0.011 * vv ** 4 + 0.0035 * (np.exp(-uu / 0.04) + np.exp(-(1 - uu) / 0.05))
+    wing = sheet(Pw.reshape(-1, 3), t.ravel(), grid_normals(Pw))
+    sup = tube([[0.088, 0.906, 0.026], [0.058, 0.893, 0.046], [0.03, 0.88, 0.056], [0.012, 0.873, 0.058]], [0.0105, 0.0092, 0.0088, 0.009])
+    inf = tube([[0.008, 0.852, 0.054], [0.03, 0.84, 0.038], [0.052, 0.834, 0.01], [0.066, 0.838, -0.02]], [0.0075, 0.0068, 0.0072, 0.0095])
+    isc = tube([[0.082, 0.89, -0.016], [0.074, 0.866, -0.028], [0.068, 0.845, -0.03]], [0.0125, 0.012, 0.012])
+    col = tube([[0.064, 0.95, -0.06], [0.07, 0.915, -0.045], [0.075, 0.895, -0.03]], [0.009, 0.0105, 0.012])
+    # Sacrum: a curved wedge, wide and thick at the top, with four pairs of foramina.
+    Cs, _ = spline([[0, 0.99, -0.046], [0, 0.955, -0.062], [0, 0.92, -0.076], [0, 0.89, -0.081], [0, 0.873, -0.079]], 0.001)
+    m = len(Cs)
+    sgrid = np.linspace(0, 1, m)[:, None]
+    w = np.linspace(-1, 1, 80)[None, :]
+    wid = 0.012 + 0.045 * (1 - sgrid) ** 1.1
+    Ps = np.stack([np.broadcast_to(wid * w, (m, 80)), np.broadcast_to(Cs[:, None, 1], (m, 80)),
+                   Cs[:, None, 2] - 0.013 * w * w * (1 - sgrid)], -1)
+    ts = ((0.004 + 0.015 * (1 - sgrid) ** 2) * (1 - 0.5 * w * w) + 0.002)
+    sac = sheet(Ps.reshape(-1, 3), np.broadcast_to(ts, (m, 80)).ravel(), grid_normals(Ps))
+    coc = tube([[0, 0.872, -0.081], [0, 0.862, -0.077], [0, 0.853, -0.07], [0, 0.847, -0.062]], [0.0065, 0.0055, 0.0045, 0.0032])
+
+    def half(p):
+        d = wing(p)
+        d = smin(d, sd_ellipsoid(p, np.array([0.088, 0.902, -0.002]), np.array([0.025, 0.03, 0.031])), 0.012)   # acetabulum
+        d = smin(d, col(p), 0.01)
+        d = smin(d, isc(p), 0.008)
+        d = smin(d, sup(p), 0.008)
+        d = smin(d, sd_ellipsoid(p, np.array([0.068, 0.846, -0.03]), np.array([0.011, 0.017, 0.012])), 0.006)   # ischial tuberosity
+        d = smin(d, inf(p), 0.006)
+        d = smin(d, sd_ellipsoid(p, np.array([0.012, 0.864, 0.058]), np.array([0.0135, 0.019, 0.0085])), 0.006)  # pubic body
+        d = smin(d, sd_round_cone(p, np.array([0.064, 0.89, -0.046]), np.array([0.052, 0.886, -0.057]), 0.005, 0.0022), 0.004)  # ischial spine
+        nrm = normalize(np.array([0.8, -0.35, 0.45]))
+        d = smax(d, -(np.linalg.norm(p - hc, axis=-1) - 0.0236), 0.002)                       # the socket
+        d = smax(d, -(np.linalg.norm(p - (hc + nrm * 0.023), axis=-1) - 0.0262), 0.003)        # its opening
+        s = sac(p)
+        s = smin(s, rounded_cyl(p, np.array([0, 0.992, -0.03]), 0.024, 0.016, 0.0065, 0.003), 0.004)   # S1 body
+        for k in range(4):
+            q = Cs[int((0.16 + 0.19 * k) * (m - 1))]
+            c = q + [0.0155 - 0.001 * k, 0, 0]
+            s = smax(s, -sd_round_cone(p, c + [0, 0.004, 0.04], c - [0, 0.004, 0.04], 0.0042 - 0.0004 * k, 0.0042 - 0.0004 * k), 0.0015)
+        s = smin(s, coc(p), 0.003)
+        d = smin(d, sd_ellipsoid(p, np.array([0.05, 0.977, -0.066]), np.array([0.01, 0.022, 0.011])), 0.008)   # sacroiliac joint
+        return smin(d, s, 0.006)
+    B.add("Hips", half, [-0.16, 0.82, -0.105], [0.16, 1.065, 0.085], 0.0013, centred=True, keep=0.075)
+
+
+def long_bone(p, a, b, r_shaft, ends, k=0.008):
     d = sd_round_cone(p, a, b, r_shaft[0], r_shaft[1])
     for c, r in ends:
-        d = smin(d, sd_ellipsoid(p, np.asarray(c, float), np.asarray(r, float)), 0.008)
+        d = smin(d, sd_ellipsoid(p, np.asarray(c, float), np.asarray(r, float)), k)
     return d
 
 
@@ -1300,15 +1785,15 @@ def arm_pieces(B, J):
     def humerus(p):
         d = long_bone(p, S + [0.022, 0, 0], E + [-0.016, 0, 0], (0.0115, 0.0098),
                       [(S + [0.004, 0.003, -0.006], (0.021, 0.021, 0.021)), (S + [0.014, 0.008, 0.012], (0.012, 0.012, 0.012)),
-                       (E + [-0.008, 0, 0], (0.011, 0.01, 0.026))])
+                       (E + [-0.008, 0, 0], (0.011, 0.01, 0.026))], k=0.02)
         d = smax(d, -sd_ellipsoid(p, E + [-0.012, 0.0, -0.012], np.array([0.008, 0.007, 0.006])), 0.003)   # olecranon fossa
         return d
     B.add("LeftArm", humerus, [S[0] - 0.03, y - 0.035, -0.04], [E[0] + 0.01, y + 0.035, 0.04], 0.0018, mirror=True)
     def forearm(p):
         ulna = long_bone(p, E + [0.01, -0.002, -0.011], W + [-0.008, -0.004, -0.012], (0.0075, 0.0048),
-                         [(E + [-0.002, 0.0, -0.015], (0.012, 0.01, 0.009)), (W + [-0.006, -0.004, -0.013], (0.006, 0.006, 0.006))])
+                         [(E + [-0.002, 0.0, -0.015], (0.012, 0.01, 0.009)), (W + [-0.006, -0.004, -0.013], (0.006, 0.006, 0.006))], k=0.014)
         radius = long_bone(p, E + [0.01, 0.002, 0.012], W + [-0.01, 0.0, 0.009], (0.0058, 0.0098),
-                           [(E + [0.006, 0.002, 0.012], (0.005, 0.01, 0.01)), (W + [-0.008, 0.0, 0.008], (0.008, 0.011, 0.014))])
+                           [(E + [0.006, 0.002, 0.012], (0.005, 0.01, 0.01)), (W + [-0.008, 0.0, 0.008], (0.008, 0.011, 0.014))], k=0.014)
         return np.minimum(ulna, radius)
     B.add("LeftForeArm", forearm, [E[0] - 0.03, y - 0.03, -0.04], [W[0] + 0.01, y + 0.03, 0.04], 0.0016, mirror=True)
     def hand(p):
@@ -1342,35 +1827,7 @@ def arm_pieces(B, J):
             q = e + direc * 0.003
             direc = normalize(direc + np.array([0.18, -0.02, -0.1]))
         return d
-    B.add("LeftHand", hand, [W[0] - 0.01, W[1] - 0.025, -0.035], [W[0] + 0.2, W[1] + 0.02, 0.1], 0.0011, mirror=True)
-
-
-def pelvis_piece(B, J):
-    H = J[BI["Hips"]]
-    v = lambda x, y, z: H + np.array([x, y, z])
-    def half(p):
-        x = p[:, 0]
-        shell = np.abs(sd_ellipsoid(p, v(0.055, 0.06, -0.005), np.array([0.085, 0.072, 0.07]))) - 0.006
-        region = np.maximum.reduce([0.05 - x, v(0, 0.005, 0)[1] - p[:, 1], p[:, 2] - (H[2] + 0.045), (H[2] - 0.072) - p[:, 2]])
-        ilium = smax(shell, region, 0.007)
-        crest = np.abs(sd_ellipsoid(p, v(0.055, 0.06, -0.005), np.array([0.085, 0.072, 0.07])))
-        crest = np.maximum(crest - 0.0075, np.abs(p[:, 1] - (H[1] + 0.118)) - 0.012)
-        ilium = smin(ilium, np.maximum(crest, region), 0.003)
-        d = ilium
-        d = smin(d, sd_round_cone(p, v(0.075, 0.015, -0.012), v(0.085, -0.04, 0.0), 0.02, 0.022), 0.012)      # body to the socket
-        d = smin(d, sd_ellipsoid(p, v(0.082, -0.045, 0.0), np.array([0.022, 0.028, 0.028])), 0.01)              # acetabulum
-        d = smax(d, -(np.linalg.norm(p - v(0.098, -0.05, 0.0), axis=-1) - 0.024), 0.003)                     # the socket
-        d = smin(d, chain(p, [v(0.072, -0.065, -0.012), v(0.058, -0.105, -0.03), v(0.048, -0.11, -0.012), v(0.03, -0.09, 0.03), v(0.006, -0.075, 0.048)],
-                          [0.013, 0.013, 0.01, 0.008, 0.009], 0.004), 0.008)                                       # ischium, inferior ramus
-        d = smin(d, chain(p, [v(0.07, -0.04, 0.02), v(0.04, -0.058, 0.04), v(0.008, -0.068, 0.05)], [0.01, 0.0085, 0.009], 0.003), 0.006)  # superior ramus
-        d = smin(d, chain(p, [v(0.03, 0.04, -0.058), v(0.055, 0.05, -0.045)], [0.016, 0.014]), 0.01)            # sacroiliac joint
-        # Sacrum (wedge) and coccyx, centred.
-        d = np.minimum(d, sd_flat(p, v(0, 0.06, -0.052), v(0, -0.04, -0.078), 0.034, 0.012, np.array([0, -0.3, 1]), 0.42))
-        d = np.minimum(d, chain(p, [v(0, -0.045, -0.078), v(0, -0.06, -0.07), v(0, -0.07, -0.058)], [0.008, 0.006, 0.004]))
-        for k in range(4):   # sacral foramina
-            d = smax(d, -(np.linalg.norm(p - v(0.014, 0.035 - k * 0.022, -0.04 - k * 0.008), axis=-1) - 0.0045), 0.002)
-        return d
-    B.add("Hips", sym(half), H + [-0.16, -0.14, -0.11], H + [0.16, 0.15, 0.1], 0.0019)
+    B.add("LeftHand", hand, [W[0] - 0.01, W[1] - 0.025, -0.035], [W[0] + 0.2, W[1] + 0.02, 0.1], 0.0011, mirror=True, keep=0.1)
 
 
 def leg_pieces(B, J):
@@ -1382,25 +1839,29 @@ def leg_pieces(B, J):
         d = smin(d, sd_ellipsoid(p, Hp + [0.022, -0.055, -0.012], np.array([0.008, 0.01, 0.008])), 0.006)    # lesser trochanter
         d = smin(d, sd_round_cone(p, Hp + [0.045, -0.04, 0.0], K + [0.002, 0.04, 0.004], 0.0145, 0.0125), 0.012)  # shaft
         for dx in (-0.019, 0.018):
-            d = smin(d, sd_ellipsoid(p, K + [dx, 0.016, -0.006], np.array([0.017, 0.022, 0.026])), 0.01)     # condyles
+            d = smin(d, sd_ellipsoid(p, K + [dx, 0.016, -0.006], np.array([0.0165, 0.021, 0.025])), 0.024)   # condyles
         d = smax(d, -sd_ellipsoid(p, K + [0, 0.012, -0.024], np.array([0.007, 0.016, 0.012])), 0.004)         # notch
         return d
     B.add("LeftUpLeg", femur, [Hp[0] - 0.05, K[1] - 0.02, -0.05], [Hp[0] + 0.09, Hp[1] + 0.035, 0.05], 0.0019, mirror=True)
     def shin(p):
         d = sd_ellipsoid(p, K + [0, -0.014, -0.002], np.array([0.036, 0.012, 0.028]))                      # plateau
-        d = smin(d, sd_round_cone(p, K + [0, -0.02, 0.004], A + [0, 0.045, 0.002], 0.016, 0.011), 0.012)     # tibia
+        d = smin(d, sd_round_cone(p, K + [0, -0.02, 0.004], A + [0, 0.045, 0.002], 0.0155, 0.011), 0.026)    # tibia
         d = smin(d, sd_ellipsoid(p, K + [0, -0.045, 0.026], np.array([0.008, 0.012, 0.006])), 0.005)          # tuberosity
-        d = smin(d, sd_ellipsoid(p, A + [0.0, 0.035, 0.0], np.array([0.019, 0.013, 0.018])), 0.008)
-        d = smin(d, sd_ellipsoid(p, A + [-0.016, 0.024, 0.002], np.array([0.008, 0.012, 0.009])), 0.004)      # medial malleolus
-        fib = chain(p, [K + [0.026, -0.03, -0.012], K + [0.028, -0.06, -0.012], A + [0.026, 0.06, -0.008], A + [0.027, 0.022, -0.006]],
-                    [0.009, 0.0062, 0.0058, 0.0088], 0.004)
+        d = smin(d, sd_ellipsoid(p, A + [0.0, 0.026, 0.0], np.array([0.019, 0.0135, 0.018])), 0.02)
+        d = smin(d, sd_ellipsoid(p, A + [-0.016, 0.012, 0.002], np.array([0.0072, 0.0135, 0.0092])), 0.005)    # medial malleolus
+        fib = chain(p, [K + [0.026, -0.03, -0.012], K + [0.028, -0.06, -0.012], A + [0.026, 0.06, -0.008], A + [0.026, 0.012, -0.006]],
+                    [0.009, 0.0062, 0.0058, 0.0085], 0.004)
         d = np.minimum(d, fib)
         pat = sd_ellipsoid(p, K + [0, 0.02, 0.034], np.array([0.02, 0.022, 0.009]))                         # kneecap
         return np.minimum(d, pat)
-    B.add("LeftLeg", shin, [K[0] - 0.05, A[1] + 0.005, -0.045], [K[0] + 0.05, K[1] + 0.05, 0.05], 0.0018, mirror=True)
+    B.add("LeftLeg", shin, [K[0] - 0.05, A[1] - 0.012, -0.045], [K[0] + 0.05, K[1] + 0.05, 0.05], 0.0018, mirror=True)
     def foot(p):
-        d = sd_ellipsoid(p, A + [0, 0.002, 0.004], np.array([0.016, 0.013, 0.022]))                         # talus
-        d = smin(d, sd_ellipsoid(p, A + [0.004, -0.02, -0.032], np.array([0.016, 0.022, 0.03])), 0.008)      # heel bone
+        d = sd_ellipsoid(p, A + [0, 0.0, 0.004], np.array([0.0145, 0.0115, 0.019]))                        # talus dome
+        d = smin(d, sd_ellipsoid(p, A + [-0.002, -0.009, 0.026], np.array([0.0105, 0.0095, 0.011])), 0.006)   # talar head
+        heel = sweep(spline([A + [-0.002, -0.022, 0.03], A + [0.002, -0.026, 0.005], A + [0.004, -0.028, -0.022]], 0.0006)[0],
+                     [0, 1, 0], 0.0125, 0.0115)
+        d = smin(d, heel(p), 0.006)
+        d = smin(d, sd_ellipsoid(p, A + [0.004, -0.029, -0.03], np.array([0.0125, 0.0165, 0.0125])), 0.008)  # heel tuber
         for i, (dx, dz, r) in enumerate([(-0.012, 0.03, 0.009), (0.0, 0.034, 0.008), (0.012, 0.03, 0.008), (0.022, 0.02, 0.009), (-0.006, 0.048, 0.007), (0.006, 0.05, 0.007), (0.017, 0.045, 0.007)]):
             d = smin(d, sd_ellipsoid(p, A + [dx, -0.012, dz], np.array([r, r * 0.9, r])), 0.003)               # tarsals
         meta = [(-0.016, 0.0072), (-0.004, 0.0056), (0.007, 0.0054), (0.017, 0.0052), (0.026, 0.0055)]
@@ -1425,10 +1886,16 @@ def leg_pieces(B, J):
 def bake_skeleton():
     J = rest_joints()
     B = Bones()
+    import os
+    only = os.environ.get("SKEL_ONLY")
+    if only:   # dev: bake a single part quickly
+        globals()[only](B, J)
+        return B.prims(Material("Bone", roughness=0.72, metalness=0.0, extras={"specular": 0.35})), J
     skull_piece(B, J)
-    ys = spine_pieces(B, J)
-    ribs(B, J, ys)
-    shoulder_pieces(B, J)
+    col = spine_pieces(B, J)
+    ribs(B, J, col)
+    sternum(B, J)
+    shoulder_pieces(B, J, col)
     arm_pieces(B, J)
     pelvis_piece(B, J)
     leg_pieces(B, J)

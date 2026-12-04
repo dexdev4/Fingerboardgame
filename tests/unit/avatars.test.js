@@ -124,3 +124,19 @@ for (const key of KEYS) {
     assert.ok(Math.abs(stand[1] - squat[1] - 0.3 * s) < 1e-9, "drops scale with the legs");
   });
 }
+
+test("skeleton: left and right mirror each other exactly", () => {
+  const { parts } = load("skeleton");
+  const key = (x, y, z) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
+  const all = new Set();
+  const verts = [];
+  for (const { geometry: g } of parts) {
+    const P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) {
+      all.add(key(P.getX(i), P.getY(i), P.getZ(i)));
+      verts.push([P.getX(i), P.getY(i), P.getZ(i)]);
+    }
+  }
+  const missing = verts.filter(([x, y, z]) => !all.has(key(-x, y, z))).length;
+  assert.ok(missing / verts.length < 0.002, `${missing} of ${verts.length} vertices have no mirror image`);
+});
