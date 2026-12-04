@@ -1,7 +1,7 @@
 // Rendering a take to a shareable video (MP4 where supported, else WebM) or an animated GIF,
 // for content creation. Uses the offscreen studio renderer (viewer.js).
 
-import { createStudio } from "../view/viewer.js";
+import { createStudio, loadAvatar } from "../view/viewer.js";
 import { encodeGIF } from "./gif.js";
 import { recordingMime } from "../capture/camera.js";
 
@@ -23,6 +23,7 @@ export function videoFormat() {
  */
 export async function renderVideo(clip, opts = {}) {
   const { width, height } = SIZES[opts.size] || SIZES.portrait;
+  await loadAvatar(opts.avatar).catch((e) => console.error(e)); // falls back to the mannequin
   const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view, avatar: opts.avatar });
   const { mime } = videoFormat();
   const stream = studio.canvas.captureStream(0);
@@ -61,6 +62,7 @@ export async function renderGIF(clip, opts = {}) {
   const width = opts.width || 360;
   const height = Math.round(width * (opts.portrait ? 16 / 9 : 1));
   const fps = Math.min(opts.fps || 15, clip.fps);
+  await loadAvatar(opts.avatar).catch((e) => console.error(e)); // falls back to the mannequin
   const studio = createStudio(clip, { width, height, background: opts.background, view: opts.view, avatar: opts.avatar });
   const ctx2d = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   ctx2d.canvas.width = width;

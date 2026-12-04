@@ -6,9 +6,9 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { BONES, OFFSETS, PARENT_INDEX } from "../motion/skeleton.js";
 import { buildMannequin } from "../export/mannequin.js";
-import { AVATARS, buildAvatar } from "./avatars.js";
+import { AVATARS, getAvatar, loadAvatar, rootScale } from "./avatars.js";
 
-export { AVATARS };
+export { AVATARS, loadAvatar };
 
 export const BACKGROUNDS = {
   dark: { label: "Studio dark", color: 0x1b1f2a, grid: 0x39415a },
@@ -45,12 +45,19 @@ function mannequinMeshes(accent) {
   return [{ geometry: geo, material: materials }];
 }
 
-/** The rig + a character (AVATARS key) as three.js objects, posable from a clip frame. */
+/**
+ * The rig + a character (AVATARS key) as three.js objects, posable from a clip frame. A model
+ * character must be loaded first (loadAvatar); until then the mannequin stands in.
+ */
 export function buildFigure(avatar = "mannequin", color) {
+  const asset = AVATARS[avatar]?.file ? getAvatar(avatar) : null;
+  const rest = asset ? asset.joints : null;
   const bones = BONES.map(([name], b) => {
     const bone = new THREE.Bone();
     bone.name = name;
-    bone.position.fromArray(OFFSETS[b]);
+    const p = PARENT_INDEX[b];
+    if (rest) bone.position.fromArray(p < 0 ? rest[b] : rest[b].map((v, i) => v - rest[p][i]));
+    else bone.position.fromArray(OFFSETS[b]);
     return bone;
   });
   bones.forEach((bone, b) => PARENT_INDEX[b] >= 0 && bones[PARENT_INDEX[b]].add(bone));
@@ -58,23 +65,27 @@ export function buildFigure(avatar = "mannequin", color) {
   root.add(bones[0]);
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones); // inverse bind matrices from the rest pose
-  const parts = AVATARS[avatar] && avatar !== "mannequin" ? buildAvatar(avatar) : mannequinMeshes(color);
-  for (const { geometry, material } of parts) {
+  const parts = asset ? asset.parts : mannequinMeshes(color);
+  for (const { geometry, material, renderOrder } of parts) {
     const mesh = new THREE.SkinnedMesh(geometry, material);
     mesh.bind(skeleton, new THREE.Matrix4());
     mesh.frustumCulled = false;
+    mesh.renderOrder = renderOrder || 0;
     root.add(mesh);
   }
+  const place = asset ? rootScale(asset.joints) : (r) => r;
   return {
     mesh: root,
     bones,
+    loaded: !!asset || !AVATARS[avatar]?.file,
     pose(clip, f) {
       const q = clip.local[f];
       for (let b = 0; b < bones.length; b++) bones[b].quaternion.set(q[b][0], q[b][1], q[b][2], q[b][3]);
-      bones[0].position.fromArray(clip.root[f]);
+      bones[0].position.fromArray(place(clip.root[f]));
     },
     hips: () => bones[0].position,
     dispose() {
+      if (asset) return; // shared by every figure of this character (kept for quick switching)
       root.traverse((o) => {
         if (!o.isMesh) return;
         o.geometry.dispose();
@@ -112,7 +123,7 @@ function studioEnvironment(renderer) {
 function addLights(scene, renderer) {
   renderer.toneMapping = THREE.NeutralToneMapping;
   scene.environment = studioEnvironment(renderer);
-  scene.environmentIntensity = 0.6;
+  scene.environmentIntensity = 0.85;
   scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.1));
   const sun = new THREE.DirectionalLight(0xffffff, 2.0);
   sun.position.set(2, 4, 3);
@@ -153,6 +164,8 @@ export class Viewer {
     this.avatar = avatar;
     this.figure = buildFigure(avatar);
     this.scene.add(this.figure.mesh);
+    this._whenLoaded(avatar);
+    this._mark();
     this.shadow = blobShadow();
     this.scene.add(this.shadow);
     this.setBackground(background);
@@ -181,12 +194,31 @@ export class Viewer {
   /** Swap the character (an AVATARS key), keeping the current frame. */
   setAvatar(key) {
     if (key === this.avatar) return;
+    this.avatar = key;
+    this._rebuild();
+    this._whenLoaded(key);
+  }
+
+  _rebuild() {
     this.scene.remove(this.figure.mesh);
     this.figure.dispose();
-    this.avatar = key;
-    this.figure = buildFigure(key);
+    this.figure = buildFigure(this.avatar);
     this.scene.add(this.figure.mesh);
     this.setFrame(this.frame);
+    this._mark();
+  }
+
+  /** data-avatar on the canvas says which character is showing ("loading" while it loads). */
+  _mark() {
+    this.canvas.dataset.avatar = this.figure.loaded ? this.avatar : "loading";
+  }
+
+  /** Model characters load in the background; swap them in when ready. */
+  _whenLoaded(key) {
+    if (this.figure.loaded) return;
+    this.loading = loadAvatar(key).then(() => {
+      if (this.avatar === key && !this._disposed) this._rebuild();
+    }, (e) => console.error(e));
   }
 
   setClip(clip) {
@@ -222,6 +254,7 @@ export class Viewer {
   }
 
   dispose() {
+    this._disposed = true;
     cancelAnimationFrame(this._raf);
     this._ro.disconnect();
     this.controls.dispose();

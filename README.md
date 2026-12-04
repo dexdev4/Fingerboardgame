@@ -12,14 +12,15 @@ A part that leaves the picture eases into a relaxed neutral pose (legs straight,
 
 ## Try it on different characters
 
-The editor's 3D preview can show the animation on four characters. Tap the chips under the preview to switch:
+The editor's 3D preview can show the animation on five characters. Tap the chips under the preview to switch:
 
 - **Mannequin**: a clean, segmented stand-in figure in the style engines and mocap tools use: light-grey shell pieces, graphite ball joints, and orange accents (chest badge, backs of the hands, heel tabs) that show which way it faces. It's the one included in FBX/GLB exports, with three material slots (Shell, Joints, Accent).
-- **Human**: a realistic adult in a T-shirt, jeans and sneakers, with skin, cloth and hair shading.
-- **Cat**: a cartoon tabby cat with a tail, whiskers, a scarf and shorts, cel-shaded with outlines.
-- **Anime**: an anime-style girl with big eyes, long hair, a blouse with a ribbon, a pleated skirt and knee socks, cel-shaded.
+- **Human**: an artist-made, fully textured man (PBR skin, normal maps, eyes, five-fingered hands) in a hooded ranger outfit with leather boots.
+- **Cat**: a ginger tabby on the same textured body in a peasant outfit, with a sculpted head (cheek fluff, green slit-pupil eyes, pink nose, whiskers, inner ears), fur-tinted hands and a striped tail.
+- **Dog**: a golden dog with a snout, glossy nose, floppy ears, brown eyes and a curled tail, in a tunic and boots.
+- **Anime**: the VRoid sample girl (cardigan, shorts, tights), cel-shaded with outlines.
 
-They're all built in code on the same 22-bone skeleton, so they need no model downloads, and every take plays on any of them. The app remembers your pick, and the video/GIF export renders whichever character you choose. FBX/GLB/BVH files contain the skeleton (plus the optional mannequin) to retarget onto your own characters.
+The characters come from free models (Quaternius, CC0; VRoid sample model terms; see `web/assets/avatars/CREDITS.md`) re-rigged onto the app's 22-bone skeleton by `tools/bake_avatars.py`, so every take plays on any of them; the hips' travel is scaled to each character's leg length. The app remembers your pick, and the video/GIF export renders whichever character you choose. FBX/GLB/BVH files contain the skeleton (plus the optional mannequin) to retarget onto your own characters.
 
 ## Stock animations
 
@@ -103,7 +104,7 @@ Each instruction becomes a tweak in a list under the prompt box, where you can r
 | **FBX** (binary 7.4) | Unreal, Unity, Maya, 3ds Max, MotionBuilder, Blender | Skeleton + animation + optional skinned mannequin (needed for Unreal's Skeletal Mesh import). Centimetres, Y‑up. |
 | **glTF / GLB** | Blender, Unity (glTFast), Unreal glTF importer, web viewers | Skinned mannequin + animation, metres. Passes the Khronos glTF validator. |
 | **BVH** | Blender, MotionBuilder, Cascadeur, iClone, retargeting tools | Centimetres, ZXY channels. |
-| **Video** (MP4/WebM) | Social posts, editing | The mannequin, human, cat or anime character performing the take; dark, light or green‑screen background; portrait, square or landscape. |
+| **Video** (MP4/WebM) | Social posts, editing | The mannequin, human, cat, dog or anime character performing the take; dark, light or green‑screen background; portrait, square or landscape. |
 | **GIF** | Chats, quick previews | 15 fps loop. |
 
 The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftShoulder, LeftArm, LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot, LeftToeBase, plus the matching Right bones). As a result, Unity's Humanoid rig maps them automatically, and Unreal's IK Retargeter can move the motion onto any character.
@@ -133,7 +134,8 @@ web/                 the app (plain ES modules, no build step)
   js/pose/           MediaPipe detector
   js/capture/        camera recording, video frame stepping
   js/ui/             screens: home, record, process, editor, export
-  js/view/           3D preview, offscreen video renderer, preview characters
+  js/view/           3D preview, offscreen video renderer, preview character loader
+  assets/avatars/    baked preview characters (GLB) + CREDITS.md
   vendor/            three.js + MediaPipe + models (npm run vendor; not committed)
 android/             Java WebView shell + build.sh (no Gradle needed)
 tests/unit/          node --test: solver, filters, exporters (synthetic people)
@@ -152,6 +154,7 @@ npm test                # unit tests
 npm run test:browser    # end-to-end in headless Chromium (needs ffmpeg)
 npm run test:blender    # needs Blender's Python module (pip install bpy)
 npm run apk             # build/pocketmocap.apk
+python3 tools/bake_avatars.py   # re-bake the preview characters (numpy, Pillow, scipy, scikit-image)
 ```
 
 ### Building the APK

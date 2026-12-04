@@ -206,16 +206,17 @@ async function main() {
   await page.locator(".pip").evaluate((el) => el.remove()).catch(() => {});
   await setPlay(page, false);
   const looks = {};
-  for (const name of ["Human", "Cat", "Anime", "Mannequin"]) {
+  for (const name of ["Human", "Cat", "Dog", "Anime", "Mannequin"]) {
     const t0 = Date.now();
     await page.locator(".avatar-pick button", { hasText: name }).click();
-    await page.waitForTimeout(400);
+    await page.locator(`.viewer canvas[data-avatar="${name.toLowerCase()}"]`).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(300);
     looks[name] = await page.locator(".viewer canvas").screenshot();
     console.log(`  ${name}: switched in ${Date.now() - t0} ms`);
     await shot(page, `avatar_${name.toLowerCase()}`);
   }
   const distinct = new Set(Object.values(looks).map((b) => b.toString("base64"))).size;
-  expect(distinct === 4, `each character looks different in the preview (${distinct} of 4)`);
+  expect(distinct === 5, `each character looks different in the preview (${distinct} of 5)`);
   await page.locator(".avatar-pick button", { hasText: "Cat" }).click();
   expect(await page.locator(".avatar-pick button.on").textContent() === "Cat", "the chosen character is highlighted");
   await setPlay(page, true);

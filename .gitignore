@@ -9,3 +9,4 @@ build/
 android/build/
 __pycache__/
 tests/browser/.cache/
+.cache/

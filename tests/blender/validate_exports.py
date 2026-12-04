@@ -104,6 +104,21 @@ def check_gif(path):
     print(f"  GIF: {im.size[0]}x{im.size[1]}, {im.n_frames} frames, decodes fine")
 
 
+def check_avatars():
+    """The baked preview characters open in Blender as a 22-bone armature with a textured skinned mesh."""
+    folder = os.path.join(HERE, "..", "..", "web", "assets", "avatars")
+    for name in ["human", "cat", "dog", "anime"]:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.gltf(filepath=os.path.join(folder, f"{name}.glb"))
+        arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+        meshes = [o for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups]  # (the importer adds a bone-shape icosphere)
+        assert len(arms) == 1 and len(arms[0].data.bones) == 22, f"{name}: 22-bone armature"
+        assert meshes and all(m.find_armature() for m in meshes), f"{name}: skinned mesh"
+        images = [i for i in bpy.data.images if i.size[0] > 0]
+        assert images, f"{name}: textures load"
+        print(f"  {name}.glb: {len(meshes[0].data.polygons)} faces, {len(images)} textures, {len(bpy.data.materials)} materials")
+
+
 def main():
     out = tempfile.mkdtemp(prefix="pocketmocap_")
     subprocess.run(["node", os.path.join(HERE, "make_samples.mjs"), out], check=True)
@@ -117,11 +132,12 @@ def main():
         except AssertionError as e:
             failures += 1
             print(f"  FAIL: {e}")
-    try:
-        check_gif(os.path.join(out, "sample.gif"))
-    except AssertionError as e:
-        failures += 1
-        print(f"  FAIL: {e}")
+    for fn in (lambda: check_gif(os.path.join(out, "sample.gif")), check_avatars):
+        try:
+            fn()
+        except AssertionError as e:
+            failures += 1
+            print(f"  FAIL: {e}")
     print(f"{failures} failure(s)")
     sys.exit(1 if failures else 0)
 

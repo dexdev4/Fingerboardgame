@@ -7,7 +7,7 @@ import { h, toast } from "./dom.js";
 import { STOCK, STOCK_GROUPS, buildStock } from "../motion/stock.js";
 import { createStockTake } from "../motion/take.js";
 import { saveTake } from "../store/takes_db.js";
-import { AVATARS, Viewer, createStudio } from "../view/viewer.js";
+import { AVATARS, Viewer, createStudio, loadAvatar } from "../view/viewer.js";
 import { getPref } from "./prefs.js";
 
 export function renderLibrary(nav) {
@@ -54,7 +54,7 @@ export function renderLibrary(nav) {
     useBtn.disabled = true;
     try {
       const take = createStockTake(key);
-      take.thumb = thumbnail(key);
+      take.thumb = await thumbnail(key);
       await saveTake(take);
       nav.replace("editor", { id: take.id });
     } catch (e) {
@@ -65,10 +65,12 @@ export function renderLibrary(nav) {
   }
 
   /** A small picture of the animation's middle frame for the takes list. */
-  function thumbnail(key) {
+  async function thumbnail(key) {
     try {
       const c = buildStock(key);
-      const studio = createStudio(c, { width: 128, height: 128, view: "three", avatar: getPref("avatar", "mannequin") });
+      const avatar = getPref("avatar", "mannequin");
+      await loadAvatar(avatar).catch(() => {});
+      const studio = createStudio(c, { width: 128, height: 128, view: "three", avatar });
       studio.renderFrame(Math.floor(c.frameCount * 0.3));
       const url = studio.canvas.toDataURL("image/jpeg", 0.8);
       studio.dispose();
