@@ -1,87 +1,36 @@
-# CLAUDE.md — Fingerboard game rules
+# PocketMocap: notes for working on this repo
 
-Realistic finger skateboarding (fingerboard) game for Android, Godot 4 (4.5+), GDScript.
-The user is a real skater: controls must feel intuitive and predictable to skaters.
-Follow these rules in every session. If a request conflicts with them, say so before coding.
+An Android app that turns video of a person into humanoid animation (FBX/GLB/BVH/video/GIF). The app itself is a web app in `web/`, written as plain ES modules with an import map and no bundler. `android/` is a thin Java WebView shell around it. See README.md for the overview.
 
-## Core control rules (non-negotiable)
+## Commands
+- `npm run vendor`: required once. It fills `web/vendor/` (gitignored) and checks the models' SHA-256.
+- `npm test`: unit tests (fast). Run this after any change in `web/js/motion` or `web/js/export`.
+- `npm run test:browser`: Playwright e2e on real-person fixture videos (about 2 min). Run it after UI or pose changes; `SHOTS=dir` saves screenshots.
+- `npm run test:blender`: Blender round-trip of all exports (needs `bpy`).
+- `npm run apk`: builds `build/pocketmocap.apk`.
+- `python3 tools/bake_avatars.py [keys]`: re-bakes the preview characters (needs numpy, Pillow, scipy, scikit-image and fast-simplification; sources are cached in `.cache/avatar-src/`).
 
-1. **Two fingers are the skater's feet.**
-   - A touch that lands on the **back half** of the board = **back foot** (tail).
-   - A touch that lands on the **front half** = **front foot** (front bolts).
-   - Assignment happens once, when the touch lands, by raycasting from the screen to the board.
-2. **No gesture recognition. No canned trick animations.**
-   - The board is a `RigidBody3D`. Every physics tick, each finger's position and velocity
-     *on the board* (board space) is converted into forces/torques applied *at that point*.
-   - Never write code like `if swipe_matches("ollie"): play_ollie()`. Tricks must emerge from physics.
-   - Detecting physical *events* (tail strike, wheels touching down) for haptics/UI is fine;
-     those detections must never add trick-shaped motion.
-3. **Determinism: same input → same result.**
-   - Fixed physics ticks (`BoardTuning.physics_ticks_per_second`). All game physics runs in
-     `_integrate_forces` / `_physics_process`, never in `_process`.
-   - Finger velocity is measured over a fixed number of physics ticks, not wall-clock time.
-   - Screen↔world ray math uses our own camera math (`ScreenMath`) on the camera's physics-tick
-     transform, so rendering/interpolation never changes physics.
-   - Anything that runs in `_process` (debug overlay, haptics) must not affect physics.
-4. **All tuning values live in one resource**: `res://tuning/board_tuning.tres`
-   (script `scripts/board_tuning.gd`, class `BoardTuning`). No magic tuning numbers in other
-   scripts — add an `@export` field to `BoardTuning` instead, with a comment and units.
-5. **Failure is physical.** If a finger leaves the board, or doesn't follow through, the trick
-   fails because the forces stop — never because a rule says "fail".
-6. **Target**: Android phones, landscape, 60 fps minimum, multitouch.
-7. **Code style**: small, single-purpose scripts; comment everything; explain any physics math
-   (units, sign conventions, why) in comments next to the code.
-
-## Conventions
-
-- **World scale**: 1 world unit = 10 cm real (`BoardTuning.world_scale = 10` units per metre).
-  Board geometry is entered in real millimetres and converted. Gravity = 9.81 m/s² × world_scale.
-- **Board local axes**: +X = right, +Y = up (out of the grip tape), **−Z = nose**, **+Z = tail**.
-  Origin = middle of the flat part of the deck, at mid-thickness.
-- Mass in kilograms, forces in kg·unit/s², speeds in units/s.
-- `state.apply_force(f, offset)`: `offset` is from the body origin, in *global* orientation.
-
-## Physics model decisions (from M1 — keep unless the user asks otherwise)
-
-- A foot **drives its deck point toward a target speed** (velocity matching with an effective mass,
-  `FootPhysics`), it does not apply a raw force ∝ finger speed. Raw forces made the 14 g board spin
-  uncontrollably in the air.
-- Press speed = finger screen speed toward the **nearest board end**; press only works in the outer
-  "press zone" (where kicks rise). Back foot: flick down onto the tail. Front foot: drag up to nose.
-- On the ground with the foot past an axle, the board tips about that axle (parallel-axis inertia +
-  weight hold force). In the air: rotation about the centre of mass only.
-- Resting finger weight applies **only while grounded** (a still finger in the air must not push).
-- The pop is the tail strike plus `tail_restitution` bounce, applied at the **average** kick contact.
-- Board collision is frictionless; wheel grip/rolling are explicit forces (`WheelPhysics`).
-- Headless tests run each scenario in a fresh `SubViewport` world (a shared Jolt world isn't a true
-  repeat). Visual checks: Mobile renderer via lavapipe (`--rendering-driver vulkan
-  --rendering-method mobile` under xvfb); the Compatibility renderer over-exposes under llvmpipe.
-
-## M2 decisions (park, looks, heavy feel)
-
-- The park is a 1:8 model of a real street plaza (fingerboard : skateboard ratio). It's generated by
-  `tools/build_park.gd` into `scenes/skatepark.tscn`; the user may edit the scene directly, so
-  don't re-run the tool without asking. The park owns the sky/sun and a `Spawn` marker.
-- The board can't steer yet: keep the in-line obstacles (stairs, manual pad, kicker) on x = 0.
-- Foot tipping about an axle measures ω × (lever from the axle) only. Using the board's full
-  velocity made fast rolling read as "tail already going down" and killed the pop at speed.
-- Wheel skid uses linear + **yaw** spin only (the deck rocks on the bushings without the wheels
-  skidding); otherwise single-wheel landings kicked the board sideways.
-- `bushing_damping` (3+ wheels down) damps pitch/roll spin and rebound so landings stick.
-- The chase camera feeds forward the board's horizontal velocity, so at speed the board stays in
-  the same spot on screen (fingers stay on it).
-- Heavy-feel defaults were chosen with the test's feel metrics (sustained spin, settle ticks,
-  bounces, coast, yaw drift), comparing against the M1 values.
-
-## Milestones
-
-- **M1 (done)**: project setup, ground, board, chase camera, finger→foot input, ollie via physics,
-  pushing, debug overlay, haptics.
-- **M2 (done)**: outdoor street skatepark, realistic board model, heavier board feel.
-- Do **not** build kickflips, steering or other tricks until the user asks for the next milestone.
-
-## Testing
-
-- Headless physics tests: `godot --headless --path . -s res://tests/test_ollie.gd`
-  (simulates touch input: ollie, pushes, determinism, ollie down the stairs; prints feel
-  metrics). Run after physics changes. `TRACE=<scenario>` prints a per-tick trace.
+## Conventions that matter
+- **Rig space:** metres, Y up, the character faces +Z, and the character's left is +X. The rest pose is a T-pose with identity local rotations, and each bone's offset is defined in `web/js/motion/skeleton.js`.
+- **MediaPipe world landmarks → rig:** `[x, -y, -z]` (`fromMediaPipe` in solver.js).
+- **Quaternions** are `[x, y, z, w]` arrays and vectors are `[x, y, z]` (`web/js/motion/math.js`). three.js is used only for display.
+- **Export units:** FBX uses cm (UnitScaleFactor 1) with Euler order ZYX (FBX's eEulerXYZ). BVH uses cm with ZXY channels. GLB uses metres.
+- **Takes** are stored in IndexedDB with frames packed as Float32Array, 198 floats per frame; NaN means no person in that frame (`web/js/motion/take.js`).
+- **Files leaving the app** go through `web/js/platform/bridge.js`. Inside Android it calls `AndroidBridge.begin/append/finish`, sending base64 chunks, and Java calls back `window.__pmBridgeDone(id, ok, msg)`. Keep both sides in sync.
+- **Android back button** calls `window.pocketmocap.onBack()`, which returns false at the home screen so the app closes.
+- **Android shell** compiles against `android.jar` API 23 (`dx`, Java 8, no lambdas, no AndroidX), so API 24+ methods aren't available at compile time. It serves `assets/web` on `https://appassets.androidplatform.net`.
+- **GIF LZW:** codes widen when `next > 1 << codeSize`, the classic rule. The unit test decodes a real GIF to guard this.
+- **Only what the camera sees is animated** (`settings.visibleOnly`, default true). A landmark is "seen" when `vis ≥ 0.5` and it is inside the picture (`landmarkSeen` in solver.js). Each body part in `PARTS` lists its bones and the landmarks it needs. `partVisibility` gives a weight per frame: frames with no detection follow their neighbours, unseen runs of up to 0.4 s are bridged, and changes ease over about 0.25 s. Unseen parts are slerped to `NEUTRAL_POSE`; with the hips unseen, the torso keeps the chest's yaw and stays upright. `stats.seen` feeds the editor's "Body in view". Follow-movement root motion takes its scale from the legs, else the torso, else the shoulder width. `tests/unit/visibility.test.js` and the e2e cropped-yoga case cover this.
+- **Real recordings are messy.** People step into frame, face away, or have their feet cut off. The solver must turn any take with at least one detection into a full clip: a landmark that is never confidently visible falls back to MediaPipe's guess, and an unsolvable frame holds the previous pose. The browser test records a person walking away from the camera (fake camera fed a real video) to cover this.
+- **Frame reading** (`capture/video_frames.js`) seeks, then waits for `requestVideoFrameCallback` as well as `seeked`, because Android's hardware decoders can otherwise hand the canvas the previous frame. The live skeleton on the Record screen pauses while recording so the camera keeps its full frame rate.
+- **Prompt tweaks:** `motion/prompt.js` turns text into edit ops (plain JSON objects with a `label`), and `motion/edits.js` applies them in order after solving, inside `solveWithSettings`. That way the editor, preview and every exporter see the edited clip. Ops are stored in `take.settings.edits`. Pose edits keep the soles at the same height above the floor. `clip.source[f]` maps edited frames back to video frames for the preview. A new phrase needs a matcher in `parseOne` (or an entry in `PHRASES`, `COMPLAINTS` or `MOODS`) plus a case in `tests/unit/edits.test.js`. A new op needs a function in `OPS` and a geometry test.
+- **Prompt context:** `parsePrompt(text, { edits, duration })` returns the full new tweak list (`edits`, `editsChanged`) as well as the added `ops`, the `done` messages and the `notes` (help, "did you mean", clarifying questions). Each op stores `src` (its phrase, group and sides), which follow-ups use: "more"/"less" go through `scaleOp`, "the other way" through `oppositeOp` (antonyms of the phrase), "the other one"/"same for X"/a bare part through `retarget` plus `sameAmount`, and "it/them" through the last named part. Removals ("remove the loop", "delete the second tweak") match an edit's type, its label or its position. Mood ops carry `mood`, so they scale and get removed as a group. `clean()` corrects typos against `VOCAB` (edit distance, after numbers are converted), so add new keywords to `VOCAB`. The `chat(...)` helper in edits.test.js runs a multi-turn conversation.
+- **Limb straightening** in solver.js corrects MediaPipe's depth error on straight limbs. The browser test checks that a standing person's knees come out about 0° while a yoga lunge keeps about 80°.
+- **Predictive filtering** (`predictTrack` in filters.js) runs on every landmark track before `solveFrame`. It is a damped constant-velocity Kalman filter followed by an RTS backward smoother. Measurement noise is 1.5 cm / conf^0.75 (`landmarkConfidence`: visibility, ×0.15 outside the picture), the smoothing setting sets the cutoff (4 × 0.1^smoothing Hz), and a 4σ gate rejects glitches unless they persist for 3 frames. `predictor: false` brings back the old One Euro path, which `tests/unit/predict.test.js` uses as the baseline the new pipeline must beat.
+- **After solving:** `clampRotation` keeps wrists and ankles within `WRIST_LIMITS`/`ANKLE_LIMITS`, but not the wrist's twist. The twist is instead unwrapped against the previous frame (`state.twist`), and the forearm takes half of it, so the hand never flips at ±180°. `despikeRotations` replaces 1–3 frame glitches with a slerp. `stats.rejected` and `stats.despiked` count both kinds of fix.
+- **Clean-up** (`motion/cleanup.js`, `applyCleanup`) runs after solving and before the prompt edits in `solveWithSettings`. `levelHips`, `levelShoulders` and `levelHead` work on world rotations: the chosen bones get roll-free (hips: yaw-only) world rotations, spread along Spine..Spine2 or Neck..Head, every other bone keeps its world rotation, and root y keeps the lowest sole height. `footLock` (default on, track mode only) detects contacts (lowest foot or near the floor, < 3 m/s, ≥ 3 frames) and shifts the root so each planted foot stays at its average spot over the contact (±0.4 s for long contacts), blending between contacts, so the long-term path still follows the video. Tests are in `tests/unit/cleanup.test.js`; editor switches are in the "Clean-up" section; prompt phrases are handled in `parseOne` (settings keys of the same names).
+- **Track root** (solver.js): the distance comes from the image size of the legs (else the torso, else the shoulders), with `focal = max(aspect,1)/2/tan(33°)`. x comes from the hips' image x scaled by distance, z from the change in distance, and y from soles plus jumps. A jump needs the feet AND the hips to rise above the chord of their image y over ±0.2–0.45 s. The perspective camera test in cleanup.test.js covers walking away, sideways travel and a hop.
+- **Mannequin** (`export/mannequin.js`): rigid segmented pieces (superellipse tubes and ellipsoids, smooth normals per piece, weight 1 to one bone) in 3 material slots: `MANNEQUIN_MATERIALS` Shell, Joints, Accent. Triangles are grouped by slot (`groups`). The viewer uses one material per group. GLB writes one primitive per slot; FBX writes per-polygon material indices with 3 materials. Blender validation checks the 3 slots.
+- **Stock animations** (`motion/stock.js`, `ui/library.js`): `STOCK` maps key → {label, group "Poses"|"Moves", description, loop, seconds, pose(t) | gait}. Poses are specs for `poseFrom`: hips/spine/neck Euler degrees; arms `{u, f}` as upper-arm/forearm directions in the chest frame; legs `{t, s, foot}` in the pelvis frame, where foot is "flat" or degrees (+ toes down). `aimLimb` builds the rotations: the elbow bends toward the T-pose front, the knee toward the back, and a fallback hint handles straight limbs along the hint. `groundY` rests the lowest soles, joint surfaces (`RADIUS`), fingertips or head on the floor. Gaits (`GAITS`: walk/run/sprint/sneak) are phase formulas; in track mode the root advances by the planted foot's backward step (`steps`), so feet don't slide. A stock take (`createStockTake`) has `take.stock` and empty frames; `solveWithSettings` builds it with `buildStock`, trims it, then runs clean-up (no foot lock) and edits. The editor hides smoothing and capture stats for stock takes. Tests are in `tests/unit/stock.test.js` (floor contact, meanings, seamless loops, foot slide, trim/edit/export) and in the e2e "stock animations" section.
+- **Blending** (`blendWithStock` in stock.js): `take.settings.blend = { stock, parts }` layers a captured clip on a stock clip. The listed `BLEND_PARTS` (root, hips, legs, spine, arms, head) take the stock bones; the rest come from the video. `BLEND_RULES` and `blendRule(key)` give the defaults per kind: lower (root/hips/legs), lying (+spine), hold (all but the head), arms. With stock hips under a video spine, the video hips' tilt (without yaw) is pre-multiplied into Spine. The stock frame is `f·ratio mod length` (still poses use frame 0), and gaits add whole-lap travel. In `solveWithSettings` blending runs before clean-up, and the foot lock is off when the root comes from the stock. Prompt phrases are in `parseOne` (sit/kneel/lie/while walking/blend with X/stand up → `settings.blend`). Tests are in stock.test.js and edits.test.js, plus the e2e "blend with a stock animation" step.
+- **Preview characters** (`tools/bake_avatars.py` → `web/assets/avatars/*.glb`, loaded by `web/js/view/avatars.js`): human, cat and dog are Quaternius CC0 bodies and outfits (credits in `web/assets/avatars/CREDITS.md`) re-rigged offline onto the 22-bone rig; the skeleton is sculpted entirely by the bake (`bake_skeleton`: one SDF per bone piece built from primitives plus `sweep` tubes with elliptical sections along splines (ribs, cartilage, clavicles, jaw) and `sheet` plates through sampled surfaces (ilium, sacrum, sternum, scapula, mandible); marching cubes, quadric decimation with `fast-simplification`, normals from the field, ambient occlusion and teeth/socket colours baked into vertex colours, each piece rigid on one rig bone, rig rest joints). Symmetry is exact: left pieces are mirrored onto the Right bones, and pieces on the centreline (`centred=True`: skull, vertebrae, sternum, pelvis) are sculpted as the left half and mirrored with a welded seam; the avatars test checks every vertex has a mirror image. `SKEL_ONLY=skull_piece python3 tools/bake_avatars.py skeleton` bakes one part for quick previews (don't commit that output). Keep assets licence-clean: only CC0 or self-made. The bake skins each source mesh into its bind pose, maps source joints to rig bones (fingers → hand, leaf/hair → nearest mapped parent), rotates arms and legs onto the T-pose axes, culls body triangles under the clothes (never the head/neck), and writes a GLB whose skin is the rig (node b+1 = bone b) with the character's joint positions in `extras.pocketmocap.joints`, WebP textures (`EXT_texture_webp`) and byte weights. The cat and dog swap the human head for a marching-cubes sculpt (SDF head, ears, eyelids, mouth groove, vertex-coloured fur), separate eye/nose/whisker meshes and a tail on the hips, and tint the skin texture to fur. At runtime `loadAvatar(key)` fetches and caches a character (async; `buildFigure` shows the mannequin until it's loaded, the Viewer swaps it in and sets `canvas.dataset.avatar`). Bones take the character's own joint offsets; `rootScale` maps the take's root to the character's hip height and leg length. Material extras: `sheen` (fur), `clearcoat`, `specular`. Callers of `createStudio` must `await loadAvatar` first (video.js and the library thumbnail do). `tests/unit/avatars.test.js` parses the GLBs in node and checks the weights, floor contact, T-pose, rigid skinning, root scaling and the skeleton's symmetry. The About & licences screen (`ui/about.js`) lists third-party credits with the texts in `web/licenses/`; add an entry there for any new third-party code or asset. The chosen character is a per-device pref (`ui/prefs.js`). File exports still carry only the mannequin.
