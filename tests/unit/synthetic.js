@@ -6,6 +6,7 @@
 import { add, mid, qfromAxisAngle, qmul, qpow, qrotate, sub } from "../../web/js/motion/math.js";
 import { BONE_INDEX, BONES, forwardKinematics, endSitePosition } from "../../web/js/motion/skeleton.js";
 import { HEAD_PITCH_OFFSET, LM } from "../../web/js/motion/solver.js";
+import { focalLength } from "../../web/js/motion/depth.js";
 
 /** A small deterministic random generator (mulberry32), so tests are repeatable. */
 export function rng(seed) {
@@ -61,10 +62,19 @@ export function toMediaPipeWorld(P) {
   });
 }
 
-/** Orthographic "camera" image landmarks: x right, y down, normalised (height 2.5 m fills the frame). */
+/**
+ * Image landmarks from a phone-like pinhole camera (66° across the long side, as the solver
+ * assumes) looking along −Z at 1 m height, far enough that 2.5 m fills the picture's height at
+ * the hips' starting depth: x right, y down, normalised.
+ */
 export function toImage(P, aspect, root = [0, 0, 0]) {
   const viewH = 2.5;
-  return P.map((p) => [0.5 + (p[0] + root[0]) / (viewH * aspect), 0.5 - ((p[1] + root[1]) - 1.0) / viewH]);
+  const focal = focalLength(aspect);
+  const D = focal * viewH;
+  return P.map((p) => {
+    const zc = Math.max(0.3, D - (p[2] + root[2]));
+    return [0.5 + (focal * (p[0] + root[0])) / zc / aspect, 0.5 - (focal * ((p[1] + root[1]) - 1.0)) / zc];
+  });
 }
 
 /** A random but anatomically plausible pose (local rotations in BONES order). */

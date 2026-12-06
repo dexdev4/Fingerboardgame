@@ -9,6 +9,7 @@
     "test": "node --test \"tests/unit/*.test.js\"",
     "test:blender": "python3 tests/blender/validate_exports.py",
     "test:browser": "node tests/browser/e2e.mjs",
+    "bench": "node tools/accuracy_bench.mjs",
     "serve": "node tools/serve.mjs",
     "apk": "bash android/build.sh"
   },

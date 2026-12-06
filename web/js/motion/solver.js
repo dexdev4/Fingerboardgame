@@ -24,6 +24,7 @@ import {
   qfromUnitVectors, qmul, qnormalize, qpow, qrotate, qslerp, qtwist, scale, sub,
 } from "./math.js";
 import { fillGaps, predictTrack, smoothTrack } from "./filters.js";
+import { liftDepth } from "./depth.js";
 import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, REST_POSITIONS, endSitePosition, forwardKinematics } from "./skeleton.js";
 
 /** MediaPipe pose landmark indices. */
@@ -40,6 +41,13 @@ export const LANDMARK_COUNT = 33;
 export const HEAD_PITCH_OFFSET = 0.25;
 /** Landmarks below this visibility are treated as missing and filled from neighbouring frames. */
 export const MIN_VISIBILITY = 0.5;
+/**
+ * A body landmark inside the picture but hidden behind the body (a kneeling shin seen from the
+ * front, the far arm side-on) still counts as seen down to this visibility: the detector's guess
+ * for it is good (much better than a neutral pose, measured in tools/accuracy_bench.mjs). The
+ * face keeps MIN_VISIBILITY: its guess from behind the head is poor.
+ */
+export const HIDDEN_VISIBILITY = 0.25;
 
 /** MediaPipe world coordinates → rig coordinates (Y up, character facing the camera = +Z). */
 export const fromMediaPipe = (p) => [p[0], -p[1], -p[2]];
@@ -298,8 +306,12 @@ export function solveTake(take, opts = {}) {
   const rootMode = opts.root ?? "inplace";
   const start = Math.max(0, opts.start ?? 0);
   const end = Math.min(take.frames.length, opts.end ?? take.frames.length);
-  const frames = take.frames.slice(start, end);
+  // Glitch rejection and depth (the slow part) don't depend on the editor's settings: done once
+  // per take over the whole clip, then trimmed.
+  const prep = prepareTake(take, opts);
+  const frames = prep.frames.slice(start, end);
   const n = frames.length;
+  const flips = prep.flips.filter((i) => i >= start && i < end);
   if (n === 0) return { fps: take.fps, frameCount: 0, local: [], root: [], stats: { detected: 0 } };
 
   // 1. One track per landmark, in rig coordinates.
@@ -314,9 +326,12 @@ export function solveTake(take, opts = {}) {
     // Every detection is used, weighted by how sure the detector was (faint or out-of-picture
     // points count for very little), and a Kalman filter + smoother predicts through gaps and
     // rejects glitches (filters.js predictTrack).
-    const raw = [];
-    for (let k = 0; k < LANDMARK_COUNT; k++) raw.push(frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null)));
-    if (opts.straighten !== false) straightenLimbs(frames, raw, aspect);
+    // Depth is rebuilt from the picture (depth.js) unless opts.depth === false (the detector's 3D).
+    let raw = [];
+    if (prep.lifted) raw = prep.lifted.map((t) => t.slice(start, end));
+    else for (let k = 0; k < LANDMARK_COUNT; k++) raw.push(frames.map((f) => (f.world ? fromMediaPipe(f.world[k]) : null)));
+    // (With depth from the picture, straight limbs are straightened there, by their real length.)
+    if (opts.straighten !== false && opts.depth === false) straightenLimbs(frames, raw, aspect);
     for (let k = 0; k < LANDMARK_COUNT; k++) {
       const conf = frames.map((f) => landmarkConfidence(f, k));
       const r = predictTrack(raw[k], take.fps, smoothing, { conf, tune: opts.tune });
@@ -402,7 +417,15 @@ export function solveTake(take, opts = {}) {
     const med = median(measure) || 1;
     const filled = measure.map((m) => (Number.isFinite(m) && m > 0 ? [Math.log(m), 0, 0] : null));
     const logM = filled.some(Boolean) ? predictTrack(filled, take.fps, Math.max(smoothing, 0.7), { sigma: 0.03 }).track.map((t) => t[0]) : frames.map(() => Math.log(med));
-    const dist = logM.map((lm) => (rigLength * focal) / Math.exp(lm));
+    let dist = logM.map((lm) => (rigLength * focal) / Math.exp(lm));
+    // How the distance changes is better read from the whole body's size in the picture (depth.js;
+    // legs change their picture size as they bend and step), kept at the same overall scale: the
+    // one the legs give when they look longest (straight, not mid-stride).
+    if (prep.lifted?.distance) {
+      const body = prep.lifted.distance.slice(start, end);
+      const k = percentile(body.map((d, f) => (measure[f] > 0 ? (rigLength * focal) / measure[f] / d : NaN)), 0.1);
+      if (Number.isFinite(k) && k > 0) dist = body.map((d) => d * k);
+    }
     const hips = opts.predictor !== false
       ? predictTrack(anchorImg, take.fps, Math.max(smoothing, 0.3), { sigma: 0.004 }).track
       : smoothTrack(fillGaps(anchorImg).track, take.fps, Math.max(smoothing, 0.3));
@@ -447,7 +470,76 @@ export function solveTake(take, opts = {}) {
   }
 
   const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
-  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked } };
+  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length } };
+}
+
+const PREPARED = new WeakMap(); // take.frames → Map(options key → prepared frames)
+
+/**
+ * The take's frames with upside-down tracking glitches dropped (they're the detector losing
+ * track, not a handstand; the filter bridges them), and the landmarks with depth rebuilt from
+ * the picture (depth.js). Cached per take and options.
+ */
+function prepareTake(take, opts) {
+  const key = JSON.stringify([opts.rejectFlips !== false, opts.predictor !== false && opts.depth !== false, opts.straighten !== false, opts.depthTune || null]);
+  let byKey = PREPARED.get(take.frames);
+  if (!byKey) PREPARED.set(take.frames, (byKey = new Map()));
+  if (byKey.has(key)) return byKey.get(key);
+  const aspect = take.aspect || 1;
+  const flips = opts.rejectFlips === false ? [] : flippedFrames(take.frames, aspect);
+  const bad = new Set(flips);
+  const frames = flips.length ? take.frames.map((f, i) => (bad.has(i) ? { world: null, image: null, vis: null } : f)) : take.frames;
+  const lifted = opts.predictor !== false && opts.depth !== false
+    ? liftDepth(frames, aspect, { fps: take.fps, conf: landmarkConfidence, tune: { straighten: opts.straighten !== false, ...opts.depthTune } })
+    : null;
+  const out = { frames, flips, lifted };
+  byKey.set(key, out);
+  return out;
+}
+
+/**
+ * Frames where the detector has the body upside down because it lost track: the torso's
+ * direction in the picture jumps by more than 120° from one detection to the next and stays
+ * pointing downward. A real inversion (a handstand, a cartwheel) turns gradually, so an
+ * upside-down stretch only counts as a glitch when it begins or ends with such a jump.
+ */
+export function flippedFrames(frames, aspect) {
+  const n = frames.length;
+  const ks = [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER, LM.LEFT_HIP, LM.RIGHT_HIP];
+  const dir = frames.map((f) => {
+    if (!f.image || !f.world) return null;
+    if (f.vis && ks.some((k) => !(f.vis[k] >= 0.3))) return null;
+    const sh = mid(f.image[ks[0]], f.image[ks[1]]);
+    const hp = mid(f.image[ks[2]], f.image[ks[3]]);
+    const v = [(sh[0] - hp[0]) * aspect, hp[1] - sh[1]]; // picture y points down; this is "up"
+    const l = Math.hypot(v[0], v[1]);
+    return l > 1e-6 ? [v[0] / l, v[1] / l] : null;
+  });
+  // Split the clip where the direction jumps between consecutive detections.
+  const segs = [];
+  let cur = null;
+  let last = null;
+  for (let i = 0; i < n; i++) {
+    if (!dir[i]) continue;
+    const jump = last !== null && dir[i][0] * dir[last][0] + dir[i][1] * dir[last][1] < -0.5;
+    if (!cur || jump) {
+      if (cur) cur.jumpAfter = true;
+      cur = { frames: [], jumpBefore: jump, jumpAfter: false };
+      segs.push(cur);
+    }
+    cur.frames.push(i);
+    last = i;
+  }
+  const out = [];
+  for (const seg of segs) {
+    if (!seg.jumpBefore && !seg.jumpAfter) continue;
+    const down = seg.frames.filter((i) => dir[i][1] < -0.5).length;
+    if (down > seg.frames.length / 2) {
+      // Every frame from the first to the last of the stretch (including undecided ones).
+      for (let i = seg.frames[0]; i <= seg.frames[seg.frames.length - 1]; i++) out.push(i);
+    }
+  }
+  return out;
 }
 
 // ---- what the camera sees ------------------------------------------------------------------
@@ -458,7 +550,7 @@ const IN_FRAME_MARGIN = 0.02;
 /** Is landmark k seen in this frame: detected, confident, and inside the picture? */
 export function landmarkSeen(frame, k) {
   if (!frame.world) return false;
-  if (frame.vis && !(frame.vis[k] >= MIN_VISIBILITY)) return false;
+  if (frame.vis && !(frame.vis[k] >= (k >= 11 ? HIDDEN_VISIBILITY : MIN_VISIBILITY))) return false;
   const p = frame.image?.[k];
   if (!p) return true;
   return p[0] >= -IN_FRAME_MARGIN && p[0] <= 1 + IN_FRAME_MARGIN && p[1] >= -IN_FRAME_MARGIN && p[1] <= 1 + IN_FRAME_MARGIN;

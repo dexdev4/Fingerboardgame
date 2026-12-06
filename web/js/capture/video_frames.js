@@ -88,7 +88,7 @@ export async function processVideo(video, { fps, maxSide = 640, detect, onProgre
     const t = Math.min(i / fps, Math.max(0, video.duration - 0.001));
     await seek(video, t);
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const r = detect(canvas, Math.round((i * 1000) / fps) + 1);
+    const r = await detect(canvas, Math.round((i * 1000) / fps) + 1);
     results.push(r);
     onProgress?.(i + 1, n, r, canvas);
     if (i % 4 === 3) await new Promise((res) => setTimeout(res, 0)); // let the page breathe

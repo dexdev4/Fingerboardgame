@@ -69,7 +69,7 @@ export function renderProcess(nav, { blob, name }) {
         fps,
         maxSide: quality === "heavy" ? 960 : 720,
         signal: abort.signal,
-        detect: (canvas, ms) => detector.detect(canvas, ms),
+        detect: (canvas, ms) => detector.detectFrame(canvas, ms),
         onProgress: (i, n, r, canvas) => {
           if (r) found++;
           bar.style.width = `${(100 * i) / n}%`;
