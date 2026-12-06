@@ -1,6 +1,7 @@
 // Home: record a new video, import one, or open a saved take.
 
-import { h, fmtDate, toast } from "./dom.js";
+import { h, fmtDate, toast, segmented, LOGO, TRASH } from "./dom.js";
+import { THEMES, setTheme, themeChoice } from "./theme.js";
 import { deleteTake, listTakes } from "../store/takes_db.js";
 import { formatSeconds } from "../motion/take.js";
 
@@ -15,11 +16,11 @@ export function renderHome(nav) {
     {},
     h("div.scroll", {},
       h("div.hero", {},
-        h("div.logo", {}, "🕺"),
+        h("div.logo", { innerHTML: LOGO }),
         h("h1", {}, "PocketMocap"),
         h("p.dim", {}, "Turn a video of someone moving into an animation for Unreal, Unity, Blender or your next post.")),
       h("div.row", { style: { margin: "18px 0 6px" } },
-        h("button.primary.big", { onclick: () => nav.go("record") }, "● Record"),
+        h("button.primary.big", { onclick: () => nav.go("record"), "aria-label": "● Record" }, h("span.rec-dot"), "Record"),
         h("button.secondary.big", { onclick: () => file.click() }, "Import video")),
       h("button.secondary.big.stock-btn", { onclick: () => nav.go("library") }, "Stock animations",
         h("small.dim", {}, "Sit, lie down, walk, run, jump, wave and more: ready to use, no video needed")),
@@ -35,6 +36,7 @@ export function renderHome(nav) {
           h("li", {}, "Fitted clothes show the joints better than baggy ones."),
           h("li", {}, "One person in view. Start and end standing still for a moment."),
           h("li", {}, "Side-on or front-on both work; avoid hiding limbs behind the body."))),
+      h("div.appearance", {}, h("label.field", {}, "Appearance"), segmented(THEMES, themeChoice(), setTheme)),
       h("button.link.about-link", { onclick: () => nav.go("about") }, "About & licences")));
 
   async function refresh() {
@@ -59,7 +61,7 @@ export function renderHome(nav) {
         await deleteTake(t.id);
         toast("Take deleted");
         refresh();
-      } }, "🗑"))));
+      }, innerHTML: TRASH }))));
   }
   refresh();
   return { el, refresh };

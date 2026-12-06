@@ -20,7 +20,7 @@ export function drawLandmarks(ctx, image, vis, width, height, { mirror = false, 
     if (vis && (vis[a] < 0.3 || vis[b] < 0.3)) continue;
     const left = a % 2 === 1 && b % 2 === 1;
     const right = a % 2 === 0 && b % 2 === 0 && a !== 0 && b !== 0;
-    ctx.strokeStyle = left ? "#ff9a3c" : right ? "#4fb3ff" : "#e8ecf4";
+    ctx.strokeStyle = left ? "#ffffff" : right ? "#a1a1a6" : "#d4d4d4";
     const [x1, y1] = px(a);
     const [x2, y2] = px(b);
     ctx.beginPath();

@@ -356,3 +356,72 @@ test("parser blends captures with stock animations from plain words", () => {
   assert.equal(parsePrompt("walk like a zombie").settings.blend, undefined);
   assert.ok(parsePrompt("walk like a zombie").ops.length > 0);
 });
+
+test("parser limits pose tweaks to a time window", () => {
+  const range = (t) => chat(t).edits.map((e) => e.range && [e.range.from, e.range.to]);
+  assert.deepEqual(range("raise the arms in the first second"), [[0, 1]]);
+  assert.deepEqual(range("lean forward at the end"), [[3, 4]]);
+  assert.deepEqual(range("bend the knees between 1 and 2.5 seconds"), [[1, 2.5]]);
+  assert.deepEqual(range("from 1 to 2 seconds look left"), [[1, 2]]);
+  assert.deepEqual(range("lean back after 2 seconds"), [[2, 4]]);
+  assert.deepEqual(range("raise the arms before 1.5 s"), [[0, 1.5]]);
+  assert.deepEqual(range("lean forward in the second half"), [[2, 4]]);
+  assert.deepEqual(range("bend the knees in the last half second"), [[3.5, 4]]);
+  assert.deepEqual(range("raise the arms and lean forward at the end"), [[3, 4], [3, 4]]);
+  assert.match(chat("raise the arms in the first second").edits[0].label, /\(0–1 s\)$/);
+  // Whole-clip operations keep their own meaning of start/end.
+  assert.equal(chat("cut the first second").edits[0].type, "trim");
+  assert.equal(chat("hold the last pose for 1 second").edits[0].type, "hold");
+  // Follow-ups: limit the last tweak, or make it whole again; the window survives "more" and "the other way".
+  assert.deepEqual(chat("raise the arms 20 degrees", "only in the first second").edits[0].range, { from: 0, to: 1 });
+  assert.equal(chat("raise the arms in the first second", "throughout").edits[0].range, undefined);
+  let c = chat("raise the left arm 20 degrees at the end", "more", "the other way");
+  assert.deepEqual([c.edits[0].dir, c.edits[0].degrees, c.edits[0].range], ["down", 30, { from: 3, to: 4 }]);
+  c = chat("raise the left arm at the end", "now the right arm");
+  assert.deepEqual(c.edits[1].range, { from: 3, to: 4 });
+  assert.match(chat("mirror it", "only at the start").last.notes[0], /whole clip/);
+});
+
+test("a windowed tweak only changes its part of the clip, easing in and out", () => {
+  const clip = still(armsDown, 61); // 2 s at 30 fps
+  const out = applyEdits(clip, [{ type: "aim", bones: ["LeftArm"], dir: "up", degrees: 40, range: { from: 1, to: 2 } }]);
+  const el = (f) => elevation(dirOf(fk(out, f), "LeftArm", "LeftForeArm"));
+  assert.ok(Math.abs(el(0) + 90) < 0.5 && Math.abs(el(20) + 90) < 0.5, "untouched before the window");
+  assert.ok(Math.abs(el(45) + 50) < 0.5 && Math.abs(el(60) + 50) < 0.5, "fully applied inside it");
+  assert.ok(el(30) > -89 && el(30) < -51, "eases in at the edge");
+  assert.ok(Math.abs(sole(out, 45) - sole(out, 0)) < 1e-6, "feet stay on the floor");
+});
+
+test("parser changes earlier tweaks by name, not just the last one", () => {
+  let c = chat("lean forward 10 degrees", "raise the arms 20 degrees", "more lean");
+  assert.deepEqual(labels(c), ["Leans forward 15°", "Raised both arms 20°"]);
+  c = chat("lean forward 10 degrees", "raise the arms", "make the lean 25 degrees");
+  assert.equal(c.edits[0].degrees, 25);
+  c = chat("look left 20 degrees", "bend the knees", "flip the head turn");
+  assert.equal(c.edits[0].label, "Head turned right 20°");
+  c = chat("lean forward 20 degrees", "raise the arms", "the lean is too much");
+  assert.equal(c.edits[0].degrees, 10);
+  c = chat("slow it down", "raise the arms", "set the speed to 1.5x");
+  assert.equal(c.edits[0].factor, 1.5);
+  c = chat("raise the left arm 20 degrees", "bend the knees", "the left arm a bit less");
+  assert.equal(c.edits[0].degrees, 15);
+  c = chat("make it look tired", "mirror it", "less of the tired look");
+  assert.ok(c.edits.filter((e) => e.mood).every((e) => !/tone down 25%/.test(e.label)) && c.edits.length === 5);
+  // A new instruction with a verb is still a new tweak.
+  assert.equal(chat("lean forward", "raise the arms", "lean left").edits.length, 3);
+});
+
+test("parser understands exceptions, questions and bulk removals", () => {
+  const ex = chat("exaggerate everything but the legs").edits[0];
+  assert.ok(ex.bones.includes("LeftArm") && !ex.bones.includes("LeftUpLeg") && !ex.bones.includes("RightLeg"));
+  assert.match(ex.label, /except both legs/);
+  assert.ok(chat("tone down everything except the head").edits[0].bones.every((b) => !["Neck", "Head"].includes(b)));
+  let c = chat("raise the arms", "make it loop", "what have I changed?");
+  assert.match(c.last.notes[0], /2 tweaks so far: 1\. Raised both arms 15°; 2\. Seamless loop/);
+  assert.match(chat("slow it down by half, how long is it?").last.notes[0], /about 8 s/);
+  assert.match(chat("2x speed", "how fast is it").last.notes[0], /2× the captured speed/);
+  assert.match(chat("how fast is it").last.notes[0], /speed it was captured/);
+  assert.deepEqual(labels(chat("make it loop", "mirror it", "raise the arms", "undo the last 2 tweaks")), ["Seamless loop (0.3 s blend)"]);
+  assert.deepEqual(labels(chat("make it loop", "mirror it", "raise the arms", "keep only the mirror")), ["Mirrored (left ↔ right)"]);
+  assert.deepEqual(labels(chat("make it loop", "lean forward", "raise the arms", "remove everything except the lean")), ["Leans forward 10°"]);
+});

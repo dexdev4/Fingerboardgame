@@ -11,8 +11,8 @@ import { AVATARS, getAvatar, loadAvatar, rootScale } from "./avatars.js";
 export { AVATARS, loadAvatar };
 
 export const BACKGROUNDS = {
-  dark: { label: "Studio dark", color: 0x1b1f2a, grid: 0x39415a },
-  light: { label: "Light", color: 0xeceef2, grid: 0xb9bfcc },
+  dark: { label: "Studio dark", color: 0x161616, grid: 0x343434 },
+  light: { label: "Light", color: 0xf0f0f0, grid: 0xc8c8c8 },
   green: { label: "Green screen", color: 0x00b140, grid: null },
 };
 

@@ -16,6 +16,9 @@
 //   { type: "turn", degrees }                    turn the whole character (yaw)
 //   { type: "amplify", bones, factor }           exaggerate (>1) or tone down (<1) the movement
 //   { type: "shift", axis, metres }              move the whole character (e.g. up/down)
+// Pose ops (aim, bend, rotate, relax, amplify, shift) can carry range: { from, to } in seconds of
+// the clip as it is at that point in the list; the tweak then applies only in that window, fading
+// in and out over WINDOW_EASE seconds at its edges.
 
 import { angle, cross, dot, length, normalize, qconj, qfromAxisAngle, qmul, qnormalize, qrotate, qslerp, scale } from "./math.js";
 import { BONE_INDEX, BONE_NAMES, CHILDREN, END_SITES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, forwardKinematics } from "./skeleton.js";
@@ -42,13 +45,44 @@ export function applyEdits(clip, edits = []) {
   for (const op of edits || []) {
     if (!c.frameCount) break;
     const fn = OPS[op?.type];
-    if (fn) c = fn(c, op) || c;
+    if (!fn) continue;
+    c = op.range && WINDOWED.has(op.type) ? inWindow(c, op, fn) : fn(c, op) || c;
   }
   c.frameCount = c.local.length;
   return c;
 }
 
 // ---- helpers ---------------------------------------------------------------------------------
+
+/** Ops that change poses in place (same frame count), so they can be limited to a time window. */
+export const WINDOWED = new Set(["aim", "bend", "rotate", "relax", "amplify", "shift"]);
+export const WINDOW_EASE = 0.2;
+
+/** How much a windowed tweak applies at time t (seconds): 1 inside [from, to], easing to 0 outside. */
+export function windowWeight(t, { from = -Infinity, to = Infinity }) {
+  const e = WINDOW_EASE / 2;
+  const ramp = (x) => {
+    const u = Math.max(0, Math.min(1, x));
+    return u * u * (3 - 2 * u);
+  };
+  return ramp((t - (from - e)) / (2 * e)) * ramp(((to + e) - t) / (2 * e));
+}
+
+/** Run a pose op, then blend it in only over op.range. */
+function inWindow(c, op, fn) {
+  const before = { local: c.local.map((f) => f.map((q) => q.slice())), root: c.root.map((r) => r.slice()) };
+  const after = fn(c, op) || c;
+  // A window reaching the clip's start or end doesn't fade out there.
+  const T = (after.local.length - 1) / after.fps;
+  const range = { from: op.range.from <= 1e-3 ? -Infinity : op.range.from, to: op.range.to >= T - 1e-3 ? Infinity : op.range.to };
+  for (let f = 0; f < after.local.length; f++) {
+    const w = windowWeight(f / after.fps, range);
+    if (w >= 1) continue;
+    after.local[f] = before.local[f].map((q, b) => qslerp(q, after.local[f][b], w));
+    after.root[f] = before.root[f].map((v, i) => v + (after.root[f][i] - v) * w);
+  }
+  return after;
+}
 
 const frames = (c, seconds) => Math.max(0, Math.round((seconds || 0) * c.fps));
 const boneIds = (bones) => (bones && bones.length ? bones.map((b) => BONE_INDEX[b]).filter((i) => i !== undefined) : BONE_NAMES.map((_, i) => i));

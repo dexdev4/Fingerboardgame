@@ -93,6 +93,14 @@ It also understands looser wording:
 - target lengths: "make it 3 seconds long", "make it last 8 seconds"
 - everyday phrasing and typos: "could you please crouch a bit more", "wider stance", "speed it up", "rasie the arsm 20 degres"
 
+It knows *when* and *which*, too:
+
+- time windows: "lean forward at the end", "raise the arms in the first second", "look left between 1 and 2 seconds", "bend the knees in the second half", "after 3 seconds"; a follow-up like "only at the start" or "throughout" moves or clears the window. Windowed tweaks ease in and out so there's no pop.
+- earlier tweaks by name, not just the last one: "make the lean 20 degrees", "flip the head turn", "the arms are too much", "the bend isn't enough"
+- exceptions: "exaggerate everything except the legs", "everything but the head"
+- questions: "what have I changed?", "how long is it?", "how fast is it?"
+- bulk removals: "keep only the loop", "remove the last two tweaks"
+
 Type "help" for a summary. When a request isn't understood, the app suggests something close ("Did you mean…?") or asks what a named body part should do.
 
 Each instruction becomes a tweak in a list under the prompt box, where you can remove it (✕) or undo it. Tweaks are applied in order on top of the capture, never changing the capture itself, and every export includes them. If something isn't understood, the app says so and changes nothing. The parser runs on the device, so it works offline and nothing you type leaves the phone.

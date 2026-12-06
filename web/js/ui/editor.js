@@ -2,6 +2,7 @@
 // words ("raise the arms 20°, make it loop"), trim the start/end, set smoothing and root motion,
 // then export.
 
+import { viewerBackground } from "./theme.js";
 import { h, segmented, toast } from "./dom.js";
 import { loadTake, saveTake } from "../store/takes_db.js";
 import { detectionRate, formatSeconds, solveWithSettings } from "../motion/take.js";
@@ -376,7 +377,7 @@ export function renderEditor(nav, { id }) {
     nameInput.value = t.name;
     let avatar = getPref("avatar", "mannequin");
     if (!AVATARS[avatar]) avatar = "mannequin";
-    viewer = new Viewer(canvas, { avatar });
+    viewer = new Viewer(canvas, { avatar, background: viewerBackground() });
     const pick = h("div.avatar-pick", { role: "group", "aria-label": "Character" });
     const renderPick = () => pick.replaceChildren(...Object.entries(AVATARS).map(([k, v]) => h(`button.chip${k === avatar ? ".on" : ""}`, {
       type: "button",

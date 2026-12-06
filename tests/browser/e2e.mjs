@@ -201,6 +201,15 @@ async function main() {
   await prompt.press("Enter");
   await page.waitForTimeout(800);
   expect(await page.locator(".tweak").count() === 1 && /Undid/.test(await reply()), "undo takes back the last change");
+  await prompt.fill("lean forward at the end, then what have I changed?");
+  await prompt.press("Enter");
+  await page.waitForTimeout(800);
+  expect(/Leans forward 10° \([\d.]+–[\d.]+ s\)/.test(await page.locator(".tweaks").textContent()) && /2 tweaks so far/.test(await reply()),
+    "a time window and a question about the tweaks are understood");
+  await prompt.fill("make the lean 20 degrees");
+  await prompt.press("Enter");
+  await page.waitForTimeout(800);
+  expect(/Leans forward 20°/.test(await page.locator(".tweaks").textContent()), "an earlier tweak can be changed by name");
 
   console.log("\n== preview characters ==");
   await page.locator(".pip").evaluate((el) => el.remove()).catch(() => {});
@@ -294,6 +303,13 @@ async function main() {
   await page.locator(".licence-text", { hasText: "Apache License" }).waitFor({ timeout: 5000 });
   expect(true, "the MediaPipe Apache 2.0 licence text loads");
   await shot(page, "about");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.locator(".appearance button", { hasText: "Light" }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme) === "light", "the light theme can be chosen");
+  await shot(page, "home_light");
+  await page.locator(".appearance button", { hasText: "Dark" }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme) === "dark", "and the dark one");
+  await page.locator(".appearance button", { hasText: "System" }).click();
 
   console.log("\n== stock animations ==");
   await page.evaluate(() => window.pocketmocap.nav.home());

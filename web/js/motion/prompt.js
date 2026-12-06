@@ -12,8 +12,17 @@
 // Loose wording is accepted too: complaints ("the arms are too low", "it's too fast"), moods
 // ("make it look tired", "walk like a zombie"), target lengths ("make it 3 seconds long"),
 // polite filler ("could you please…") and typos ("rasie the arsm").
+// Context it keeps track of:
+//   - time: "raise the arms in the first second", "lean forward at the end", "between 1 and 2 s",
+//     "after 2 seconds", "in the second half", and the follow-up "only at the start";
+//   - earlier tweaks by name, not just the last one: "more lean", "make the lean 20 degrees",
+//     "flip the head turn", "the lean is too much", "set the speed to 1.5x";
+//   - exceptions: "exaggerate everything except the legs";
+//   - questions: "what have I changed?", "how long is it?", "how fast is it?";
+//   - bulk removals: "undo the last 2 tweaks", "keep only the loop".
 
 import { STOCK, defaultBlend } from "./stock.js";
+import { BONE_NAMES } from "./skeleton.js";
 const SMALL = 0.5;
 const LARGE = 2;
 
@@ -35,6 +44,11 @@ export const EXAMPLES = [
   "make it 3 seconds long",
   "turn around",
   "hold the last pose for 1 second",
+  "lean forward at the end",
+  "raise the arms in the first second",
+  "make the lean 20 degrees",
+  "exaggerate everything except the legs",
+  "what have I changed?",
   "help",
 ];
 
@@ -64,6 +78,8 @@ const VOCAB = new Set(`
   kneel kneeling lie lying laying lay seated chair cross legged blend blended blending combine mix layer base stock sitting sprinting sneaking stomach onto over while crossed plank cheer pointing pose poses
   level levelled leveled lock locked locking unlock unlocked pelvis waist slide sliding slides skate skating glide gliding plant planted
   horizontal flat tilting rolling wobble wobbling free release natural let lets stop stops keep keeps allow even square
+  between during middle halfway until till after before except excluding besides only list show which how long fast speed
+  stronger weaker increase decrease intensify flip changed dont done have
   edit edits change changes walk walking run running dance dancing jump jumping wave waving punch kick throw stand standing sit
 `.trim().split(/\s+/));
 
@@ -125,6 +141,8 @@ const PHRASES = [
   [/\bhead up\b|\bchin up\b/g, "look up"],
   [/\bhead down\b|\bchin down\b/g, "look down"],
   [/\bplay (it )?in reverse\b/g, "reverse"],
+  [/\b(everything|all of it|all|whole body|full body|entire body) but( not)?\b/g, "$1 except"],
+  [/\bbut not\b/g, "except"],
 ];
 
 function clean(text) {
@@ -312,7 +330,7 @@ function oppositeOp(op) {
     }
     const flipped = op.src.text.replace(/\b(tone down|up|down|raise|lower|forward|back|out|in|spread|bring|bend|straighten|left|right|faster|slower|exaggerate|start|end|higher)\b/g, (w) => map.get(w));
     const r = parseOne(flipped);
-    if (r?.[0]?.op && r[0].op.type === op.type) return { ...r[0].op, src: { ...op.src, text: flipped } };
+    if (r?.[0]?.op && r[0].op.type === op.type) return withRange(sameAmount({ ...r[0].op, src: { ...op.src, text: flipped } }, { ...op, range: null }), op.range);
   }
   switch (op.type) {
     case "speed": return speedOp(1 / op.factor);
@@ -325,6 +343,7 @@ function oppositeOp(op) {
 
 /** `op` given the same amount as `prev` (so "make it 40", then "and the left leg" raises it 40° too). */
 function sameAmount(op, prev) {
+  if (prev.range && !op.range && POSE_OPS.has(op.type)) op = withRange(op, prev.range);
   if (op.type !== prev.type) return op;
   if (op.degrees !== undefined && prev.degrees !== undefined && prev.degrees > -180 && op.degrees > -180) return withAmount(op, "degrees", Math.sign(op.degrees || 1) * Math.abs(prev.degrees));
   if (op.type === "amplify") return scaleOp(op, (prev.factor - 1) / (op.factor - 1 || 1));
@@ -347,6 +366,13 @@ const VERBS = /^(raise|lift|lower|drop|bend|straighten|exaggerate|amplify|tone|l
 /** Parse one instruction; returns a list of results ({op}, {setting}, {action}) or null. */
 function parseOne(c, ctx = {}) {
   c = rephraseComplaint(c);
+  // "exaggerate everything except the legs": the part after "except" is left out.
+  let except = null;
+  const ex = c.match(/\b(except( for)?|apart from|other than|besides|excluding|not including)\b(.+)$/);
+  if (ex && findGroup(ex[3]) && findGroup(ex[3]) !== "all") {
+    except = { group: findGroup(ex[3]), sides: sidesOf(ex[3]) };
+    c = c.slice(0, ex.index).trim();
+  }
   const group = findGroup(c);
   const limb = LIMBS.includes(group);
   const k = intensity(c);
@@ -529,8 +555,15 @@ function parseOne(c, ctx = {}) {
     const sides = sidesOf(c);
     const key = group || "all";
     const pctTxt = `${Math.round(Math.abs(f - 1) * 100)}%`;
-    return op({ type: "amplify", bones: bonesFor("amplify", key, sides), factor: f,
-      label: `${f >= 1 ? "Exaggerated" : "Toned down"} the movement${key === "all" ? "" : ` of ${partLabel(key, sides)}`} by ${pctTxt}` });
+    let bones = bonesFor("amplify", key, sides);
+    let but = "";
+    if (except) {
+      const out = new Set(bonesFor("amplify", except.group, except.sides) || []);
+      bones = (bones || BONE_NAMES).filter((b) => !out.has(b) && b !== "Hips");
+      but = ` except ${partLabel(except.group, except.sides)}`;
+    }
+    return op({ type: "amplify", bones, factor: f,
+      label: `${f >= 1 ? "Exaggerated" : "Toned down"} the movement${key === "all" ? "" : ` of ${partLabel(key, sides)}`}${but} by ${pctTxt}` });
   }
 
   // Bend / straighten elbows and knees
@@ -567,6 +600,139 @@ function parseOne(c, ctx = {}) {
     }
   }
   return null;
+}
+
+// ---- time windows ----------------------------------------------------------------------------
+
+/** Ops that can be limited to part of the clip (same list as WINDOWED in edits.js). */
+const POSE_OPS = new Set(["aim", "bend", "rotate", "relax", "amplify", "shift"]);
+const NUM = "(\\d+(?:\\.\\d+)?)";
+const SEC = "\\s*(?:seconds?|secs?|s)\\b";
+const fmtS = (v) => String(round(v, 2));
+
+/** A time window named in an instruction ("in the first second", "at the end", "between 1 and 2 s").
+ *  dur = the clip's current length (needed for windows counted from the end). Returns
+ *  { from, to, rest } with the time words taken out, or null. */
+function timeWindow(c, dur) {
+  const D = dur > 0 ? dur : null;
+  const edge = D ? Math.min(1, D * 0.3) : 1;
+  const tests = [
+    [new RegExp(`\\b(?:between|from) ${NUM}(?:${SEC})? (?:and|to|-|until|till) ${NUM}(?:${SEC})?`), (m) => [+m[1], +m[2]]],
+    [new RegExp(`\\b(?:(?:in|for|during|over|across|through) )?(?:the )?(?:very )?first (?:${NUM}${SEC}|(second|half|third|quarter|bit|part|moment|few seconds))`),
+      (m) => [0, m[1] ? +m[1] : { second: 1, half: D && D / 2, third: D && D / 3, quarter: D && D / 4, "few seconds": 2 }[m[2]] ?? edge]],
+    [new RegExp(`\\b(?:(?:in|for|during|over|across|through) )?(?:the )?(?:very )?(?:last|final) (?:${NUM}${SEC}|(second|half|third|quarter|bit|part|moment|few seconds))`),
+      (m) => D && [D - (m[1] ? +m[1] : { second: 1, half: D / 2, third: D / 3, quarter: D / 4, "few seconds": 2 }[m[2]] ?? edge), D]],
+    [/\b(?:(?:in|for|during) )?(?:the )?second half\b/, () => D && [D / 2, D]],
+    [/\b(?:at|near|towards?|by) the (?:very )?(?:start|beginning)\b|\bat first\b|\bearly on\b/, () => [0, edge]],
+    [/\b(?:at|near|towards?|by) the (?:very )?(?:end|finish)\b|\bat the last moment\b/, () => D && [D - edge, D]],
+    [/\b(?:in the middle|halfway( through)?|midway( through)?|mid ?way)\b/, () => D && [D / 3, (2 * D) / 3]],
+    [new RegExp(`\\b(?:after|from) ${NUM}${SEC}(?: on(?:wards?)?)?`), (m) => [+m[1], D ?? +m[1] + 3600]],
+    [new RegExp(`\\b(?:before|until|till|up to) ${NUM}${SEC}`), (m) => [0, +m[1]]],
+    [new RegExp(`\\b(?:at|around|about) ${NUM}${SEC}(?: in)?`), (m) => [+m[1] - 0.3, +m[1] + 0.3]],
+  ];
+  for (const [re, f] of tests) {
+    const m = c.match(re);
+    if (!m) continue;
+    const w = f(m);
+    if (!w || !(w[1] > w[0])) return null;
+    const from = round(Math.max(0, w[0]));
+    const to = round(D ? Math.min(D, w[1]) : w[1]);
+    if (!(to > from)) return null;
+    return { from, to, rest: c.replace(re, " ").replace(/\s+/g, " ").trim() };
+  }
+  return null;
+}
+
+/** op limited to a window (any earlier window and its note in the label are replaced). */
+function withRange(op, range) {
+  const label = op.label.replace(/ \(\d+(\.\d+)?–\d+(\.\d+)? s\)$/, "");
+  if (!range) {
+    const { range: _r, ...rest } = op;
+    return { ...rest, label };
+  }
+  return { ...op, range: { from: range.from, to: range.to }, label: `${label} (${fmtS(range.from)}–${fmtS(range.to)} s)` };
+}
+
+/** parseOne, but a time window in the text limits the pose tweaks to that part of the clip. */
+function parseTimed(part, ctx, dur) {
+  const tw = timeWindow(part, dur);
+  if (tw && tw.rest) {
+    const r = parseOne(tw.rest, ctx);
+    if (r && r.some((x) => x.op && POSE_OPS.has(x.op.type))) {
+      return { r: r.filter((x) => !x.op || POSE_OPS.has(x.op.type)).map((x) => (x.op ? { ...x, op: withRange(x.op, tw) } : x)), src: tw.rest };
+    }
+  }
+  const r = parseOne(part, ctx);
+  return r ? { r, src: part } : null;
+}
+
+/** The clip's length after some ops (seconds), from its length before them. */
+function lengthAfter(dur, ops) {
+  let d = dur;
+  for (const o of ops) {
+    if (o.type === "speed") d /= o.factor || 1;
+    else if (o.type === "hold") d += o.seconds || 0;
+    else if (o.type === "trim") d = Math.max(0, d - (o.seconds || 0));
+  }
+  return d;
+}
+
+// ---- references to earlier tweaks ------------------------------------------------------------
+
+/** Words that name a kind of tweak ("the lean", "the speed", "the knee bend"). */
+const REFS = [
+  [/\blean\w*\b/, (e) => /^Lean|: leans?\b/i.test(e.label)],
+  [/\b(head (tilt|turn)|head|look\w*|nod)\b/, (e) => /\bhead\b/i.test(e.label)],
+  [/\b(turn|rotation|spin)\b/, (e) => e.type === "turn"],
+  [/\b(speed|tempo|pace|slowmo|slow ?down|speed ?up)\b/, (e) => e.type === "speed"],
+  [/\bloop\w*\b/, (e) => e.type === "loop"],
+  [/\b(hold|pause|freeze)\b/, (e) => e.type === "hold"],
+  [/\b(trim|cut)\b/, (e) => e.type === "trim"],
+  [/\b(exaggerat\w*|amplif\w*|toned? down|energy)\b/, (e) => e.type === "amplify"],
+  [/\b(bend|bent)\b/, (e) => e.type === "bend"],
+  [/\b(raise|lift)\b/, (e) => e.type === "aim" && e.dir === "up"],
+  [/\b(lowering|drop)\b/, (e) => e.type === "aim" && e.dir === "down"],
+  [/\bspread\b/, (e) => e.type === "aim" && e.dir === "out"],
+  [/\b(posture|straighter)\b/, (e) => e.type === "relax"],
+  [/\b(shift|height)\b/, (e) => e.type === "shift"],
+];
+
+/** Index of the tweak a phrase refers to (by kind and/or body part; the latest match), or -1. */
+function refIndex(c, edits) {
+  let cands = edits.map((_, i) => i);
+  let used = false;
+  for (const [re, match] of REFS) {
+    if (!re.test(c)) continue;
+    cands = cands.filter((i) => match(edits[i]));
+    used = true;
+    break;
+  }
+  const g = findGroup(c.replace(/\b(it|them|her|him)\b/g, ""));
+  if (g && g !== "all") {
+    const sides = /\b(left|right)\b/.test(c) ? sidesOf(c).join() : null;
+    const byPart = cands.filter((i) => edits[i].src?.group === g && (!sides || edits[i].src.sides.join() === sides));
+    if (byPart.length || !used) cands = byPart;
+    used = true;
+  }
+  return used && cands.length ? cands[cands.length - 1] : -1;
+}
+
+/** prev with its amount set from a number and unit ("30 degrees", "1.5x", "2 seconds"), or null. */
+function amountOp(prev, v, unit) {
+  let next = null;
+  if (["aim", "bend", "rotate", "turn"].includes(prev.type) && !/^(%|percent|x|times|s|sec|cm)/.test(unit)) {
+    next = withAmount(prev, "degrees", Math.sign(prev.degrees || 1) * v);
+  } else if (["loop", "hold", "trim"].includes(prev.type) && !/^(degree|%|percent|x|times|cm)/.test(unit)) {
+    next = withAmount(prev, "seconds", v);
+  } else if (prev.type === "speed" && !/^(degree|s|sec|cm)/.test(unit)) {
+    const f = /^(%|percent)/.test(unit) ? v / 100 : v;
+    next = speedOp(prev.factor < 1 && f > 1 && !/^(x|times)/.test(unit) ? 1 / f : f);
+  } else if (prev.type === "amplify" && !/^(degree|s|sec|cm|x|times)/.test(unit)) {
+    next = scaleOp(prev, (v / 100) / Math.abs(prev.factor - 1 || 1));
+  } else if (prev.type === "shift" && !/^(degree|%|percent|x|times|s|sec)/.test(unit)) {
+    next = withAmount(prev, "metres", Math.sign(prev.metres || 1) * v / 100, v);
+  }
+  return next && prev.range ? withRange(next, prev.range) : next;
 }
 
 // ---- whole prompt ----------------------------------------------------------------------------
@@ -625,6 +791,11 @@ function removalTargets(c, edits) {
   if (!verb && !neg) return null;
   // "dont let the head tilt", "stop the feet sliding": clean-up locks, not removals.
   if (!verb && /\b(level\w*|lock\w*|tilt\w*|roll\w*|wobbl\w*|slid\w*|skat\w*|glid\w*)\b/.test(c)) return null;
+  const lastN = c.match(/\b(?:last|latest|previous) (\d+) (?:tweaks?|edits?|changes?|ones?)\b/);
+  if (verb && lastN) {
+    const n = Math.min(edits.length, +lastN[1]);
+    return { indices: edits.map((_, i) => i).slice(edits.length - n), what: `last ${lastN[1]}` };
+  }
   const idx = c.match(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last|latest|previous|newest) (tweak|edit|change|one)\b|\b(tweak|edit|change) (?:number |no |#)?(\d+)\b/);
   if (verb && idx) {
     const i = idx[4] ? +idx[4] - 1 : idx[1] in ORDINALS ? ORDINALS[idx[1]] : edits.length - 1;
@@ -668,22 +839,27 @@ export function parsePrompt(text, ctx = {}) {
     out.done.push(tagged.label);
     out.editsChanged = true;
   };
-  const replaceLast = (op, verb = "Changed") => {
-    const prev = last();
-    edits[edits.length - 1] = { ...op, src: op.src || prev.src };
-    const i = out.ops.indexOf(prev);
-    if (i >= 0) out.ops[i] = edits[edits.length - 1];
+  const replaceAt = (i, op, verb = "Changed") => {
+    const prev = edits[i];
+    edits[i] = { ...op, src: op.src || prev.src };
+    const j = out.ops.indexOf(prev);
+    if (j >= 0) out.ops[j] = edits[i];
     out.done.push(`${verb}: ${op.label}`);
     out.editsChanged = true;
   };
+  const replaceLast = (op, verb) => replaceAt(edits.length - 1, op, verb);
 
-  /** Scale the last tweak (or the whole mood it belongs to) by m. */
-  const scaleLast = (m, verb, what) => {
-    const prev = last();
-    let from = edits.length - 1;
-    if (prev.mood) while (from > 0 && edits[from - 1].mood === prev.mood) from--;
+  /** Scale tweak i (or the whole mood it belongs to) by m. */
+  const scaleAt = (at, m, verb, what) => {
+    const prev = edits[at];
+    let from = at;
+    let to = at;
+    if (prev.mood) {
+      while (from > 0 && edits[from - 1].mood === prev.mood) from--;
+      while (to < edits.length - 1 && edits[to + 1].mood === prev.mood) to++;
+    }
     const changed = [];
-    for (let i = from; i < edits.length; i++) {
+    for (let i = from; i <= to; i++) {
       const next = scaleOp(edits[i], m);
       if (next === edits[i]) continue;
       const j = out.ops.indexOf(edits[i]);
@@ -697,6 +873,85 @@ export function parsePrompt(text, ctx = {}) {
       out.editsChanged = true;
     }
   };
+  const scaleLast = (m, verb, what) => scaleAt(edits.length - 1, m, verb, what);
+  const curDur = () => lengthAfter(ctx.duration || 0, out.ops);
+
+  /** Questions about the current state ("what have I changed?", "how long is it?"). */
+  function question(c) {
+    if (/^(what|which) (tweaks?|edits?|changes?)\b|^(list|show)( me)?( (all|the|my))? (tweaks?|edits?|changes?)\b|^what (have i|did (i|you)|has been) (changed?|done|do)\b|^what did you (do|change)\b|^(where am i|status|summary)$/.test(c)) {
+      out.notes.push(edits.length ? `${edits.length === 1 ? "1 tweak" : `${edits.length} tweaks`} so far: ${edits.map((e, i) => `${i + 1}. ${e.label}`).join("; ")}.` : "No tweaks yet: it's the clip as captured.");
+      return true;
+    }
+    if (/^how long( is (it|this|the (clip|animation|take|loop)))?( now)?$|^(what is|whats) the (length|duration)( now)?$/.test(c)) {
+      out.notes.push(ctx.duration ? `It's about ${round(curDur(), 1)} s long.` : "The clip's length isn't known yet.");
+      return true;
+    }
+    if (/^how fast( is (it|this))?( now)?$|^(what is|whats) the (speed|tempo|pace)( now)?$/.test(c)) {
+      const f = edits.filter((e) => e.type === "speed").reduce((a, e) => a * e.factor, 1);
+      out.notes.push(Math.abs(f - 1) < 0.01 ? "It plays at the speed it was captured." : `It plays at ${round(f)}× the captured speed (${f > 1 ? "faster" : "slower"}).`);
+      return true;
+    }
+    return false;
+  }
+
+  /** "keep only the loop", "remove everything except the mirror". */
+  function keepOnly(c) {
+    const m = c.match(/^(?:only keep|keep only|just keep|remove (?:everything|all(?: tweaks)?|the rest) except|undo (?:everything|all) except|clear (?:everything|all) except|delete (?:everything|all) except) (.+)$/);
+    if (!m) return false;
+    let keep = -1;
+    for (const [re, match] of REMOVE_KINDS) if (re.test(m[1])) keep = -2, edits.forEach((e, i) => match(e, m[1]) && (keep = Math.max(keep, i)));
+    if (keep === -1) keep = refIndex(m[1], edits);
+    const kept = edits.filter((e, i) => (keep === -2 ? false : i === keep) || (keep >= 0 && edits[keep].mood && e.mood === edits[keep].mood));
+    if (!kept.length) {
+      out.notes.push(`There's no ${m[1].replace(/^the /, "")} tweak to keep.`);
+      return true;
+    }
+    const removed = edits.filter((e) => !kept.includes(e));
+    edits.splice(0, edits.length, ...kept);
+    for (const r of removed) {
+      const j = out.ops.indexOf(r);
+      if (j >= 0) out.ops.splice(j, 1);
+    }
+    out.done.push(removed.length ? `Kept ${kept.map((e) => `“${e.label}”`).join(", ")}; removed ${removed.length} other${removed.length > 1 ? "s" : ""}` : "Nothing else to remove");
+    out.editsChanged = removed.length > 0;
+    return true;
+  }
+
+  /** A follow-up aimed at an earlier tweak by name ("more lean", "make the lean 20 degrees",
+   *  "flip the head turn", "the lean is too much"). Returns true when handled. */
+  function named(c) {
+    if (!edits.length || /\b(move\w*|movement|motion|swing\w*|jitter\w*|smooth\w*|detail)\b/.test(c)) return false;
+    const opposite = /\b(the )?(other|opposite) (way|direction)\b|\bflip\b|\bwrong way\b/.test(c);
+    const verbStart = VERBS.test(c) && !/^(make|set|change|put|turn) /.test(c);
+    const verbOnly = /^\w+ (a (bit|little|lot|tad) |much |slightly |even )?(more|less|further)$/.test(c);
+    if (verbStart && !opposite && !verbOnly) return false;
+    const i = refIndex(c, edits);
+    if (i < 0) return false;
+    const target = edits[i];
+    const k = intensity(c.replace(/\btoo much\b/, "too"));
+    if (opposite) {
+      const opp = oppositeOp(target);
+      if (opp) replaceAt(i, opp, "Flipped");
+      else out.notes.push(`“${target.label}” doesn't have another direction.`);
+      return true;
+    }
+    const amt = c.match(/\b(?:make|set|change|put|to|at)\b(?:.*?)\b(\d+(?:\.\d+)?)\s*(degrees?|%|percent|x|times|seconds?|secs?|s|cm)?(?:\s+instead)?$/);
+    if (amt) {
+      const next = amountOp(target, parseFloat(amt[1]), amt[2] || "");
+      if (next) replaceAt(i, next);
+      else out.notes.push(`“${target.label}” can't be set to ${amt[1]}${amt[2] ? ` ${amt[2]}` : ""}.`);
+      return true;
+    }
+    if (/\btoo (much|far|strong|big|extreme|intense|exaggerated)\b|\bover ?done\b|\bover the top\b|\b(less|weaker|smaller|subtler|softer|gentler|reduce|decrease|tone (it |that )?down)\b/.test(c)) {
+      scaleAt(i, k === SMALL ? 0.75 : k === LARGE ? 0.25 : 0.5, "Less", "reduce");
+      return true;
+    }
+    if (/\b(not enough|too (little|subtle|weak|small))\b|\b(more|stronger|bigger|further|increase|intensify|deeper|harder)\b/.test(c)) {
+      scaleAt(i, k === SMALL ? 1.25 : k === LARGE ? 2 : 1.5, "More", "increase");
+      return true;
+    }
+    return false;
+  }
 
   /** Follow-ups that only make sense after an earlier tweak. Returns true when handled. */
   function followUp(c) {
@@ -704,6 +959,7 @@ export function parsePrompt(text, ctx = {}) {
       out.notes.push(HELP);
       return true;
     }
+    if (question(c) || keepOnly(c)) return true;
     const rm = removalTargets(c, edits);
     if (rm) {
       if (!rm.indices.length) {
@@ -729,6 +985,18 @@ export function parsePrompt(text, ctx = {}) {
       }
       return false;
     }
+    // "only at the start", "just in the first second": limit the last tweak to that window.
+    const tw = timeWindow(c, curDur());
+    if (tw && /^((only|just|but|do (it|that)|apply (it|that)|make (it|that)|that|it|this|keep (it|that))( only| just)?)?$/.test(tw.rest)) {
+      if (POSE_OPS.has(prev.type)) replaceLast(withRange(prev, tw), "Limited");
+      else out.notes.push(`“${prev.label}” applies to the whole clip; only pose tweaks can be limited to part of it.`);
+      return true;
+    }
+    if (/^(everywhere|the whole (time|clip|thing)|all the way through|throughout|for the whole (clip|thing|time))$/.test(c) && prev.range) {
+      replaceLast(withRange(prev, null), "Whole clip");
+      return true;
+    }
+    if (named(c)) return true;
     const k = intensity(c);
     // "more", "a bit more", "even more", "further", "too little"
     if (/^(more|even more|much more|a (lot|bit|little|tad|touch) more|some more|slightly more|more (please|of that|of it)|further|keep going|stronger|go further|not enough|too little|bigger|increase (it|that))$/.test(c)) {
@@ -755,21 +1023,7 @@ export function parsePrompt(text, ctx = {}) {
     // "make it 30 degrees", "actually 45", "30% instead", "2 seconds instead"
     const amt = c.match(/^(?:(?:no|actually|i meant|make (?:it|that)|try|use|change (?:it|that) to|set (?:it|that) to|instead)\s+)*(\d+(?:\.\d+)?)\s*(degrees?|%|percent|x|times|seconds?|secs?|s|cm)?(?:\s+instead)?$/);
     if (amt) {
-      const v = parseFloat(amt[1]);
-      const unit = amt[2] || "";
-      let next = null;
-      if (["aim", "bend", "rotate", "turn"].includes(prev.type) && !/^(%|percent|x|times|s|sec|cm)/.test(unit)) {
-        next = withAmount(prev, "degrees", Math.sign(prev.degrees || 1) * v);
-      } else if (["loop", "hold", "trim"].includes(prev.type) && !/^(degree|%|percent|x|times|cm)/.test(unit)) {
-        next = withAmount(prev, "seconds", v);
-      } else if (prev.type === "speed" && !/^(degree|s|sec|cm)/.test(unit)) {
-        const f = /^(%|percent)/.test(unit) ? v / 100 : v;
-        next = speedOp(prev.factor < 1 && f > 1 ? 1 / f : f);
-      } else if (prev.type === "amplify" && !/^(degree|s|sec|cm|x|times)/.test(unit)) {
-        next = scaleOp(prev, (v / 100) / Math.abs(prev.factor - 1 || 1));
-      } else if (prev.type === "shift" && !/^(degree|%|percent|x|times|s|sec)/.test(unit)) {
-        next = withAmount(prev, "metres", Math.sign(prev.metres || 1) * v / 100, v);
-      }
+      const next = amountOp(prev, parseFloat(amt[1]), amt[2] || "");
       if (next) replaceLast(next);
       else out.notes.push(`“${prev.label}” can't be set to ${amt[0]}.`);
       return true;
@@ -835,16 +1089,21 @@ export function parsePrompt(text, ctx = {}) {
     // "raise the arms and legs 10 degrees": the amount applies to every part.
     const amount = clause.match(/-?\d+(?:\.\d+)?\s*(?:degrees?|degs?|%|percent)/);
     if (amount && parts.length > 1) parts = parts.map((x) => (/\d/.test(x) ? x : `${x} ${amount[0]}`));
+    // "raise the arms and lean forward at the end": the time window applies to every part.
+    const span = parts.length > 1 ? timeWindow(parts[parts.length - 1], curDur()) : null;
+    if (span) {
+      const phrase = parts[parts.length - 1].replace(span.rest, "").trim();
+      if (phrase) parts = parts.map((x, i) => (i < parts.length - 1 && !timeWindow(x, curDur()) ? `${x} ${phrase}` : x));
+    }
     let results = [];
     const missed = [];
     let verb = "";
     for (const part of parts) {
-      let r = parseOne(part, ctx);
-      let src = part;
-      if (!r && verb) {
-        src = `${verb} ${part}`;
-        r = parseOne(src, ctx);
-      }
+      const pctx = { ...ctx, duration: curDur() };
+      let p1 = parseTimed(part, pctx, pctx.duration);
+      if (!p1 && verb) p1 = parseTimed(`${verb} ${part}`, pctx, pctx.duration);
+      let r = p1?.r || null;
+      let src = p1?.src || part;
       if (!r && parts.length > 1 && followUp(part)) {
         r = [];
       }
@@ -866,16 +1125,16 @@ export function parsePrompt(text, ctx = {}) {
       let tail = parts[parts.length - 1];
       for (const [key, re] of GROUPS) if (key !== "all") tail = tail.replace(new RegExp(re.source, "g"), " ");
       tail = tail.replace(/\b(the|his|her|my|their)\b/g, " ").replace(/\s+/g, " ").trim();
-      const retry = missed.map((m) => parseOne(`${m} ${tail}`, ctx));
+      const retry = missed.map((m) => parseTimed(`${m} ${tail}`, ctx, curDur()));
       if (tail && retry.every(Boolean)) {
-        retry.forEach((r, i) => results.unshift(...r.map((x) => ({ ...x, src: `${missed[i]} ${tail}` }))));
+        retry.forEach((p2) => results.unshift(...p2.r.map((x) => ({ ...x, src: p2.src }))));
         missed.length = 0;
       }
     }
     if (missed.length && parts.length > 1) {
-      const whole = parseOne(clause, ctx);
+      const whole = parseTimed(clause, ctx, curDur());
       if (whole) {
-        results = whole.map((x) => ({ ...x, src: clause }));
+        results = whole.r.map((x) => ({ ...x, src: whole.src }));
         missed.length = 0;
       }
     }

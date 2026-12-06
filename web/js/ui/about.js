@@ -2,7 +2,7 @@
 // software and models it ships with (three.js, MediaPipe and its pose models, the Quaternius
 // characters). Licence texts live in web/licenses/.
 
-import { h } from "./dom.js";
+import { h, LOGO } from "./dom.js";
 
 export const APP_VERSION = "1.0";
 
@@ -53,7 +53,7 @@ export function renderAbout(nav) {
   const el = h("section.screen", {},
     h("div.bar", {}, h("button.icon", { onclick: () => nav.back() }, "←"), h("div.title", {}, "About & licences")),
     h("div.scroll", {},
-      h("div.hero", {}, h("div.logo", {}, "🕺"), h("h1", {}, "PocketMocap"), h("p.dim", {}, `Version ${APP_VERSION}`)),
+      h("div.hero", {}, h("div.logo", { innerHTML: LOGO }), h("h1", {}, "PocketMocap"), h("p.dim", {}, `Version ${APP_VERSION}`)),
       h("p.dim.small", {}, "Body tracking runs entirely on your phone: your videos are never uploaded."),
       h("h2", {}, "Made for PocketMocap"),
       h("p.dim.small", {}, "The mannequin, the skeleton character, the cat and dog heads, the stock animations and the motion solver are original to PocketMocap."),

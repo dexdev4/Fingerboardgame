@@ -11,6 +11,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
+import android.os.Build;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
@@ -262,6 +265,25 @@ public class MainActivity extends Activity {
     /** window.AndroidBridge: begin(name, mime) → id, append(id, base64 chunk), finish(id, "save"|"share"). */
     class Bridge {
         private final Map<Integer, String[]> meta = new HashMap<Integer, String[]>();
+
+        /** The web app's light/dark theme: colour the status and navigation bars to match. */
+        @JavascriptInterface
+        public void setTheme(final boolean light) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Window w = getWindow();
+                    int color = light ? 0xFFF5F5F5 : 0xFF0A0A0A;
+                    w.setStatusBarColor(color);
+                    w.setNavigationBarColor(color);
+                    View d = w.getDecorView();
+                    int flags = d.getSystemUiVisibility();
+                    // 0x10 = SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR (API 26; this shell compiles against API 23).
+                    int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (Build.VERSION.SDK_INT >= 26 ? 0x10 : 0);
+                    d.setSystemUiVisibility(light ? (flags | lightBars) : (flags & ~lightBars));
+                    web.setBackgroundColor(color);
+                }
+            });
+        }
 
         @JavascriptInterface
         public int begin(String name, String mime) {

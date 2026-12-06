@@ -12,7 +12,7 @@ import { BONE_INDEX as B, REST_POSITIONS as R } from "../motion/skeleton.js";
 export const MANNEQUIN_MATERIALS = [
   { name: "Shell", color: [0.87, 0.89, 0.91], roughness: 0.42, metalness: 0.0, clearcoat: 0.35 },
   { name: "Joints", color: [0.16, 0.18, 0.21], roughness: 0.5, metalness: 0.25, clearcoat: 0.1 },
-  { name: "Accent", color: [1.0, 0.48, 0.18], roughness: 0.38, metalness: 0.0, clearcoat: 0.3 },
+  { name: "Accent", color: [0.42, 0.43, 0.45], roughness: 0.38, metalness: 0.0, clearcoat: 0.3 },
 ];
 const SHELL = 0, JOINT = 1, ACCENT = 2;
 

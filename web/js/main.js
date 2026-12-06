@@ -8,6 +8,9 @@ import { renderEditor } from "./ui/editor.js";
 import { renderExport } from "./ui/export.js";
 import { renderLibrary } from "./ui/library.js";
 import { renderAbout } from "./ui/about.js";
+import { applyTheme } from "./ui/theme.js";
+
+applyTheme();
 
 const SCREENS = { home: renderHome, record: renderRecord, process: renderProcess, editor: renderEditor, export: renderExport, library: renderLibrary, about: renderAbout };
 const root = document.getElementById("app");

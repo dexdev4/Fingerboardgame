@@ -3,6 +3,7 @@
 // that opens in the editor, where it can be trimmed, tweaked with words and exported like any
 // capture.
 
+import { viewerBackground } from "./theme.js";
 import { h, toast } from "./dom.js";
 import { STOCK, STOCK_GROUPS, buildStock } from "../motion/stock.js";
 import { createStockTake } from "../motion/take.js";
@@ -70,7 +71,7 @@ export function renderLibrary(nav) {
       const c = buildStock(key);
       const avatar = getPref("avatar", "mannequin");
       await loadAvatar(avatar).catch(() => {});
-      const studio = createStudio(c, { width: 128, height: 128, view: "three", avatar });
+      const studio = createStudio(c, { width: 128, height: 128, view: "three", avatar, background: viewerBackground() });
       studio.renderFrame(Math.floor(c.frameCount * 0.3));
       const url = studio.canvas.toDataURL("image/jpeg", 0.8);
       studio.dispose();
@@ -94,7 +95,7 @@ export function renderLibrary(nav) {
       if (!viewer) {
         let avatar = getPref("avatar", "mannequin");
         if (!AVATARS[avatar]) avatar = "mannequin";
-        viewer = new Viewer(canvas, { avatar });
+        viewer = new Viewer(canvas, { avatar, background: viewerBackground() });
         select(selected);
       }
       cancelAnimationFrame(raf);
