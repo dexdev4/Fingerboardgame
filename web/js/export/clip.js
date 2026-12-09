@@ -27,3 +27,14 @@ export const clipDuration = (clip) => Math.max(0, clip.frameCount - 1) / clip.fp
 export function safeName(name) {
   return (name || "take").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "take";
 }
+
+/**
+ * The people a clip holds, for the exporters: a clip with several people (clip.people, see
+ * take.js) gives each person's clip, their index and a name prefix for their bones and meshes
+ * ("Person2_LeftArm"); an ordinary clip is one person with no prefix.
+ */
+export function scenePeople(clip) {
+  const all = clip.people ? clip.people.map((c, index) => (c?.frameCount ? { clip: c, index } : null)).filter(Boolean) : [];
+  if (all.length <= 1) return [{ clip: all[0]?.clip || clip, index: all[0]?.index ?? 0, prefix: "" }];
+  return all.map((p) => ({ ...p, prefix: `Person${p.index + 1}_` }));
+}

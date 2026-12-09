@@ -298,8 +298,10 @@ const percentile = (xs, p) => {
  * Solve a whole take.
  * @param {object} take  { fps, aspect (width/height), frames: [{ world: [[x,y,z]...]|null,
  *                         image: [[x,y]...]|null, vis: [..]|null }] }
- * @param {object} opts  { smoothing 0..1, root: "inplace" | "track", start, end (frame range) }
- * @returns {{ fps, frameCount, local: number[][][], root: number[][], stats }}
+ * @param {object} opts  { smoothing 0..1, root: "inplace" | "track", start, end (frame range),
+ *                         place: also return clip.place = { x[], z[] }, the hips' position in the
+ *                         camera's view (metres, camera at the origin looking along −z) }
+ * @returns {{ fps, frameCount, local: number[][][], root: number[][], stats, place? }}
  */
 export function solveTake(take, opts = {}) {
   const smoothing = opts.smoothing ?? 0.5;
@@ -382,7 +384,8 @@ export function solveTake(take, opts = {}) {
   // 4. Root (Hips) position.
   const soles = local.map((q) => lowestSole(forwardKinematics(q, [0, REST_HIPS_HEIGHT, 0])));
   const root = [];
-  if (rootMode === "track") {
+  let place = null; // where the person stands in the camera's view (several people: their scene)
+  if (rootMode === "track" || opts.place) {
     // Follow the hips across the image (the shoulders when the hips are out of view). Image
     // units → metres from a body length seen in the image versus the same length on the rig
     // (legs when visible, else the torso, else the shoulder width), so any size of person fits.
@@ -463,14 +466,18 @@ export function solveTake(take, opts = {}) {
         jump[f] = j > 0.06 ? j - 0.03 : 0;
       }
     }
-    for (let f = 0; f < n; f++) root.push([worldX[f] - worldX[0], REST_HIPS_HEIGHT - soles[f] + jump[f], -(dist[f] - dist[0])]);
-  } else {
+    if (rootMode === "track") for (let f = 0; f < n; f++) root.push([worldX[f] - worldX[0], REST_HIPS_HEIGHT - soles[f] + jump[f], -(dist[f] - dist[0])]);
+    if (opts.place) place = { x: worldX, z: dist.map((d) => -d) };
+  }
+  if (rootMode !== "track") {
     // In place: the lowest foot rests on the floor every frame (crouches, kneels and leans work).
     for (let f = 0; f < n; f++) root.push([0, REST_HIPS_HEIGHT - soles[f], 0]);
   }
 
   const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
-  return { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length } };
+  const clip = { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length } };
+  if (place) clip.place = place;
+  return clip;
 }
 
 const PREPARED = new WeakMap(); // take.frames → Map(options key → prepared frames)
@@ -479,22 +486,44 @@ const PREPARED = new WeakMap(); // take.frames → Map(options key → prepared 
  * The take's frames with upside-down tracking glitches dropped (they're the detector losing
  * track, not a handstand; the filter bridges them), and the landmarks with depth rebuilt from
  * the picture (depth.js). Cached per take and options.
+ * With opts.place (several people in one scene) the detector's 3D points are first turned into
+ * the camera's frame (cameraFrame), so everyone's facing agrees with where they stand.
  */
 function prepareTake(take, opts) {
-  const key = JSON.stringify([opts.rejectFlips !== false, opts.predictor !== false && opts.depth !== false, opts.straighten !== false, opts.depthTune || null]);
+  const key = JSON.stringify([opts.rejectFlips !== false, opts.predictor !== false && opts.depth !== false, opts.straighten !== false, opts.depthTune || null, !!opts.place]);
   let byKey = PREPARED.get(take.frames);
   if (!byKey) PREPARED.set(take.frames, (byKey = new Map()));
   if (byKey.has(key)) return byKey.get(key);
   const aspect = take.aspect || 1;
-  const flips = opts.rejectFlips === false ? [] : flippedFrames(take.frames, aspect);
+  const source = opts.place ? cameraFrame(take.frames, aspect) : take.frames;
+  const flips = opts.rejectFlips === false ? [] : flippedFrames(source, aspect);
   const bad = new Set(flips);
-  const frames = flips.length ? take.frames.map((f, i) => (bad.has(i) ? { world: null, image: null, vis: null } : f)) : take.frames;
+  const frames = flips.length ? source.map((f, i) => (bad.has(i) ? { world: null, image: null, vis: null } : f)) : source;
   const lifted = opts.predictor !== false && opts.depth !== false
     ? liftDepth(frames, aspect, { fps: take.fps, conf: landmarkConfidence, tune: { straighten: opts.straighten !== false, ...opts.depthTune } })
     : null;
   const out = { frames, flips, lifted };
   byKey.set(key, out);
   return out;
+}
+
+/**
+ * The detector reports every person as if they stood straight ahead of the camera (it looks at a
+ * crop centred on them). Someone off to the side is seen along a slanted ray, so their 3D points
+ * are turned about the vertical by that ray's angle (from the hips' place in the picture and the
+ * phone camera's 66° view): two people facing each other then face each other in the scene.
+ * (One person on their own keeps the detector's view: an animation that faces the camera.)
+ */
+export function cameraFrame(frames, aspect) {
+  const focal = Math.max(aspect, 1) / 2 / Math.tan(33 * DEGREE);
+  return frames.map((f) => {
+    if (!f.world || !f.image) return f;
+    const hx = (f.image[LM.LEFT_HIP][0] + f.image[LM.RIGHT_HIP][0]) / 2;
+    const a = -Math.atan2((hx - 0.5) * aspect, focal);
+    const c = Math.cos(a), s = Math.sin(a);
+    // MediaPipe coordinates (x right, y down, z away): a turn about y.
+    return { ...f, world: f.world.map(([x, y, z]) => [x * c - z * s, y, x * s + z * c]) };
+  });
 }
 
 /**

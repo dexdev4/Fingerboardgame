@@ -21,8 +21,19 @@ export function renderExport(nav, { take, clip }) {
   let busy = false;
   const share = canShare();
   const vf = videoFormat();
+  // Two people: export both together, or one of them on their own.
+  const cast = clip.people ? clip.people.map((c, i) => (c?.frameCount ? i : -1)).filter((i) => i >= 0) : [];
+  let who = "both";
+  // One person on their own starts at the origin (as a one-person take would).
+  const alone = (c) => ({ ...c, root: c.root.map((r) => [r[0] - c.root[0][0], r[1], r[2] - c.root[0][2]]) });
+  const pick = () => (who === "both" || !cast.length ? clip : alone(clip.people[+who]));
+  const fileBase = () => (who === "both" || !cast.length ? base : `${base}_person${+who + 1}`);
 
   async function deliver(action, file) {
+    if (Array.isArray(file)) {
+      for (const f of file) await deliver(action, f); // one file per person (BVH)
+      return;
+    }
     try {
       if (action === "share") await shareFile(file.name, file.mime, file.data);
       else {
@@ -77,25 +88,33 @@ export function renderExport(nav, { take, clip }) {
   const sizes = h("div", {}, h("label.field", {}, "Size"),
     segmented(Object.entries(SIZES).map(([k, v]) => [k, v.label.split(" ")[0]]), size, (v) => (size = v)));
 
+  const whoPick = cast.length > 1 ? h("div", {},
+    h("label.field", {}, "Who"),
+    segmented([["both", "Both people"], ...cast.map((i) => [String(i), `Person ${i + 1}`])], who, (v) => (who = v)),
+    h("p.dim.small", {}, "Both: one file with a rig per person (bones named Person1_…, Person2_…; BVH saves a file each). For Unreal or Unity, one person per file is the simplest to import.")) : null;
+
   const el = h("section.screen", {},
     h("div.bar", {}, h("button.icon", { onclick: () => nav.back() }, "←"), h("div.title", {}, `Export “${take.name}”`)),
     h("div.scroll", {},
-      h("p.dim.small", {}, `${clip.frameCount} frames at ${clip.fps} fps · humanoid rig with 22 bones (Mixamo-style names: Hips, Spine, LeftArm…)`),
+      h("p.dim.small", {}, `${clip.frameCount} frames at ${clip.fps} fps · ${cast.length > 1 ? `${cast.length} people, each a ` : ""}humanoid rig with 22 bones (Mixamo-style names: Hips, Spine, LeftArm…)`),
+      whoPick,
       take.settings?.edits?.length ? h("p.small", { style: { color: "var(--ok)" } },
         `Includes your tweaks: ${take.settings.edits.map(describeEdit).join(" · ")}`) : null,
       h("h2", {}, "For game engines and 3D apps"),
       card("FBX", "FBX — Unreal Engine & Unity", "Skeleton + animation (+ mannequin). Also Maya, 3ds Max, MotionBuilder, Blender.",
-        async () => ({ name: `${base}.fbx`, mime: "application/octet-stream", data: exportFBX(clip, { name: take.name, mesh: withMesh }) }), meshToggle),
+        async () => ({ name: `${fileBase()}.fbx`, mime: "application/octet-stream", data: exportFBX(pick(), { name: take.name, mesh: withMesh }) }), meshToggle),
       card("GLB", "glTF / GLB", "Open format: Blender, Unity (glTFast), Unreal glTF importer, web 3D viewers.",
-        async () => ({ name: `${base}.glb`, mime: "model/gltf-binary", data: exportGLB(clip, { name: take.name, mesh: withMesh }) })),
+        async () => ({ name: `${fileBase()}.glb`, mime: "model/gltf-binary", data: exportGLB(pick(), { name: take.name, mesh: withMesh }) })),
       card("BVH", "BVH motion capture", "Classic mocap format: Blender, MotionBuilder, Maya, Cascadeur, iClone, retargeting tools.",
-        async () => ({ name: `${base}.bvh`, mime: "text/plain", data: exportBVH(clip) })),
+        async () => (who === "both" && cast.length > 1
+          ? cast.map((i) => ({ name: `${base}_person${i + 1}.bvh`, mime: "text/plain", data: exportBVH(clip.people[i]) }))
+          : { name: `${fileBase()}.bvh`, mime: "text/plain", data: exportBVH(pick()) })),
       h("h2", {}, "For videos and posts"),
       looks,
       card(vf.ext.toUpperCase(), "Video of the animation", `The mannequin performing the take (${vf.ext.toUpperCase()}, real time to render). Green screen is ready for compositing.`,
-        async (onProgress) => ({ name: `${base}.${vf.ext}`, mime: vf.mime.split(";")[0], data: await renderVideo(clip, { size, background: bg, view, avatar, onProgress }) }), sizes),
+        async (onProgress) => ({ name: `${fileBase()}.${vf.ext}`, mime: vf.mime.split(";")[0], data: await renderVideo(pick(), { size, background: bg, view, avatar, onProgress }) }), sizes),
       card("GIF", "Animated GIF", "Small looping clip for chats and social posts (15 fps).",
-        async (onProgress) => ({ name: `${base}.gif`, mime: "image/gif", data: await renderGIF(clip, { width: 360, portrait: size === "portrait", background: bg, view, avatar, onProgress }) })),
+        async (onProgress) => ({ name: `${fileBase()}.gif`, mime: "image/gif", data: await renderGIF(pick(), { width: 360, portrait: size === "portrait", background: bg, view, avatar, onProgress }) })),
       h("h2", {}, "Using the files"),
       h("details.card", {}, h("summary", {}, "Unreal Engine"),
         h("ol.dim.small", {},

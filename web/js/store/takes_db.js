@@ -32,8 +32,9 @@ function run(mode, fn) {
 
 /** Save (insert or update) a take. Retries without the video if storage is short. */
 export async function saveTake(take) {
-  const { frames, video, ...meta } = take;
+  const { frames, others, video, ...meta } = take;
   const record = { ...meta, packed: packFrames(frames), video: video || null };
+  if (others?.length) record.packedOthers = others.map(packFrames); // more people (take.js)
   try {
     await run("readwrite", (s) => s.put(record));
   } catch (e) {
@@ -49,15 +50,17 @@ export async function saveTake(take) {
 export async function listTakes() {
   const all = await run("readonly", (s) => s.getAll());
   return (all || [])
-    .map(({ packed, video, ...meta }) => ({ ...meta, hasVideo: !!video, frameCount: packed ? packed.length / 198 : 0 }))
+    .map(({ packed, packedOthers, video, ...meta }) => ({ ...meta, hasVideo: !!video, frameCount: packed ? packed.length / 198 : 0, people: 1 + (packedOthers?.length || 0) }))
     .sort((a, b) => b.created - a.created);
 }
 
 export async function loadTake(id) {
   const r = await run("readonly", (s) => s.get(id));
   if (!r) return null;
-  const { packed, ...meta } = r;
-  return { ...meta, frames: unpackFrames(packed) };
+  const { packed, packedOthers, ...meta } = r;
+  const take = { ...meta, frames: unpackFrames(packed) };
+  if (packedOthers?.length) take.others = packedOthers.map(unpackFrames);
+  return take;
 }
 
 export function deleteTake(id) {

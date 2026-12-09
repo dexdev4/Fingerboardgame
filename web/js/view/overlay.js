@@ -11,8 +11,10 @@ export const CONNECTIONS = [
  * Draw one frame's image landmarks on a 2D context covering width×height.
  * Left side orange, right side blue (as seen by the camera), like most mocap tools.
  */
-export function drawLandmarks(ctx, image, vis, width, height, { mirror = false, lineWidth = 3 } = {}) {
+export function drawLandmarks(ctx, image, vis, width, height, { mirror = false, lineWidth = 3, label = null, alpha = 1 } = {}) {
   if (!image) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
   const px = (i) => [(mirror ? 1 - image[i][0] : image[i][0]) * width, image[i][1] * height];
   ctx.lineWidth = lineWidth;
   ctx.lineCap = "round";
@@ -36,4 +38,23 @@ export function drawLandmarks(ctx, image, vis, width, height, { mirror = false, 
     ctx.arc(x, y, lineWidth * 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
+  if (label !== null) {
+    // A tag above the head ("1", "2") so two people can be told apart.
+    const seen = image.map((_, i) => i).filter((i) => !vis || vis[i] >= 0.3);
+    if (seen.length) {
+      const top = seen.reduce((a, i) => (image[i][1] < image[a][1] ? i : a), seen[0]);
+      const [x, y] = px(top);
+      const r = Math.max(8, lineWidth * 3.5);
+      ctx.fillStyle = "rgba(0,0,0,0.65)";
+      ctx.beginPath();
+      ctx.arc(x, Math.max(r, y - r * 2), r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `600 ${Math.round(r * 1.2)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(label), x, Math.max(r, y - r * 2) + 1);
+    }
+  }
+  ctx.restore();
 }

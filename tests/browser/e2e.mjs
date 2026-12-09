@@ -292,6 +292,98 @@ async function main() {
   console.log(`  with "Guess them": knees ${guess.kneeL.toFixed(0)}°, ${guess.kneeR.toFixed(0)}°`);
   expect(Math.max(guess.kneeL, guess.kneeR) > 5, "“Guess them” brings back the detector's guess for the legs");
 
+  console.log("\n== two people in one video ==");
+  await page.evaluate(() => window.pocketmocap.nav.home());
+  await page.locator('input[type=file]').setInputFiles(fixtures.duo);
+  await page.getByRole("button", { name: "Find the motion" }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("button.primary.big")?.disabled, null, { timeout: 30000 });
+  await page.locator(".seg button", { hasText: "Two people" }).click();
+  await shot(page, "duo_1_process");
+  const tDuo = Date.now();
+  await page.getByRole("button", { name: "Find the motion" }).click();
+  await page.getByRole("button", { name: "Export" }).waitFor({ timeout: 240000 });
+  console.log(`  processed the two-person clip in ${((Date.now() - tDuo) / 1000).toFixed(1)} s`);
+  await page.waitForTimeout(2000);
+  const duo = () => page.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings, detectionRate, peopleCount, personFrames } = await import("/js/motion/take.js");
+    const { forwardKinematics, BONE_INDEX: B } = await import("/js/motion/skeleton.js");
+    const take = await loadTake((await listTakes())[0].id);
+    const clip = solveWithSettings(take);
+    const deg = (r) => (r * 180) / Math.PI;
+    const hipsX = (fr) => (fr.image ? (fr.image[23][0] + fr.image[24][0]) / 2 : null);
+    const [p1, p2] = [personFrames(take, 0), personFrames(take, 1)];
+    const both = p1.map((fr, i) => [hipsX(fr), hipsX(p2[i] || {})]).filter(([a, b]) => a !== null && b !== null);
+    const person = (c) => {
+      const f = Math.floor(c.frameCount / 2);
+      const fk = forwardKinematics(c.local[f], c.root[f]);
+      const P = (n) => fk.pos[B[n]];
+      const dir = (a, b) => {
+        const d = [0, 1, 2].map((i) => P(b)[i] - P(a)[i]);
+        const l = Math.hypot(...d);
+        return d.map((v) => v / l);
+      };
+      const bend = (a, b, c2) => deg(Math.acos(Math.max(-1, Math.min(1, dir(a, b).reduce((s, v, i) => s + v * dir(b, c2)[i], 0)))));
+      return { x: c.root[f][0], knee: Math.max(bend("LeftUpLeg", "LeftLeg", "LeftFoot"), bend("RightUpLeg", "RightLeg", "RightFoot")),
+        armL: deg(Math.asin(dir("LeftArm", "LeftHand")[1])), armR: deg(Math.asin(dir("RightArm", "RightHand")[1])),
+        upperL: deg(Math.asin(dir("LeftArm", "LeftForeArm")[1])) };
+    };
+    return { people: peopleCount(take), rates: [detectionRate(take, 0), detectionRate(take, 1)], bothFrames: both.length,
+      leftRight: both.every(([a, b]) => a < b), solved: (clip.people || [clip]).map((c) => (c ? person(c) : null)),
+      viewer: document.querySelector(".viewer canvas")?.dataset.people };
+  });
+  const d1 = await duo();
+  console.log(`  ${JSON.stringify(d1, (k, v) => (typeof v === "number" ? +v.toFixed(2) : v))}`);
+  expect(d1.people === 2 && d1.rates.every((r) => r > 0.9), `both people are tracked through the clip (${d1.rates.map((r) => Math.round(r * 100)).join("%, ")}%)`);
+  expect(d1.leftRight, `person 1 stays the one on the left in every frame (${d1.bothFrames} frames with both)`);
+  expect(d1.viewer === "2", "the editor shows two characters");
+  expect(d1.solved[0].x < d1.solved[1].x, "in the scene, person 1 stands to the left of person 2");
+  expect(d1.solved[0].knee > 50 && d1.solved[1].knee < 25, `person 1 lunges (knee ${d1.solved[0].knee.toFixed(0)}°), person 2 stands (knee ${d1.solved[1].knee.toFixed(0)}°)`);
+  expect(Math.abs(d1.solved[0].armL) < 25 && Math.abs(d1.solved[0].armR) < 25 && d1.solved[1].armL < -10, "person 1's arms are held out, person 2's hang down");
+  expect(await page.locator(".person-pick .seg button.on").textContent() === "Both", "tweaks go to both people until one is picked");
+  await prompt.fill("person 2 raise the arms 30 degrees");
+  await prompt.press("Enter");
+  await page.waitForTimeout(900);
+  const d2 = await duo();
+  expect(/Person 2: Raised both arms 30°/.test(await reply()) && await page.locator(".person-pick .seg button.on").textContent() === "Person 2",
+    `“person 2 …” tweaks person 2 and selects them (“${await reply()}”)`);
+  // (Upper arms: person 2 holds a hand to the chest, so the whole arm's direction moves less.)
+  expect(Math.abs(d2.solved[0].upperL - d1.solved[0].upperL) < 2 && Math.abs(d2.solved[1].upperL - d1.solved[1].upperL - 30) < 4,
+    `only person 2's arms go up (upper arm: person 1 ${d1.solved[0].upperL.toFixed(0)}° → ${d2.solved[0].upperL.toFixed(0)}°, person 2 ${d1.solved[1].upperL.toFixed(0)}° → ${d2.solved[1].upperL.toFixed(0)}°)`);
+  await setPlay(page, false);
+  await page.locator(".avatar-pick button", { hasText: "Mannequin" }).click();
+  await page.locator('.viewer canvas[data-avatar="mannequin"]').waitFor({ timeout: 30000 });
+  await page.waitForTimeout(500);
+  await shot(page, "duo_2_editor");
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByText("For game engines").waitFor();
+  await shot(page, "duo_3_export");
+  const limbNames = (bytes) => readFBX(new Uint8Array(bytes)).nodes.find((n) => n.name === "Objects").children
+    .filter((o) => o.name === "Model" && o.props[2].v === "LimbNode").map((o) => o.props[1].v.split("\u0000")[0]);
+  const fbx2 = limbNames((await download(page, "FBX — Unreal")).bytes);
+  expect(fbx2.length === 44 && fbx2.includes("Person1_Hips") && fbx2.includes("Person2_Hips"), `FBX with both people: two rigs (${fbx2.length} bones)`);
+  const glb2 = await download(page, "glTF / GLB");
+  const rep2 = await require("gltf-validator").validateBytes(new Uint8Array(glb2.bytes));
+  const glbJson = JSON.parse(glb2.bytes.subarray(20, 20 + glb2.bytes.readUInt32LE(12)).toString());
+  expect(rep2.issues.numErrors === 0 && glbJson.skins?.length === 2, `GLB with both people is valid with two skins (${glbJson.skins?.length})`);
+  const bvhs = new Promise((resolve) => {
+    const seen = [];
+    const on = (dl) => {
+      seen.push(dl.suggestedFilename());
+      if (seen.length === 2) {
+        page.off("download", on);
+        resolve(seen);
+      }
+    };
+    page.on("download", on);
+  });
+  await page.locator(".card.format", { hasText: "BVH motion capture" }).getByRole("button", { name: "Save" }).click();
+  const bvhNames = await Promise.race([bvhs, new Promise((r) => setTimeout(() => r([]), 30000))]);
+  expect(bvhNames.length === 2 && bvhNames.every((n) => /_person[12]\.bvh$/.test(n)), `BVH saves a file per person (${bvhNames.join(", ")})`);
+  await page.locator(".seg button", { hasText: "Person 2" }).click();
+  const one = await download(page, "FBX — Unreal");
+  expect(one.name.endsWith("_person2.fbx") && limbNames(one.bytes).length === 22, `one person on their own: ${one.name} with 22 bones`);
+
   console.log("\n== about & licences ==");
   await page.evaluate(() => window.pocketmocap.nav.home());
   await page.getByRole("button", { name: "About & licences" }).click();

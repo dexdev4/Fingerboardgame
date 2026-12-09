@@ -9,8 +9,12 @@
 // `detectFrame` catches that: an upside-down result gets a second opinion from a fresh,
 // untracked detection, and if that one is upright, tracking restarts from it. A real handstand
 // stays upside down in both, so it's kept.
+//
+// With people = 2 the detector looks for two people at once; `detectPeople` returns every pose
+// found, each with a colour signature of its clothes (people.js uses it to tell them apart).
 
 import { FilesetResolver, PoseLandmarker } from "../../vendor/mediapipe/vision_bundle.mjs";
+import { colourSignature, poseCentre, poseScale } from "./people.js";
 
 const base = (p) => new URL(`../../vendor/${p}`, import.meta.url).href;
 let filesetPromise = null;
@@ -18,15 +22,16 @@ let filesetPromise = null;
 /**
  * Create a detector for video frames (timestamps must increase).
  * @param {"full"|"heavy"} quality
- * @returns {Promise<{ detect(source, timestampMs): object|null, close(), delegate: string }>}
+ * @param {{ people?: number }} [opts]  how many people to look for (1 or 2)
+ * @returns {Promise<{ detect(source, timestampMs): object|null, detectFrame, detectPeople, close(), delegate: string }>}
  */
-export async function createDetector(quality = "full") {
+export async function createDetector(quality = "full", { people = 1 } = {}) {
   if (!filesetPromise) filesetPromise = FilesetResolver.forVisionTasks(base("mediapipe/wasm"));
   const fileset = await filesetPromise;
   const options = (delegate) => ({
     baseOptions: { modelAssetPath: base(`models/pose_landmarker_${quality}.task`), delegate },
     runningMode: "VIDEO",
-    numPoses: 1,
+    numPoses: Math.max(1, Math.min(4, people)),
     minPoseDetectionConfidence: 0.5,
     minPosePresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
@@ -59,6 +64,35 @@ export async function createDetector(quality = "full") {
       api.recovered++;
       return fresh;
     },
+    /**
+     * Every person in the frame: [{ world, image, vis, colour }] (empty when nobody is found), with
+     * the same upside-down recovery per person.
+     */
+    async detectPeople(source, timestampMs) {
+      const all = convertAll(landmarker.detectForVideo(source, timestampMs));
+      if (all.some(upsideDown)) {
+        still ||= await PoseLandmarker.createFromOptions(fileset, { ...options(delegate), runningMode: "IMAGE" });
+        const fresh = convertAll(still.detect(source)).filter((r) => !upsideDown(r));
+        let fixed = false;
+        all.forEach((r, i) => {
+          if (!upsideDown(r)) return;
+          // The fresh, upright pose standing where this one is.
+          const c = poseCentre(r), s = poseScale(r);
+          const near = fresh.find((f) => Math.hypot(poseCentre(f)[0] - c[0], poseCentre(f)[1] - c[1]) < 1.5 * Math.max(s, poseScale(f)));
+          if (near) {
+            all[i] = near;
+            fixed = true;
+          }
+        });
+        if (fixed) {
+          await landmarker.setOptions({ minTrackingConfidence: 0.5 });
+          api.recovered++;
+        }
+      }
+      const ctx = typeof source.getContext === "function" ? source.getContext("2d") : null;
+      if (ctx) for (const r of all) r.colour = colourSignature(ctx, r);
+      return all;
+    },
     close() {
       landmarker.close();
       still?.close();
@@ -68,14 +102,16 @@ export async function createDetector(quality = "full") {
 }
 
 function convert(r) {
-  if (!r.worldLandmarks || !r.worldLandmarks.length) return null;
-  const w = r.worldLandmarks[0];
-  const im = r.landmarks[0];
-  return {
+  return convertAll(r)[0] || null;
+}
+
+function convertAll(r) {
+  if (!r.worldLandmarks || !r.worldLandmarks.length) return [];
+  return r.worldLandmarks.map((w, i) => ({
     world: w.map((p) => [p.x, p.y, p.z]),
-    image: im.map((p) => [p.x, p.y]),
-    vis: im.map((p) => (p.visibility ?? 1)),
-  };
+    image: r.landmarks[i].map((p) => [p.x, p.y]),
+    vis: r.landmarks[i].map((p) => (p.visibility ?? 1)),
+  }));
 }
 
 /** The torso points down in the picture (shoulders below the hips, more than 120° from upright). */

@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { BONES, OFFSETS, PARENT_INDEX } from "../motion/skeleton.js";
-import { buildMannequin } from "../export/mannequin.js";
+import { PERSON_COLOURS, buildMannequin } from "../export/mannequin.js";
 import { AVATARS, getAvatar, loadAvatar, rootScale } from "./avatars.js";
 
 export { AVATARS, loadAvatar };
@@ -22,8 +22,9 @@ export const VIEWS = {
   side: { label: "Side", dir: [1, 0.12, 0] },
 };
 
+
 /** The mannequin as a mesh description: one geometry, a material per slot (shell, joints, accent). */
-function mannequinMeshes(accent) {
+function mannequinMeshes(accent, person = 0) {
   const m = buildMannequin();
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
@@ -38,8 +39,9 @@ function mannequinMeshes(accent) {
   geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(wgt, 4));
   geo.setIndex(m.indices);
   for (const g of m.groups) geo.addGroup(g.start, g.count, g.material);
+  const tint = [PERSON_COLOURS[person]?.shell, PERSON_COLOURS[person]?.joints]; // person 2: dark
   const materials = m.materials.map((mat, i) => new THREE.MeshPhysicalMaterial({
-    color: i === 2 && accent !== undefined ? new THREE.Color(accent) : new THREE.Color().setRGB(...mat.color, THREE.SRGBColorSpace),
+    color: i === 2 && accent !== undefined ? new THREE.Color(accent) : new THREE.Color().setRGB(...(tint[i] || mat.color), THREE.SRGBColorSpace),
     roughness: mat.roughness, metalness: mat.metalness, clearcoat: mat.clearcoat, clearcoatRoughness: 0.35,
   }));
   return [{ geometry: geo, material: materials }];
@@ -49,7 +51,7 @@ function mannequinMeshes(accent) {
  * The rig + a character (AVATARS key) as three.js objects, posable from a clip frame. A model
  * character must be loaded first (loadAvatar); until then the mannequin stands in.
  */
-export function buildFigure(avatar = "mannequin", color) {
+export function buildFigure(avatar = "mannequin", color, { person = 0 } = {}) {
   const asset = AVATARS[avatar]?.file ? getAvatar(avatar) : null;
   const rest = asset ? asset.joints : null;
   const bones = BONES.map(([name], b) => {
@@ -65,7 +67,7 @@ export function buildFigure(avatar = "mannequin", color) {
   root.add(bones[0]);
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones); // inverse bind matrices from the rest pose
-  const parts = asset ? asset.parts : mannequinMeshes(color);
+  const parts = asset ? asset.parts : mannequinMeshes(color, person);
   for (const { geometry, material, renderOrder } of parts) {
     const mesh = new THREE.SkinnedMesh(geometry, material);
     mesh.bind(skeleton, new THREE.Matrix4());
@@ -146,6 +148,13 @@ function blobShadow() {
   return m;
 }
 
+/** A thin ring on the floor under the person the editor's tweaks go to. */
+function selectionRing() {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.47, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
 /** Interactive viewer on a canvas element. */
 export class Viewer {
   constructor(canvas, { background = "dark", avatar = "mannequin" } = {}) {
@@ -162,12 +171,17 @@ export class Viewer {
     this.controls.maxDistance = 12;
     addLights(this.scene, this.renderer);
     this.avatar = avatar;
-    this.figure = buildFigure(avatar);
-    this.scene.add(this.figure.mesh);
+    // One figure (and shadow) per person; a take with two people shows both.
+    this.figures = [];
+    this.shadows = [];
+    this.people = [null];
+    this._figures(1);
     this._whenLoaded(avatar);
     this._mark();
-    this.shadow = blobShadow();
-    this.scene.add(this.shadow);
+    this.ring = selectionRing();
+    this.ring.visible = false;
+    this.scene.add(this.ring);
+    this.highlight = null;
     this.setBackground(background);
     this.clip = null;
     this.frame = 0;
@@ -189,6 +203,7 @@ export class Viewer {
     if (this.grid) this.scene.remove(this.grid);
     this.grid = bg.grid === null ? null : new THREE.GridHelper(20, 40, bg.grid, bg.grid);
     if (this.grid) this.scene.add(this.grid);
+    this.ring?.material.color.set(key === "light" ? 0x111111 : 0xffffff); // stands out on the floor
   }
 
   /** Swap the character (an AVATARS key), keeping the current frame. */
@@ -199,11 +214,26 @@ export class Viewer {
     this._whenLoaded(key);
   }
 
+  /** The first person's figure (code that knows one person). */
+  get figure() {
+    return this.figures[0];
+  }
+
+  /** Make n figures (rebuilding them all when `force`). */
+  _figures(n, force = false) {
+    if (!force && this.figures.length === n) return;
+    for (const f of this.figures) {
+      this.scene.remove(f.mesh);
+      f.dispose();
+    }
+    for (const sh of this.shadows) this.scene.remove(sh);
+    this.figures = Array.from({ length: n }, (_, i) => buildFigure(this.avatar, undefined, { person: i }));
+    this.shadows = this.figures.map(() => blobShadow());
+    this.figures.forEach((f, i) => this.scene.add(f.mesh, this.shadows[i]));
+  }
+
   _rebuild() {
-    this.scene.remove(this.figure.mesh);
-    this.figure.dispose();
-    this.figure = buildFigure(this.avatar);
-    this.scene.add(this.figure.mesh);
+    this._figures(this.figures.length, true);
     this.setFrame(this.frame);
     this._mark();
   }
@@ -211,6 +241,12 @@ export class Viewer {
   /** data-avatar on the canvas says which character is showing ("loading" while it loads). */
   _mark() {
     this.canvas.dataset.avatar = this.figure.loaded ? this.avatar : "loading";
+    this.canvas.dataset.people = String(this.people.filter(Boolean).length || 1);
+  }
+
+  /** Mark person i with a ring on the floor (null: no ring). */
+  setHighlight(i) {
+    this.highlight = Number.isInteger(i) ? i : null;
   }
 
   /** Model characters load in the background; swap them in when ready. */
@@ -223,13 +259,29 @@ export class Viewer {
 
   setClip(clip) {
     this.clip = clip;
+    const before = this.people.length;
+    this.people = clip.people || [clip];
+    this._figures(this.people.length);
+    if (this.people.length > 1 && before === 1) {
+      // Step back so everyone fits.
+      const xs = this.people.filter((p) => p?.frameCount).map((p) => p.root[0][0]);
+      const spread = xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+      this.camera.position.sub(this.controls.target).multiplyScalar(1 + spread / 3).add(this.controls.target);
+    }
+    this._mark();
     this.setFrame(Math.min(this.frame, Math.max(0, clip.frameCount - 1)));
   }
 
   setFrame(f) {
     this.frame = f;
     if (!this.clip || !this.clip.frameCount) return;
-    this.figure.pose(this.clip, Math.max(0, Math.min(this.clip.frameCount - 1, f)));
+    this.people.forEach((p, i) => {
+      const fig = this.figures[i];
+      const on = !!p?.frameCount;
+      fig.mesh.visible = on;
+      this.shadows[i].visible = on;
+      if (on) fig.pose(p, Math.max(0, Math.min(p.frameCount - 1, f)));
+    });
   }
 
   resize() {
@@ -241,14 +293,18 @@ export class Viewer {
   }
 
   render() {
-    // Keep the character in view: the orbit target (and camera) follow the hips smoothly.
-    const hips = this.figure.hips();
-    const target = new THREE.Vector3(hips.x, 0.9, hips.z);
+    // Keep the characters in view: the orbit target (and camera) follow the hips (their middle) smoothly.
+    const shown = this.figures.filter((f) => f.mesh.visible);
+    const target = new THREE.Vector3(0, 0.9, 0);
+    for (const f of shown.length ? shown : [this.figure]) target.add(new THREE.Vector3(f.hips().x, 0, f.hips().z).divideScalar(shown.length || 1));
     const delta = target.clone().sub(this._follow).multiplyScalar(0.15);
     this._follow.add(delta);
     this.controls.target.add(delta);
     this.camera.position.add(delta);
-    this.shadow.position.set(hips.x, 0.002, hips.z);
+    this.figures.forEach((f, i) => this.shadows[i].position.set(f.hips().x, 0.002, f.hips().z));
+    const lit = this.highlight !== null && this.figures.length > 1 && this.figures[this.highlight]?.mesh.visible;
+    this.ring.visible = !!lit;
+    if (lit) this.ring.position.set(this.figures[this.highlight].hips().x, 0.004, this.figures[this.highlight].hips().z);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
@@ -258,7 +314,7 @@ export class Viewer {
     cancelAnimationFrame(this._raf);
     this._ro.disconnect();
     this.controls.dispose();
-    this.figure.dispose();
+    for (const f of this.figures) f.dispose();
     this.scene.environment?.dispose();
     this.renderer.dispose();
   }
@@ -280,15 +336,19 @@ export function createStudio(clip, { width, height, background = "dark", view = 
   scene.background = new THREE.Color(bg.color);
   if (bg.grid !== null) scene.add(new THREE.GridHelper(20, 40, bg.grid, bg.grid));
   addLights(scene, renderer);
-  const figure = buildFigure(avatar, color);
-  scene.add(figure.mesh);
-  const shadow = blobShadow();
-  if (background !== "green") scene.add(shadow);
+  // Everyone in the take (clip.people), each with a shadow.
+  const people = (clip.people || [clip]).map((p, i) => (p?.frameCount ? { clip: p, figure: buildFigure(avatar, color, { person: i }), shadow: blobShadow() } : null)).filter(Boolean);
+  for (const p of people) {
+    scene.add(p.figure.mesh);
+    if (background !== "green") scene.add(p.shadow);
+  }
   // Frame the whole path of the hips, plus the body's size.
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const r of clip.root) {
-    minX = Math.min(minX, r[0]); maxX = Math.max(maxX, r[0]);
-    minZ = Math.min(minZ, r[2]); maxZ = Math.max(maxZ, r[2]);
+  for (const p of people) {
+    for (const r of p.clip.root) {
+      minX = Math.min(minX, r[0]); maxX = Math.max(maxX, r[0]);
+      minZ = Math.min(minZ, r[2]); maxZ = Math.max(maxZ, r[2]);
+    }
   }
   const center = new THREE.Vector3((minX + maxX) / 2, 0.9, (minZ + maxZ) / 2);
   const span = Math.max(maxX - minX, maxZ - minZ, 0) + 1.0;
@@ -302,13 +362,15 @@ export function createStudio(clip, { width, height, background = "dark", view = 
     canvas,
     camera,
     renderFrame(f) {
-      figure.pose(clip, f);
-      const h = figure.hips();
-      shadow.position.set(h.x, 0.002, h.z);
+      for (const p of people) {
+        p.figure.pose(p.clip, Math.min(f, p.clip.frameCount - 1));
+        const h = p.figure.hips();
+        p.shadow.position.set(h.x, 0.002, h.z);
+      }
       renderer.render(scene, camera);
     },
     dispose() {
-      figure.dispose();
+      for (const p of people) p.figure.dispose();
       scene.environment?.dispose();
       renderer.dispose();
       renderer.forceContextLoss(); // free the WebGL context now (browsers cap how many are open)

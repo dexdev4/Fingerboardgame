@@ -5,11 +5,11 @@
 import { viewerBackground } from "./theme.js";
 import { h, segmented, toast } from "./dom.js";
 import { loadTake, saveTake } from "../store/takes_db.js";
-import { detectionRate, formatSeconds, solveWithSettings } from "../motion/take.js";
+import { detectionRate, formatSeconds, peopleCount, personFrames, solveWithSettings } from "../motion/take.js";
 import { AVATARS, Viewer } from "../view/viewer.js";
 import { getPref, setPref } from "./prefs.js";
 import { drawLandmarks } from "../view/overlay.js";
-import { EXAMPLES, describeEdit, parsePrompt } from "../motion/prompt.js";
+import { EXAMPLES, describeEdit, parsePrompt, personName } from "../motion/prompt.js";
 import { BLEND_PARTS, BLEND_RULES, STOCK, STOCK_GROUPS, blendRule, defaultBlend } from "../motion/stock.js";
 
 /** Clean-up switches (take.settings keys → label, hint). See motion/cleanup.js. */
@@ -32,6 +32,8 @@ export function renderEditor(nav, { id }) {
   let saveTimer = 0;
   let pipVideo = null;
   let pipCanvas = null;
+  let people = 1;     // how many people the take follows
+  let person = null;  // who tweaks go to: 0, 1, or null for everyone
 
   const canvas = h("canvas");
   const viewerBox = h("div.viewer", {}, canvas);
@@ -78,12 +80,14 @@ export function renderEditor(nav, { id }) {
       const src = Math.min(take.frames.length - 1, take.settings.start + Math.round(clip.source?.[f] ?? f));
       const t = src / take.fps;
       if (!playing || Math.abs(pipVideo.currentTime - t) > 0.25) pipVideo.currentTime = Math.min(t, pipVideo.duration || t);
-      const fr = take.frames[src];
       const w = (pipCanvas.width = pipCanvas.clientWidth);
       const hh = (pipCanvas.height = pipCanvas.clientHeight);
       const ctx = pipCanvas.getContext("2d");
       ctx.clearRect(0, 0, w, hh);
-      if (fr?.image) drawLandmarks(ctx, fr.image, fr.vis, w, hh, { lineWidth: 2 });
+      for (let i = 0; i < people; i++) {
+        const fr = personFrames(take, i)[src];
+        if (fr?.image) drawLandmarks(ctx, fr.image, fr.vis, w, hh, { lineWidth: 2, label: people > 1 ? i + 1 : null, alpha: person === null || person === i ? 1 : 0.45 });
+      }
     }
   }
 
@@ -108,14 +112,37 @@ export function renderEditor(nav, { id }) {
     placeholder: "e.g. raise the arms 20°, then “more” or “the other way”", onkeydown: (e) => e.key === "Enter" && applyPrompt(promptInput.value) });
   const reply = h("div.reply.small");
   const tweakList = h("div.tweaks");
+  const personPick = h("div.person-pick");
   const promptBox = h("div.promptbox", {},
     h("h2", {}, "Tweak with words"),
+    personPick,
     h("div.prompt-row", {}, promptInput, h("button.primary", { onclick: () => applyPrompt(promptInput.value) }, "Apply")),
     reply,
     tweakList,
     h("div.chips", {}, ...EXAMPLES.map((ex) => h("button.chip", { onclick: () => applyPrompt(ex) }, ex))));
 
   const snapshot = () => history.push(JSON.stringify(take.settings));
+
+  /** Two people: which one the tweaks (and the blend) go to; the viewer rings them. */
+  function renderPersonPick() {
+    if (people < 2) {
+      personPick.replaceChildren();
+      return;
+    }
+    const key = person === null ? "all" : String(person);
+    personPick.replaceChildren(h("div.kv", {}, h("span.small.dim", {}, "Tweaks go to")),
+      segmented([["all", "Both"], ...Array.from({ length: people }, (_, i) => [String(i), `Person ${i + 1}`])], key, (v) => {
+        selectPerson(v === "all" ? null : +v);
+        buildPanel();
+      }));
+  }
+
+  function selectPerson(p) {
+    person = p;
+    viewer?.setHighlight(p);
+    renderPersonPick();
+    showFrame();
+  }
   function say(text, warn = false) {
     reply.textContent = text;
     reply.classList.toggle("warn", warn);
@@ -126,9 +153,14 @@ export function renderEditor(nav, { id }) {
     const s = take.settings;
     // The parser sees the tweaks already applied and the clip's length, so follow-ups like
     // "more", "the other arm too", "remove the loop" or "make it 3 seconds long" work.
-    const r = parsePrompt(text, { edits: s.edits || [], duration: clip ? (clip.frameCount - 1) / clip.fps : 0 });
+    const r = parsePrompt(text, { edits: s.edits || [], duration: clip ? (clip.frameCount - 1) / clip.fps : 0, people, person });
     const done = [];
     let changed = false;
+    if (people > 1 && r.person !== undefined && r.person !== person) {
+      // "person 2 …" selects that person for the follow-ups.
+      selectPerson(r.person);
+      changed = true;
+    }
     if (r.action === "undo") {
       if (history.length) {
         take.settings = JSON.parse(history.pop());
@@ -165,7 +197,7 @@ export function renderEditor(nav, { id }) {
         if (take.stock) done.push("(blending is for video captures: this take is already a stock animation)");
         else if (st.blend) {
           s.blend = st.blend;
-          done.push(`Blended with ${STOCK[st.blend.stock].label}: ${BLEND_RULES[blendRule(st.blend.stock)].text}`);
+          done.push(`Blended with ${STOCK[st.blend.stock].label}${people > 1 ? ` (${personName(st.blend.who)})` : ""}: ${BLEND_RULES[blendRule(st.blend.stock)].text}`);
         } else {
           s.blend = null;
           done.push("Whole body from the video again");
@@ -212,6 +244,7 @@ export function renderEditor(nav, { id }) {
 
   function buildPanel() {
     renderTweaks();
+    renderPersonPick();
     const s = take.settings;
     const stock = !!take.stock;
     const n = take.frames.length;
@@ -247,6 +280,8 @@ export function renderEditor(nav, { id }) {
       } });
     labels();
     const rate = detectionRate(take);
+    const rates = Array.from({ length: people }, (_, i) => detectionRate(take, i));
+    const stats = (i) => (people > 1 ? clip?.people?.[i]?.stats : clip?.stats);
     panel.replaceChildren(...[
       promptBox,
       h("h2", {}, "Trim"),
@@ -287,7 +322,9 @@ export function renderEditor(nav, { id }) {
         h("p.dim.small", {}, `${STOCK[take.stock]?.description || ""} Made in the app, not captured: tweak it with words, e.g. “raise the arms”, “slower”, “mirror it”.`),
       ] : [
         h("h2", {}, "Body in view"),
-        ...bodyInView(clip?.stats?.seen),
+        ...(people > 1
+          ? Array.from({ length: people }, (_, i) => [h("div.small", { style: { fontWeight: 600, marginTop: "6px" } }, `Person ${i + 1}`), ...bodyInView(stats(i)?.seen)]).flat()
+          : bodyInView(clip?.stats?.seen)),
         segmented([["still", "Keep hidden parts still"], ["guess", "Guess them"]], s.visibleOnly === false ? "guess" : "still", (v) => {
           snapshot();
           s.visibleOnly = v === "still";
@@ -299,10 +336,14 @@ export function renderEditor(nav, { id }) {
           ? "Parts the camera couldn't see follow the detector's guess (can be wrong or jittery)."
           : "Only what the camera saw is animated. Parts out of view stand relaxed (legs straight, arms at the sides, head level)."),
         h("h2", {}, "Capture"),
-        h("div.kv", {}, h("span", {}, "Person found"), h("span", { style: { color: rate < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(rate * 100)}% of frames`)),
+        ...(people > 1
+          ? rates.map((r, i) => h("div.kv", {}, h("span", {}, `Person ${i + 1} found`), h("span", { style: { color: r < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(r * 100)}% of frames`)))
+          : [h("div.kv", {}, h("span", {}, "Person found"), h("span", { style: { color: rate < 0.8 ? "var(--accent)" : "var(--ok)" } }, `${Math.round(rate * 100)}% of frames`))]),
         h("div.kv", {}, h("span", {}, "Frames"), h("span", {}, `${n} at ${take.fps} fps`)),
-        h("div.kv", {}, h("span", {}, "Longest gap filled"), h("span", {}, `${clip?.stats?.longestGap ?? 0} frames`)),
-        rate < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
+        h("div.kv", {}, h("span", {}, "Longest gap filled"), h("span", {}, `${Math.max(...Array.from({ length: people }, (_, i) => stats(i)?.longestGap ?? 0))} frames`)),
+        Math.min(...rates) < 0.8 ? h("p.small", { style: { color: "var(--accent)" } }, people > 1
+          ? "Someone was out of view (or hidden behind the other person) for part of the video; those stretches are filled in and may look smooth or floaty."
+          : "Some frames had no person in view; those parts are filled in and may look smooth or floaty. Trim them off if they look wrong.") : null,
       ]),
     ].filter(Boolean));
   }
@@ -310,9 +351,10 @@ export function renderEditor(nav, { id }) {
   /** "Blend with a stock animation": a stock pose or loop under the capture, chosen parts from each. */
   function blendSection(s) {
     const b = s.blend?.stock ? s.blend : null;
+    const forWho = (blend) => (blend && people > 1 && person !== null ? { ...blend, who: person } : blend);
     const select = h("select.blend-select", { "aria-label": "Stock animation to blend with", onchange: () => {
       snapshot();
-      s.blend = select.value ? defaultBlend(select.value) : null;
+      s.blend = forWho(select.value ? defaultBlend(select.value) : null);
       resolve(true);
       buildPanel();
       persist();
@@ -326,7 +368,7 @@ export function renderEditor(nav, { id }) {
       return out;
     }
     const parts = new Set(b.parts || defaultBlend(b.stock).parts);
-    out.push(h("p.dim.small", {}, `${STOCK[b.stock].label} ${BLEND_RULES[blendRule(b.stock)].text}. Tap a part to switch where it comes from.`),
+    out.push(h("p.dim.small", {}, `${people > 1 ? `For ${personName(b.who)}: ` : ""}${STOCK[b.stock].label} ${BLEND_RULES[blendRule(b.stock)].text}. Tap a part to switch where it comes from.`),
       h("div.blend-parts", {}, ...Object.entries(BLEND_PARTS).map(([key, part]) => {
         const fromStock = parts.has(key);
         return h(`button.chip.blend-part${fromStock ? ".stock" : ""}`, { type: "button", "aria-pressed": String(fromStock), title: fromStock ? "From the stock animation" : "From your video",
@@ -334,7 +376,7 @@ export function renderEditor(nav, { id }) {
             snapshot();
             if (fromStock) parts.delete(key);
             else parts.add(key);
-            s.blend = { stock: b.stock, parts: Object.keys(BLEND_PARTS).filter((k) => parts.has(k)) };
+            s.blend = { stock: b.stock, parts: Object.keys(BLEND_PARTS).filter((k) => parts.has(k)), ...(Number.isInteger(b.who) ? { who: b.who } : {}) };
             resolve(true);
             buildPanel();
             persist();
@@ -374,6 +416,7 @@ export function renderEditor(nav, { id }) {
       return;
     }
     take = t;
+    people = peopleCount(t);
     nameInput.value = t.name;
     let avatar = getPref("avatar", "mannequin");
     if (!AVATARS[avatar]) avatar = "mannequin";

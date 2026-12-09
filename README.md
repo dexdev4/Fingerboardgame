@@ -22,6 +22,17 @@ A single camera sees the world flat, so the hard part of phone mocap is depth: i
 
 These were measured with `npm run bench`, which films the human character doing 14 stock moves from 4 angles, runs the real detector on the frames and compares the result with the motion it started from. Mean joint error fell from 10.9 cm to 8.8 cm, mostly from catching lost tracking, from following limbs hidden behind the body, and from the picture-based positions. Limb directions improved from 20.4° to 17.5° mean error; elbow and knee angles from 20.6° to 17.9°. In a walking test, depth travel error fell from 13.8 cm to 5.5 cm. These are rendered people, not real footage, so they show the direction of the change rather than a real-world score.
 
+## Two people at once
+
+Choose **Two people** before **Find the motion** and the app follows both people in the video, for duets, sparring, dance partners or a coach and a student. Each person gets their own full skeleton.
+
+- **Telling them apart.** The detector finds up to two bodies per frame in no particular order. The app follows each person by where they are (predicted from how they were moving), how big they look, and the colours of their top and trousers. Clothing colour keeps them apart when they cross paths or one walks behind the other. Person 1 is whoever is on the left at the start.
+- **One scene.** Both people are placed where they stood in the camera's view: side by side, one further back, facing each other if they did. That holds whether they stay in place or (with *Follow movement*) walk around. Someone the camera loses for a while (hidden behind the other person, or out of the picture) is bridged and held, as with one person.
+- **Editing.** The preview shows both people: person 1 as the light mannequin, person 2 as the dark one. **Tweaks go to** chooses who the prompt and the blend apply to: Both, Person 1 or Person 2. A ring on the floor marks the chosen person, and the source-video overlay tags each skeleton 1 or 2. You can also say who in the prompt: "person 2 raise the arms 20°", "lean forward for the first person", "the person on the right", "the other person", "both of them", "same for person 1", "remove person 2's tweaks". Timing tweaks (speed, loop, trim, hold, reverse, mirror) always apply to both, so the two stay in sync. Trim, smoothing, movement and the clean-up switches are shared.
+- **Exporting.** **Who** chooses Both people, Person 1 or Person 2. *Both* writes one FBX or GLB with a rig and a mannequin per person, with bones named `Person1_Hips`, `Person2_LeftArm` and so on, animated together. It saves one BVH per person, and renders both people in the video and GIF. A single person exports on their own rig with the usual bone names, starting at the origin, which is the easiest to import into Unreal or Unity.
+
+Limits: distances come from body size in the picture, assuming a typical adult. A child next to an adult therefore looks further away than they are. When two people overlap heavily, the detector can briefly mix up their limbs.
+
 ## Try it on different characters
 
 The editor's 3D preview can show the animation on five characters. Tap the chips under the preview to switch:
@@ -121,9 +132,9 @@ Each instruction becomes a tweak in a list under the prompt box, where you can r
 
 | Format | For | Notes |
 |---|---|---|
-| **FBX** (binary 7.4) | Unreal, Unity, Maya, 3ds Max, MotionBuilder, Blender | Skeleton + animation + optional skinned mannequin (needed for Unreal's Skeletal Mesh import). Centimetres, Y‑up. |
-| **glTF / GLB** | Blender, Unity (glTFast), Unreal glTF importer, web viewers | Skinned mannequin + animation, metres. Passes the Khronos glTF validator. |
-| **BVH** | Blender, MotionBuilder, Cascadeur, iClone, retargeting tools | Centimetres, ZXY channels. |
+| **FBX** (binary 7.4) | Unreal, Unity, Maya, 3ds Max, MotionBuilder, Blender | Skeleton + animation + optional skinned mannequin (needed for Unreal's Skeletal Mesh import). Centimetres, Y‑up. Two people: a rig and mannequin each (`Person1_…`, `Person2_…`). |
+| **glTF / GLB** | Blender, Unity (glTFast), Unreal glTF importer, web viewers | Skinned mannequin + animation, metres. Passes the Khronos glTF validator. Two people: a skin each, one animation. |
+| **BVH** | Blender, MotionBuilder, Cascadeur, iClone, retargeting tools | Centimetres, ZXY channels. Two people: one file each. |
 | **Video** (MP4/WebM) | Social posts, editing | The mannequin, human, cat, dog or skeleton character performing the take; dark, light or green‑screen background; portrait, square or landscape. |
 | **GIF** | Chats, quick previews | 15 fps loop. |
 
@@ -135,10 +146,11 @@ The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftS
 - Good light, plain background, fitted clothes.
 - Side-on motion is harder (one side hides the other); a three-quarter view works best.
 - Use **High** accuracy for fast or unusual moves (slower to process).
+- Two people: keep both whole in the picture and wear different colours, which helps the app tell you apart when you cross.
 
 ## How it works
 
-1. **Detect**: MediaPipe Pose Landmarker (on-device, GPU with CPU fallback) gives 33 3D body landmarks per frame.
+1. **Detect**: MediaPipe Pose Landmarker (on-device, GPU with CPU fallback) gives 33 3D body landmarks per frame (per person, with two people; `js/pose/people.js` follows each one through the video).
 2. **Solve**: landmarks → bone rotations, only for the parts in view. Torso frames come from the hips and shoulders, limbs from two-bone hinge solves with twist from hands and feet, and the head from ears and nose. Positions come from the picture and depth from foreshortening, the detector's depth and anatomy (see Depth and accuracy).
 3. **Clean up**: each landmark goes through a predictive filter before solving. A Kalman filter estimates where the point is and how fast it's moving, and a backward smoothing pass also uses the frames after it, so there's no lag. When the detector loses a point or is unsure, the filter predicts it along its own path, so gaps join up without a kink in speed. Faint detections count for less than confident ones, and a point that suddenly jumps further than a body can move in one frame is ignored as a glitch. After solving, joints are kept within a natural range, the wrist's twist stays continuous through a full turn (so hands don't flip), and any leftover one- to three-frame rotation glitches are removed. Then comes root motion: either *in place* (feet planted on the floor) or *follow movement*. Follow movement uses perspective: how big the person's whole body looks gives their distance from the camera, so walking toward or away moves the character in depth rather than up and down, and sideways travel is scaled by that distance. Jumps are counted only when the feet and the hips rise together. Finally the clean-up options are applied (level locks, foot lock).
 
@@ -151,7 +163,7 @@ The bones use Mixamo-style names (Hips, Spine, Spine1, Spine2, Neck, Head, LeftS
 web/                 the app (plain ES modules, no build step)
   js/motion/         skeleton, solver, filters, take model, prompt parser + tweaks
   js/export/         FBX, GLB, BVH, GIF, video writers + mannequin mesh
-  js/pose/           MediaPipe detector
+  js/pose/           MediaPipe detector, telling two people apart
   js/capture/        camera recording, video frame stepping
   js/ui/             screens: home, record, process, editor, export
   js/view/           3D preview, offscreen video renderer, preview character loader

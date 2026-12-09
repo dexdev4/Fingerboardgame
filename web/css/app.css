@@ -202,3 +202,7 @@ button.link { background: transparent; color: var(--link); padding: 4px 8px; fon
 /* Controls drawn over the camera picture stay white in both themes. */
 .rec-top, .rec-controls, .badge, .hint, .countdown, .rec-top button { color: #fff; }
 h1 { font-weight: 700; letter-spacing: -0.02em; }
+
+/* Two people: who the tweaks go to (editor). */
+.person-pick { margin: 2px 0 10px; }
+.person-pick .kv { margin-bottom: 4px; }

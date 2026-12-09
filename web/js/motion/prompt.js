@@ -81,6 +81,7 @@ const VOCAB = new Set(`
   between during middle halfway until till after before except excluding besides only list show which how long fast speed
   stronger weaker increase decrease intensify flip changed dont done have
   edit edits change changes walk walking run running dance dancing jump jumping wave waving punch kick throw stand standing sit
+  person persons people actor actors dancer dancers performer performers everyone everybody guy girl man woman each
 `.trim().split(/\s+/));
 
 /** Damerau–Levenshtein distance (with an early exit above `max`). */
@@ -735,6 +736,36 @@ function amountOp(prev, v, unit) {
   return next && prev.range ? withRange(next, prev.range) : next;
 }
 
+// ---- which person (takes with two people) -----------------------------------------------------
+
+/** Tweaks that change one person's pose; the others (timing, mirror) always apply to everyone. */
+export const PERSON_OPS = new Set([...["aim", "bend", "rotate", "relax", "amplify", "shift"], "turn"]);
+const WHO_WORD = "(?:person|actor|dancer|performer|character|figure)";
+const LEAD = "\\b(?:(?:make|have|let|get|tell) )?(?:(?:for|on|of|with|to|by|at) )?";
+const PERSON_RULES = [
+  [new RegExp(`${LEAD}(?:the )?${WHO_WORD} ([12])s?\\b`), (m) => +m[1] - 1],
+  [new RegExp(`${LEAD}the (first|1st|second|2nd) ${WHO_WORD}s?\\b`), (m) => (/^(first|1st)$/.test(m[1]) ? 0 : 1)],
+  [new RegExp(`${LEAD}the (?:${WHO_WORD}|guy|girl|man|woman|1) on the (left|right)s?\\b`), (m) => (m[1] === "left" ? 0 : 1)],
+  [new RegExp(`${LEAD}the (left|right) ${WHO_WORD}s?\\b`), (m) => (m[1] === "left" ? 0 : 1)],
+  [new RegExp(`${LEAD}the other ${WHO_WORD}s?\\b`), () => "other"],
+  [new RegExp(`${LEAD}(?:both (?:of them|people|persons|actors|dancers|performers|characters)|(?:the )?2 of them|them both|everyone|everybody|all of them|each of them|each ${WHO_WORD}|every ${WHO_WORD}|all people)\\b`), () => null],
+  [/^(?:(?:for|to|on) )?both(?= too$| instead$| as well$|$)/, () => null],
+];
+
+/** A person named in a clause: { who: 0 | 1 | null (everyone) | "other", rest: the clause without it }. */
+function personTarget(c) {
+  for (const [re, who] of PERSON_RULES) {
+    const m = c.match(re);
+    if (m) return { who: who(m), rest: c.replace(m[0], " ").replace(/\s+/g, " ").trim() };
+  }
+  return null;
+}
+
+/** "Person 2" / "Both" (who = null or undefined). */
+export function personName(who) {
+  return who === null || who === undefined ? "both people" : `person ${who + 1}`;
+}
+
 // ---- whole prompt ----------------------------------------------------------------------------
 
 const HELP = "You can describe changes in your own words, for example: “raise the arms 20°”, “bend the knees more”, “lean forward a bit”, " +
@@ -819,7 +850,11 @@ function removalTargets(c, edits) {
 /**
  * Parse a prompt into tweaks, in the context of the tweaks already applied.
  * @param {string} text
- * @param {{ edits?: object[], duration?: number }} [ctx]  current tweaks; the clip's length in seconds
+ * @param {{ edits?: object[], duration?: number, people?: number, person?: number|null }} [ctx]
+ *   current tweaks; the clip's length in seconds; how many people the take follows and which one
+ *   tweaks are for (null/undefined = everyone). With two people, pose tweaks get `who` (the person
+ *   named in the prompt, else the one inherited from the tweak they follow up, else ctx.person) and
+ *   out.person says who the prompt last named (the editor selects them).
  * @returns {{ ops: object[], edits: object[], editsChanged: boolean, done: string[], notes: string[],
  *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock?, blend?: {stock, parts}|null }, action: null|"undo"|"reset", unknown: string[] }}
  *   ops = new tweaks added; edits = the full tweak list after this prompt (removals and changes included).
@@ -829,22 +864,34 @@ export function parsePrompt(text, ctx = {}) {
   const edits = (ctx.edits || []).slice();
   const out = { ops: [], edits, editsChanged: false, done: [], notes: [], settings: {}, action: null, unknown: [] };
   if (!t) return out;
+  const multi = (ctx.people || 1) > 1;
+  const defaultWho = multi && Number.isInteger(ctx.person) ? ctx.person : null;
+  let clauseWho; // the person named in this prompt so far (undefined: nobody named)
   const last = () => edits[edits.length - 1] || null;
   const lastPart = () => [...edits].reverse().map(partOf).find(Boolean) || null;
+  /** Who a new tweak is for: named in the prompt > inherited (op.who) > the selected person. */
+  const assignWho = (op) => {
+    const w = !multi || !PERSON_OPS.has(op.type) ? null : clauseWho !== undefined ? clauseWho : op.who !== undefined ? op.who : defaultWho;
+    const { who: _w, ...rest } = op;
+    return w === null || w === undefined ? rest : { ...rest, who: w };
+  };
   const add = (op, srcText) => {
     const group = findGroup(srcText);
-    const tagged = { ...op, src: op.src || { text: srcText, group: group || "all", sides: sidesOf(srcText) } };
+    const tagged = assignWho({ ...op, src: op.src || { text: srcText, group: group || "all", sides: sidesOf(srcText) } });
     out.ops.push(tagged);
     edits.push(tagged);
-    out.done.push(tagged.label);
+    out.done.push(describeEdit(tagged));
     out.editsChanged = true;
   };
   const replaceAt = (i, op, verb = "Changed") => {
     const prev = edits[i];
     edits[i] = { ...op, src: op.src || prev.src };
+    // Changing a tweak keeps the person it's for (unless op names one; null = everyone).
+    if (op.who === undefined && prev.who !== undefined) edits[i].who = prev.who;
+    if (edits[i].who === null || !PERSON_OPS.has(edits[i].type)) delete edits[i].who;
     const j = out.ops.indexOf(prev);
     if (j >= 0) out.ops[j] = edits[i];
-    out.done.push(`${verb}: ${op.label}`);
+    out.done.push(`${verb}: ${describeEdit(edits[i])}`);
     out.editsChanged = true;
   };
   const replaceLast = (op, verb) => replaceAt(edits.length - 1, op, verb);
@@ -865,7 +912,7 @@ export function parsePrompt(text, ctx = {}) {
       const j = out.ops.indexOf(edits[i]);
       edits[i] = { ...next, src: edits[i].src };
       if (j >= 0) out.ops[j] = edits[i];
-      changed.push(edits[i].label);
+      changed.push(describeEdit(edits[i]));
     }
     if (!changed.length) out.notes.push(`“${prev.label}” has no amount to ${what}.`);
     else {
@@ -879,7 +926,7 @@ export function parsePrompt(text, ctx = {}) {
   /** Questions about the current state ("what have I changed?", "how long is it?"). */
   function question(c) {
     if (/^(what|which) (tweaks?|edits?|changes?)\b|^(list|show)( me)?( (all|the|my))? (tweaks?|edits?|changes?)\b|^what (have i|did (i|you)|has been) (changed?|done|do)\b|^what did you (do|change)\b|^(where am i|status|summary)$/.test(c)) {
-      out.notes.push(edits.length ? `${edits.length === 1 ? "1 tweak" : `${edits.length} tweaks`} so far: ${edits.map((e, i) => `${i + 1}. ${e.label}`).join("; ")}.` : "No tweaks yet: it's the clip as captured.");
+      out.notes.push(edits.length ? `${edits.length === 1 ? "1 tweak" : `${edits.length} tweaks`} so far: ${edits.map((e, i) => `${i + 1}. ${describeEdit(e)}`).join("; ")}.` : "No tweaks yet: it's the clip as captured.");
       return true;
     }
     if (/^how long( is (it|this|the (clip|animation|take|loop)))?( now)?$|^(what is|whats) the (length|duration)( now)?$/.test(c)) {
@@ -1010,7 +1057,7 @@ export function parsePrompt(text, ctx = {}) {
     }
     // "again", "do that again", "once more", "repeat"
     if (/^(again|once more|1 more time|do (that|it) again|repeat( (that|it))?|same again|and again)$/.test(c)) {
-      add({ ...prev }, prev.src?.text || "");
+      add({ ...prev, who: prev.who ?? null }, prev.src?.text || "");
       return true;
     }
     // "the other way", "opposite", "no, the other direction"
@@ -1037,7 +1084,7 @@ export function parsePrompt(text, ctx = {}) {
       if (r?.[0]?.op) {
         const op2 = sameAmount(r[0].op, prev);
         if (/\binstead\b/.test(c)) replaceLast({ ...op2, src: { text: text2, group: lp.group, sides } });
-        else add(op2, text2);
+        else add({ ...op2, who: prev.who ?? null }, text2);
         return true;
       }
     }
@@ -1063,7 +1110,7 @@ export function parsePrompt(text, ctx = {}) {
     const text2 = retarget(prev.src.text, g, sidesOf(rest));
     const r = parseOne(text2, ctx);
     if (!r?.length || r.some((x) => x.op?.mood)) return false;
-    for (const x of r) if (x.op) add(sameAmount(x.op, prev), text2);
+    for (const x of r) if (x.op) add({ ...sameAmount(x.op, prev), who: prev.who ?? null }, text2);
     return r.some((x) => x.op);
   }
 
@@ -1076,11 +1123,60 @@ export function parsePrompt(text, ctx = {}) {
     const word = PAIRED[lp.group] ? (lp.sides.length === 2 ? `both ${lp.group}` : `${lp.sides[0].toLowerCase()} ${PAIRED[lp.group]}`) : lp.group === "spine" ? "upper body" : lp.group;
     const text2 = /\b(it|them|those|these)\b/.test(c) ? c.replace(/\b(it|them|those|these)\b/, `the ${word}`) : `${c} the ${word}`;
     const r = parseOne(text2, ctx);
-    return r ? { r, text: text2 } : null;
+    const from = [...edits].reverse().find((e) => partOf(e));
+    return r ? { r: r.map((x) => (x.op ? { ...x, op: { ...x.op, who: from?.who ?? null } } : x)), text: text2 } : null;
+  }
+
+  /** A clause that's only a person ("person 2", "same for person 2", "both of them instead"). */
+  function personOnly(who, rest) {
+    if (!multi) return;
+    const prev = last();
+    const copy = /\b(too|also|as well|same|and|what about|how about)\b/.test(rest);
+    const move = /\b(instead|only|just)\b/.test(rest) || (who === null && /\b(too|also|as well)\b|^$/.test(rest) && prev && prev.who !== undefined);
+    if (prev && PERSON_OPS.has(prev.type) && (copy || move) && (prev.who ?? null) !== who) {
+      if (move || who === null) replaceAt(edits.length - 1, { ...prev, who }, "Now for " + personName(who));
+      else add({ ...prev, who }, prev.src?.text || "");
+      return;
+    }
+    out.notes.push(`Tweaks now go to ${personName(who)}: say what to change, e.g. “raise the arms”.`);
   }
 
   const clauses = t.split(/\s*(?:[,;!?\n]|\.(?=\s|$)|\band then\b|\bthen\b|\balso\b|\bplus\b|\bafter that\b|\bbut\b)\s*/).map((x) => x.trim()).filter(Boolean);
-  for (const clause of clauses) {
+  for (let clause of clauses) {
+    // "person 2 raise the arms", "lean forward for the first person", "both of them": who it's for.
+    const tg = personTarget(clause);
+    if (tg) {
+      const who = tg.who === "other" ? (defaultWho === 1 ? 0 : 1) : tg.who;
+      clause = tg.rest;
+      if (!multi) {
+        if (who) out.notes.push("This take follows one person, so tweaks apply to them.");
+      } else {
+        clauseWho = who;
+        out.person = who;
+      }
+      if (multi && REMOVE_VERB.test(clause)) {
+        // "remove person 2's tweaks", "delete the lean on person 1".
+        const mine = edits.map((e, i) => ((e.who ?? null) === who ? i : -1)).filter((i) => i >= 0);
+        const rm = removalTargets(clause, mine.map((i) => edits[i]));
+        const idx = rm && rm.indices.length ? rm.indices.map((k) => mine[k]) : /\b(tweaks?|edits?|changes?|everything|all)\b|^\W*\w+\W*$/.test(clause.replace(REMOVE_VERB, "").trim() || "all") ? mine : [];
+        if (!idx.length) out.notes.push(`There's no tweak for ${personName(who)} to remove.`);
+        else {
+          const removed = idx.map((i) => edits[i]);
+          for (const i of [...idx].sort((x, y) => y - x)) edits.splice(i, 1);
+          for (const r of removed) {
+            const j = out.ops.indexOf(r);
+            if (j >= 0) out.ops.splice(j, 1);
+          }
+          out.done.push(`Removed ${removed.map((r) => `“${describeEdit(r)}”`).join(", ")}`);
+          out.editsChanged = true;
+        }
+        continue;
+      }
+      if (!clause || /^((now|and|then|what about|how about|do|the|same|thing|for|with|to|too|also|as well|instead|only|just|it|that|this|again)\b\s*)*$/.test(clause)) {
+        personOnly(who, clause);
+        continue;
+      }
+    }
     if (followUp(clause)) continue;
     // "raise the arms and legs", "make it loop and mirror it": split on "and"; a part without its
     // own verb borrows the previous part's verb ("legs" → "raise legs"). If that doesn't work out,
@@ -1145,7 +1241,11 @@ export function parsePrompt(text, ctx = {}) {
       if (r.setting?.root) out.settings.root = r.setting.root;
       if (r.setting?.visibleOnly !== undefined) out.settings.visibleOnly = r.setting.visibleOnly;
       for (const k of ["levelHips", "levelShoulders", "levelHead", "footLock"]) if (r.setting?.[k] !== undefined) out.settings[k] = r.setting[k];
-      if (r.setting && "blend" in r.setting) out.settings.blend = r.setting.blend ? defaultBlend(r.setting.blend.stock) : null;
+      if (r.setting && "blend" in r.setting) {
+        out.settings.blend = r.setting.blend ? defaultBlend(r.setting.blend.stock) : null;
+        const w = clauseWho !== undefined ? clauseWho : defaultWho;
+        if (out.settings.blend && multi && w !== null && w !== undefined) out.settings.blend.who = w;
+      }
       if (r.setting?.smoothing) {
         const sm = r.setting.smoothing;
         const prev = out.settings.smoothing;
@@ -1168,7 +1268,8 @@ export function parsePrompt(text, ctx = {}) {
   return out;
 }
 
-/** Text for an edit in the list of applied tweaks. */
+/** Text for an edit in the list of applied tweaks ("Person 2: Raised the arms 20°"). */
 export function describeEdit(op) {
-  return op?.label || op?.type || "Tweak";
+  const text = op?.label || op?.type || "Tweak";
+  return Number.isInteger(op?.who) ? `Person ${op.who + 1}: ${text}` : text;
 }

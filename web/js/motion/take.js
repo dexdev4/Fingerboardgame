@@ -4,6 +4,11 @@
 //
 // Stored per frame: 33 world landmarks (x, y, z), 33 image landmarks (x, y), 33 visibilities —
 // packed into one Float32Array (NaN = no person detected in that frame) for compact saving.
+//
+// Two people: take.frames is person 1 (the one further left at the start) and take.others[0] is
+// person 2, in the same format and on the same timeline. Settings are shared (trim, smoothing,
+// movement, clean-up); a prompt tweak or blend can name one person (`who`: 0, 1) or apply to
+// everyone (no `who`; tweaks that change timing always do, so the two stay in sync).
 
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
 import { applyEdits } from "./edits.js";
@@ -17,9 +22,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   levelHips: false, levelShoulders: false, levelHead: false, footLock: true,
 });
 
-/** A new take from detection results. */
-export function createTake({ name, fps, width, height, duration, frames }) {
-  return {
+/** A new take from detection results (others: more people's frames, see above). */
+export function createTake({ name, fps, width, height, duration, frames, others }) {
+  const take = {
     id: `take-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
     name: name || "New take",
     created: Date.now(),
@@ -31,7 +36,21 @@ export function createTake({ name, fps, width, height, duration, frames }) {
     frames,
     settings: { ...DEFAULT_SETTINGS, end: frames.length, edits: [] },
   };
+  if (others?.length) take.others = others;
+  return take;
 }
+
+/** How many people the take follows (1 or 2). */
+export function peopleCount(take) {
+  return take.stock ? 1 : 1 + (take.others?.length || 0);
+}
+
+/** Person i's landmark frames (0 = person 1). */
+export function personFrames(take, i = 0) {
+  return i ? take.others?.[i - 1] || [] : take.frames;
+}
+
+const personTake = (take, i) => (i ? { ...take, frames: personFrames(take, i) } : take);
 
 /**
  * A take made from a stock animation (stock.js) instead of a video: no landmarks, the clip is
@@ -103,21 +122,65 @@ export function solveWithSettings(take) {
     const clip = { ...full, frameCount: end - start, local: full.local.slice(start, end), root: full.root.slice(start, end).map((r) => [r[0] - full.root[start][0], r[1], r[2] - full.root[start][2]]) };
     return applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []);
   }
-  const clip = solveTake(take, { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly });
-  if (s.blend?.stock) {
-    // Layered on a stock animation (settings.blend): some parts from the stock, the rest from the video.
-    const blended = blendWithStock(clip, s.blend, { root: s.root });
-    const stockRoot = (s.blend.parts || defaultBlend(s.blend.stock).parts).includes("root");
-    return applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), s.edits || []);
-  }
-  return applyEdits(applyCleanup(clip, s), s.edits || []);
+  const n = peopleCount(take);
+  const opts = { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly, place: n > 1 };
+  const raw = Array.from({ length: n }, (_, i) => solveTake(personTake(take, i), opts));
+  if (n === 1) return finishPerson(raw[0], s, 0, false);
+  // Several people: one scene, each where they stood in the camera's view. clip.people[i] is
+  // person i's clip (null if they're never seen in the trimmed range); the clip itself is the
+  // first person seen, so code that knows only one person still works.
+  placeScene(raw, s.root);
+  const people = raw.map((clip, i) => (clip.frameCount ? finishPerson(clip, s, i, true) : null));
+  const main = people.find(Boolean);
+  return main ? { ...main, people } : finishPerson(raw[0], s, 0, false);
 }
 
-/** Share of frames where a person was found (0..1). */
-export function detectionRate(take) {
+/** Blend, clean-up and the tweaks meant for person i (those without `who` apply to everyone). */
+function finishPerson(clip, s, i, multi) {
+  const edits = (s.edits || []).filter((e) => e.who === undefined || e.who === null || e.who === i);
+  const blend = s.blend?.stock && (s.blend.who === undefined || s.blend.who === null || s.blend.who === i) ? s.blend : null;
+  if (blend) {
+    // Layered on a stock animation (settings.blend): some parts from the stock, the rest from the video.
+    let blended = blendWithStock(clip, blend, { root: s.root });
+    const stockRoot = (blend.parts || defaultBlend(blend.stock).parts).includes("root");
+    if (stockRoot && multi && clip.root.length) {
+      // The stock clip starts at the origin: start it where this person stands in the scene.
+      const o = clip.root[0];
+      blended = { ...blended, root: blended.root.map((r) => [r[0] + o[0], r[1], r[2] + o[2]]) };
+    }
+    return applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), edits);
+  }
+  return applyEdits(applyCleanup(clip, s), edits);
+}
+
+/**
+ * Put several solved people in one scene (clips from solveTake with place: true, whose poses
+ * are already turned into the camera's frame, see cameraFrame in solver.js): each stands where
+ * they were in the camera's view, relative to the middle of the group (where they start when
+ * following movement, where they stand on average in place).
+ */
+export function placeScene(clips, mode = "inplace") {
+  const live = clips.filter((c) => c?.frameCount && c.place);
+  if (!live.length) return clips;
+  const mean = (a) => a.reduce((t, v) => t + v, 0) / a.length;
+  const at = (c) => (mode === "track" ? [c.place.x[0], c.place.z[0]] : [mean(c.place.x), mean(c.place.z)]);
+  const O = [mean(live.map((c) => at(c)[0])), mean(live.map((c) => at(c)[1]))];
+  for (const c of live) {
+    const [mx, mz] = at(c);
+    for (let f = 0; f < c.frameCount; f++) {
+      c.root[f] = mode === "track" ? [c.place.x[f] - O[0], c.root[f][1], c.place.z[f] - O[1]] : [mx - O[0], c.root[f][1], mz - O[1]];
+    }
+    delete c.place;
+  }
+  return clips;
+}
+
+/** Share of frames where the person (person i) was found (0..1). */
+export function detectionRate(take, i = 0) {
   if (take.stock) return 1;
-  if (!take.frames.length) return 0;
-  return take.frames.filter((f) => f.world).length / take.frames.length;
+  const frames = personFrames(take, i);
+  if (!frames.length) return 0;
+  return frames.filter((f) => f.world).length / frames.length;
 }
 
 /** "0:07.4" style duration. */

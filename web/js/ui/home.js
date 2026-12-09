@@ -54,7 +54,7 @@ export function renderHome(nav) {
       t.thumb ? h("img", { src: t.thumb, alt: "" }) : h("img", { alt: "" }),
       h("div.info", {},
         h("div.name", {}, t.name),
-        h("div.dim.small", {}, `${formatSeconds((t.frameCount || 0) / t.fps)} · ${t.fps} fps · ${fmtDate(t.created)}`)),
+        h("div.dim.small", {}, `${formatSeconds((t.frameCount || 0) / t.fps)} · ${t.people > 1 ? `${t.people} people · ` : ""}${t.fps} fps · ${fmtDate(t.created)}`)),
       h("button.icon.danger", { title: "Delete", onclick: async (e) => {
         e.stopPropagation();
         if (!confirm(`Delete "${t.name}"?`)) return;

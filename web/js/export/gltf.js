@@ -2,10 +2,12 @@
 // and the take as one animation (a rotation channel per bone + the Hips translation).
 // Opens in Blender, Unity (glTFast), Unreal (glTF importer / Interchange), three.js and most
 // web viewers. Units: metres, Y up, the character facing +Z (glTF's conventions).
+// A clip with two people (clip.people) gets a rig, skin and mannequin per person (names prefixed
+// "Person1_", "Person2_") and one animation moving both.
 
 import { BONES, OFFSETS, PARENT_INDEX, REST_POSITIONS } from "../motion/skeleton.js";
-import { buildMannequin } from "./mannequin.js";
-import { clipDuration, safeName } from "./clip.js";
+import { PERSON_COLOURS, buildMannequin } from "./mannequin.js";
+import { clipDuration, safeName, scenePeople } from "./clip.js";
 
 const FLOAT = 5126;
 const UNSIGNED_SHORT = 5123;
@@ -88,18 +90,26 @@ export function exportGLB(clip, opts = {}) {
   };
   const bin = new BinBuilder(gltf);
 
-  // Skeleton nodes (node index = bone index). Rest rotations are identity.
-  for (let b = 0; b < BONES.length; b++) {
-    const node = { name: BONES[b][0], translation: OFFSETS[b].slice() };
-    const kids = PARENT_INDEX.map((p, i) => (p === b ? i : -1)).filter((i) => i >= 0);
-    if (kids.length) node.children = kids;
-    gltf.nodes.push(node);
-  }
-  gltf.scenes[0].nodes.push(0);
+  const cast = scenePeople(clip);
+  const several = cast.length > 1;
+
+  // Skeleton nodes per person (node base + b = bone b). Rest rotations are identity.
+  const bases = cast.map(({ prefix }) => {
+    const base = gltf.nodes.length;
+    for (let b = 0; b < BONES.length; b++) {
+      const node = { name: prefix + BONES[b][0], translation: OFFSETS[b].slice() };
+      const kids = PARENT_INDEX.map((p, i) => (p === b ? base + i : -1)).filter((i) => i >= 0);
+      if (kids.length) node.children = kids;
+      gltf.nodes.push(node);
+    }
+    gltf.scenes[0].nodes.push(base);
+    return base;
+  });
 
   if (opts.mesh !== false) {
     const m = buildMannequin();
     const nv = m.positions.length / 3;
+    // Vertex data, indices and bind matrices are the same for everyone: written once, shared.
     const pos = bin.accessor(new Float32Array(m.positions), FLOAT, "VEC3", nv, { target: ARRAY_BUFFER, minmax: true });
     const nor = bin.accessor(new Float32Array(m.normals), FLOAT, "VEC3", nv, { target: ARRAY_BUFFER });
     const jointsArr = new Uint16Array(nv * 4);
@@ -112,11 +122,11 @@ export function exportGLB(clip, opts = {}) {
     const wgt = bin.accessor(weightsArr, FLOAT, "VEC4", nv, { target: ARRAY_BUFFER });
     const big = nv > 65535;
     // One primitive per material slot (shell, joints, accent), all sharing the vertex data.
-    const prims = m.groups.filter((g) => g.count).map((g) => {
+    const slots = m.groups.filter((g) => g.count).map((g) => {
       const part = m.indices.slice(g.start, g.start + g.count);
       const idx = bin.accessor(big ? new Uint32Array(part) : new Uint16Array(part), big ? UNSIGNED_INT : UNSIGNED_SHORT,
         "SCALAR", part.length, { target: ELEMENT_ARRAY_BUFFER });
-      return { attributes: { POSITION: pos, NORMAL: nor, JOINTS_0: jnt, WEIGHTS_0: wgt }, indices: idx, material: g.material };
+      return { idx, material: g.material };
     });
     // Inverse bind matrices: rest world transforms are pure translations, so the inverse
     // just translates back (column-major 4×4).
@@ -125,35 +135,45 @@ export function exportGLB(clip, opts = {}) {
       const p = REST_POSITIONS[b];
       ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1], b * 16);
     }
-    // Shell colour can be overridden (opts.color); joints and accents keep the house style.
-    gltf.materials = m.materials.map((mat, i) => ({ name: `Mannequin_${mat.name}`,
-      pbrMetallicRoughness: { baseColorFactor: [...(i === 0 && opts.color ? color : mat.color), 1], metallicFactor: mat.metalness, roughnessFactor: mat.roughness } }));
-    gltf.meshes = [{ name: "Mannequin", primitives: prims }];
-    gltf.skins = [{ name: "Armature", joints: BONES.map((_, b) => b), skeleton: 0,
-      inverseBindMatrices: bin.accessor(ibm, FLOAT, "MAT4", BONES.length) }];
-    gltf.nodes.push({ name: "Mannequin", mesh: 0, skin: 0 });
-    gltf.scenes[0].nodes.push(gltf.nodes.length - 1);
+    const ibmAcc = bin.accessor(ibm, FLOAT, "MAT4", BONES.length);
+    gltf.materials = [];
+    gltf.meshes = [];
+    gltf.skins = [];
+    cast.forEach(({ prefix, index }, p) => {
+      // Shell colour can be overridden (opts.color); joints and accents keep the house style.
+      // With two people, person 2 is the dark mannequin.
+      const tint = several ? PERSON_COLOURS[index] : null;
+      const mat0 = gltf.materials.length;
+      gltf.materials.push(...m.materials.map((mat, i) => ({ name: `${prefix}Mannequin_${mat.name}`,
+        pbrMetallicRoughness: { baseColorFactor: [...(i === 0 && opts.color ? color : (i === 0 ? tint?.shell : i === 1 ? tint?.joints : null) || mat.color), 1], metallicFactor: mat.metalness, roughnessFactor: mat.roughness } })));
+      gltf.meshes.push({ name: `${prefix}Mannequin`, primitives: slots.map((sl) => ({ attributes: { POSITION: pos, NORMAL: nor, JOINTS_0: jnt, WEIGHTS_0: wgt }, indices: sl.idx, material: mat0 + sl.material })) });
+      gltf.skins.push({ name: `${prefix}Armature`, joints: BONES.map((_, b) => bases[p] + b), skeleton: bases[p], inverseBindMatrices: ibmAcc });
+      gltf.nodes.push({ name: `${prefix}Mannequin`, mesh: gltf.meshes.length - 1, skin: gltf.skins.length - 1 });
+      gltf.scenes[0].nodes.push(gltf.nodes.length - 1);
+    });
   }
 
-  if (clip.frameCount > 0) {
-    const n = clip.frameCount;
+  const n = Math.min(...cast.map((c) => c.clip.frameCount));
+  if (n > 0) {
     const times = new Float32Array(n);
     for (let f = 0; f < n; f++) times[f] = f / clip.fps;
     const input = bin.accessor(times, FLOAT, "SCALAR", n, { minmax: true });
     const samplers = [];
     const channels = [];
-    for (let b = 0; b < BONES.length; b++) {
-      const rot = new Float32Array(n * 4);
-      for (let f = 0; f < n; f++) rot.set(clip.local[f][b], f * 4);
-      samplers.push({ input, output: bin.accessor(rot, FLOAT, "VEC4", n), interpolation: "LINEAR" });
-      channels.push({ sampler: samplers.length - 1, target: { node: b, path: "rotation" } });
-    }
-    const tr = new Float32Array(n * 3);
-    for (let f = 0; f < n; f++) tr.set(clip.root[f], f * 3);
-    samplers.push({ input, output: bin.accessor(tr, FLOAT, "VEC3", n), interpolation: "LINEAR" });
-    channels.push({ sampler: samplers.length - 1, target: { node: 0, path: "translation" } });
+    cast.forEach(({ clip: c }, p) => {
+      for (let b = 0; b < BONES.length; b++) {
+        const rot = new Float32Array(n * 4);
+        for (let f = 0; f < n; f++) rot.set(c.local[f][b], f * 4);
+        samplers.push({ input, output: bin.accessor(rot, FLOAT, "VEC4", n), interpolation: "LINEAR" });
+        channels.push({ sampler: samplers.length - 1, target: { node: bases[p] + b, path: "rotation" } });
+      }
+      const tr = new Float32Array(n * 3);
+      for (let f = 0; f < n; f++) tr.set(c.root[f], f * 3);
+      samplers.push({ input, output: bin.accessor(tr, FLOAT, "VEC3", n), interpolation: "LINEAR" });
+      channels.push({ sampler: samplers.length - 1, target: { node: bases[p], path: "translation" } });
+    });
     gltf.animations = [{ name, samplers, channels }];
-    gltf.extras = { durationSeconds: clipDuration(clip), fps: clip.fps };
+    gltf.extras = { durationSeconds: clipDuration({ ...clip, frameCount: n }), fps: clip.fps };
   }
 
   const binBytes = bin.bytes();

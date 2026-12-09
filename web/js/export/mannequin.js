@@ -16,6 +16,12 @@ export const MANNEQUIN_MATERIALS = [
 ];
 const SHELL = 0, JOINT = 1, ACCENT = 2;
 
+/**
+ * Colours per person when a take has several people (null = the house colours): person 2 is a
+ * dark mannequin with light joints, so the two are easy to tell apart in the app and in exports.
+ */
+export const PERSON_COLOURS = [null, { shell: [0.25, 0.27, 0.3], joints: [0.8, 0.82, 0.85] }];
+
 const SEG = 24; // points around each ring
 
 /** Points of a superellipse ring: centre c, axes u (half-width rw) and v (half-depth rd). */
