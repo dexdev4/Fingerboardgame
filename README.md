@@ -4,11 +4,15 @@ Turn a phone video of a person into a 3D animation you can use in **Unreal Engin
 
 Record with the camera (or import a video), and the app finds the body in every frame and solves a 22‑bone humanoid skeleton. You can then trim, smooth and preview the take in 3D and export it. Everything runs **on the device**: no uploads and no account.
 
+In the editor, the source video plays in the corner of the 3D preview with the tracked skeleton drawn on top. Tap it to hide it; the **▶ Video** button in the same corner brings it back. The app remembers your choice on that device.
+
 ## Only what the camera sees
 
 A body part is animated only while it's in the picture. If your legs are out of frame, the legs stay standing straight instead of following the detector's guess. (A limb that's in the picture but hidden behind the body, like the far arm side-on or a kneeling shin seen from the front, still follows the detector, which guesses those well.) The same goes for arms, hands, feet and the head (when you face away). In an upper-body shot, the torso keeps its facing but stays upright.
 
 A part that leaves the picture eases into a relaxed neutral pose (legs straight, arms at the sides, head level) and eases back when it returns. Brief dropouts under 0.4 s are bridged. The editor's **Body in view** section lists what was in view and what wasn't. **Guess them** switches back to the detector's guesses, as does typing "guess the hidden parts".
+
+Guessed legs are better than the raw guess. With the feet out of the picture, as in a close-up or with the phone at chest height, the detector tends to sweep the shins 20–30° backward or forward. In reality a shin mostly hangs roughly straight down (standing, walking, squatting), so a shin the camera can't see is pulled toward that, more the further outside the picture the ankle is. The knee keeps the detector's guess. So does a shin the detector sees as nearly horizontal, as when kneeling or sitting. Within half a second of the ankle being seen, the bridge from what was really seen takes over. In the benchmark's close-up shots (legs out of the picture), this cut the hidden ankles' error from 21 cm to 17 cm.
 
 ## Depth and accuracy
 
@@ -19,8 +23,10 @@ A single camera sees the world flat, so the hard part of phone mocap is depth: i
 - **Anatomy settles what geometry can't.** A knee never bends backward, so a knee the detector puts behind the leg is put in front. A limb that looks straight and as long as its bones can't be bent, so the bends the detector likes to invent on straight arms and legs are removed.
 - **Lost tracking is caught.** Now and then the detector latches onto the body upside down, especially side-on. It now gets a second, fresh look at that frame, and anything that still flips the body for a moment is dropped and bridged.
 - **Walking toward or away** from the camera reads the distance from the whole body's size in the picture, not only the legs (which change size as they bend), so the path is steadier and closer to the real one.
+- **Left/right mix-ups are fixed.** When you face away, the detector sometimes reads you as facing the camera for a few frames, with your left and right swapped, so your arms trade places. In the picture, that makes the shoulders and hips jump across each other from one frame to the next, which a real turn never does. The app finds those frames by following the torso through the clip and puts them back the right way round. Side-on, where the two sides overlap and nothing can tell them apart, the detector's labels are kept. In the benchmark's facing-away wave, the joint error fell from 22.9 cm to 12.7 cm.
+- **Steadier hands and feet.** Hands and feet are turned by a few landmarks only centimetres apart, so a little detector noise becomes a lot of rotation: hands used to flicker even when they were still. Their rotations, and the forearms' twist, now get an extra smoothing pass after solving. This never moves a joint, so the body's motion is unchanged. In the benchmark, hand rotation jitter fell by about 70% and feet jitter by about 20%, with no loss of accuracy.
 
-These were measured with `npm run bench`, which films the human character doing 14 stock moves from 4 angles, runs the real detector on the frames and compares the result with the motion it started from. Mean joint error fell from 10.9 cm to 8.8 cm, mostly from catching lost tracking, from following limbs hidden behind the body, and from the picture-based positions. Limb directions improved from 20.4° to 17.5° mean error; elbow and knee angles from 20.6° to 17.9°. In a walking test, depth travel error fell from 13.8 cm to 5.5 cm. These are rendered people, not real footage, so they show the direction of the change rather than a real-world score.
+These were measured with `npm run bench`, which films the human character doing 14 stock moves from 4 angles, runs the real detector on the frames and compares the result with the motion it started from. It also films 10 moves close up with the legs out of the picture, and it reports jitter as well as error. Mean joint error fell from 10.9 cm to 8.65 cm, mostly from catching lost tracking, from following limbs hidden behind the body, and from the picture-based positions. Limb directions improved from 20.4° to 17.5° mean error; elbow and knee angles from 20.6° to 17.9°. In a walking test, depth travel error fell from 13.8 cm to 5.5 cm. These are rendered people, not real footage, so they show the direction of the change rather than a real-world score.
 
 ## Two people at once
 

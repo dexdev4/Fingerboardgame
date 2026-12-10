@@ -220,6 +220,67 @@ export function despikeRotations(local, maxSpan = 3) {
   return fixed;
 }
 
+/**
+ * Hands and feet are turned by a few small landmarks (knuckles, heel, toes) a few centimetres
+ * apart, so a little noise in them is a lot of rotation: the hands especially flicker even when
+ * the positions are smooth. After solving, their rotations (relative to the forearm or shin) are
+ * smoothed once more, slightly more strongly than the landmarks, and so is the forearms' twist
+ * about their own axis (it comes from the hands; the hands keep their world rotation). None of
+ * this moves a joint, so the body's motion is unchanged. Measured in tools/accuracy_bench.mjs
+ * (rotation jitter of the hands drops about 3×, the feet's about 20%, with no loss of accuracy).
+ */
+export function smoothEnds(local, fps, smoothing) {
+  if (local.length < 3) return;
+  const B = BONE_INDEX;
+  const amount = Math.min(1, smoothing + 0.1);
+  // Forearm twist: one angle per frame, unwrapped, smoothed; the hand takes back the change.
+  for (const side of ["Left", "Right"]) {
+    const axis = [side === "Left" ? 1 : -1, 0, 0];
+    const fa = B[`${side}ForeArm`], hand = B[`${side}Hand`];
+    let prev = null;
+    const ang = local.map((q) => {
+      const tw = qtwist(q[fa], axis);
+      let th = 2 * Math.atan2(dot([tw[0], tw[1], tw[2]], axis), tw[3]);
+      th = Math.atan2(Math.sin(th), Math.cos(th));
+      if (prev !== null) th += 2 * Math.PI * Math.round((prev - th) / (2 * Math.PI));
+      prev = th;
+      return [th, 0, 0];
+    });
+    const sm = predictTrack(ang, fps, smoothing, { sigma: 0.05 }).track;
+    local.forEach((q, f) => {
+      const fix = qfromAxisAngle(axis, sm[f][0] - ang[f][0]);
+      q[fa] = qnormalize(qmul(q[fa], fix));
+      q[hand] = qnormalize(qmul(qconj(fix), q[hand]));
+      if (q.forearmTwist?.[side]) q.forearmTwist[side] = qmul(q.forearmTwist[side], fix); // the forearm's share (applyVisibility)
+    });
+  }
+  // Hands and feet: their local rotations as rotation vectors (relative to the first frame; past
+  // 180° the vector is continued the long way round, so it never jumps).
+  for (const b of [B.LeftHand, B.RightHand, B.LeftFoot, B.RightFoot, B.LeftToeBase, B.RightToeBase]) {
+    const ref = local[0][b];
+    let prev = [0, 0, 0];
+    const rv = local.map((q) => {
+      let r = qmul(qconj(ref), q[b]);
+      if (r[3] < 0) r = r.map((v) => -v);
+      const s = Math.hypot(r[0], r[1], r[2]);
+      const a = 2 * Math.atan2(s, r[3]);
+      let v = s < 1e-9 ? [0, 0, 0] : [(r[0] / s) * a, (r[1] / s) * a, (r[2] / s) * a];
+      if (s > 1e-9) {
+        const alt = scale(v, 1 - (2 * Math.PI) / a); // the same rotation, the other way round
+        if (length(sub(alt, prev)) < length(sub(v, prev))) v = alt;
+      }
+      prev = v;
+      return v;
+    });
+    const sm = predictTrack(rv, fps, amount, { sigma: 0.02 }).track;
+    local.forEach((q, f) => {
+      const v = sm[f];
+      const a = Math.hypot(v[0], v[1], v[2]);
+      q[b] = qnormalize(qmul(ref, a < 1e-9 ? [0, 0, 0, 1] : qfromAxisAngle([v[0] / a, v[1] / a, v[2] / a], a)));
+    });
+  }
+}
+
 /** Height of the lowest point of the soles above the hips' level, from an FK pose (m). */
 export function lowestSole(fk) {
   const pts = [];
@@ -351,6 +412,7 @@ export function solveTake(take, opts = {}) {
   }
   const detected = frames.filter((f) => f.world).length;
   if (detected === 0) return { fps: take.fps, frameCount: 0, local: [], root: [], stats: { detected: 0 } };
+  if (opts.shinPrior !== false) guessHiddenShins(frames, tracks, take.fps);
 
   // 2. Solve every frame; keep quaternions in a consistent hemisphere frame to frame.
   const local = [];
@@ -376,6 +438,7 @@ export function solveTake(take, opts = {}) {
 
   // Rotation glitches the position filter can't see (e.g. a hand flipping for a frame).
   const despiked = opts.predictor !== false ? despikeRotations(local) : 0;
+  if (opts.predictor !== false && opts.smoothEnds !== false) smoothEnds(local, take.fps, smoothing);
 
   // 3. Parts out of view hold a neutral pose (blended in and out over a few frames).
   const parts = partVisibility(frames, take.fps);
@@ -475,9 +538,65 @@ export function solveTake(take, opts = {}) {
   }
 
   const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
-  const clip = { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length } };
+  const swapped = prep.swaps.filter((i) => i >= start && i < end).length;
+  const clip = { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length, swapped } };
   if (place) clip.place = place;
   return clip;
+}
+
+/** How far a guessed shin outside the picture is turned toward hanging straight down (0..1). */
+export const SHIN_PRIOR = 0.8;
+
+/**
+ * Guessing shins the camera can't see. With the feet out of the picture (a close-up, a phone held
+ * at chest height) the detector's guess for the ankles is poor: it typically sweeps the shins 20–30°
+ * backward or forward. A shin mostly hangs roughly straight down (standing, walking, squatting), so
+ * an ankle outside the picture is pulled toward "below the knee", by how far outside it is. The
+ * knee keeps the detector's guess (it's usually near the picture's edge, and fairly good), and so
+ * does a shin the detector sees as near horizontal (kneeling, sitting): that guess is deliberate.
+ * Within half a second of a frame where the ankle is in the picture the filter's bridge (from what
+ * was really seen) is better than this, so the pull fades in over that time.
+ * Measured on the close-up set of tools/accuracy_bench.mjs. Modifies the rig-space tracks in place.
+ */
+function guessHiddenShins(frames, tracks, fps) {
+  const down = [0, -1, 0];
+  const outside = (f, k) => {
+    const p = frames[f].image?.[k];
+    return p ? smoothstep(-0.02, 0.08, Math.max(p[1] - 1, -p[1], p[0] - 1, -p[0])) : 0;
+  };
+  const r = Math.max(1, Math.round(0.1 * fps));
+  const ease = (xs) => xs.map((_, i) => {
+    let sum = 0, cnt = 0;
+    for (let k = Math.max(0, i - r); k <= Math.min(xs.length - 1, i + r); k++, cnt++) sum += xs[k];
+    return sum / cnt;
+  });
+  const n = frames.length;
+  for (const s of ["LEFT", "RIGHT"]) {
+    const [knee, ank, heel, toe] = ["KNEE", "ANKLE", "HEEL", "FOOT_INDEX"].map((n) => LM[`${s}_${n}`]);
+    const raw = frames.map((_, f) => outside(f, ank));
+    // Frames since (or until) the ankle was last in the picture.
+    const away = new Array(n).fill(Infinity);
+    for (let f = 0, last = -Infinity; f < n; f++) {
+      if (landmarkSeen(frames[f], ank)) last = f;
+      away[f] = f - last;
+    }
+    for (let f = n - 1, next = Infinity; f >= 0; f--) {
+      if (landmarkSeen(frames[f], ank)) next = f;
+      away[f] = Math.min(away[f], next - f);
+    }
+    const out = ease(raw.map((o, f) => o * smoothstep(0.1 * fps, 0.5 * fps, away[f])));
+    for (let f = 0; f < frames.length; f++) {
+      const K = tracks[knee][f], A = tracks[ank][f];
+      if (!K || !A || out[f] <= 0) continue;
+      const dir = normalize(sub(A, K));
+      const w = SHIN_PRIOR * out[f] * (1 - smoothstep(45 * DEGREE, 80 * DEGREE, angle(dir, down)));
+      if (w <= 0) continue;
+      const moved = add(K, scale(normalize(add(scale(dir, 1 - w), scale(down, w))), length(sub(A, K))));
+      const t = sub(moved, A);
+      tracks[ank][f] = moved;
+      for (const k of [heel, toe]) if (tracks[k][f]) tracks[k][f] = add(tracks[k][f], t);
+    }
+  }
 }
 
 const PREPARED = new WeakMap(); // take.frames → Map(options key → prepared frames)
@@ -490,7 +609,7 @@ const PREPARED = new WeakMap(); // take.frames → Map(options key → prepared 
  * the camera's frame (cameraFrame), so everyone's facing agrees with where they stand.
  */
 function prepareTake(take, opts) {
-  const key = JSON.stringify([opts.rejectFlips !== false, opts.predictor !== false && opts.depth !== false, opts.straighten !== false, opts.depthTune || null, !!opts.place]);
+  const key = JSON.stringify([opts.rejectFlips !== false, opts.fixSwaps !== false, opts.predictor !== false && opts.depth !== false, opts.straighten !== false, opts.depthTune || null, !!opts.place]);
   let byKey = PREPARED.get(take.frames);
   if (!byKey) PREPARED.set(take.frames, (byKey = new Map()));
   if (byKey.has(key)) return byKey.get(key);
@@ -498,11 +617,16 @@ function prepareTake(take, opts) {
   const source = opts.place ? cameraFrame(take.frames, aspect) : take.frames;
   const flips = opts.rejectFlips === false ? [] : flippedFrames(source, aspect);
   const bad = new Set(flips);
-  const frames = flips.length ? source.map((f, i) => (bad.has(i) ? { world: null, image: null, vis: null } : f)) : source;
+  let frames = flips.length ? source.map((f, i) => (bad.has(i) ? { world: null, image: null, vis: null } : f)) : source;
+  const swaps = opts.fixSwaps === false ? [] : swappedFrames(frames, aspect);
+  if (swaps.length) {
+    const sw = new Set(swaps);
+    frames = frames.map((f, i) => (sw.has(i) ? swapSides(f) : f));
+  }
   const lifted = opts.predictor !== false && opts.depth !== false
     ? liftDepth(frames, aspect, { fps: take.fps, conf: landmarkConfidence, tune: { straighten: opts.straighten !== false, ...opts.depthTune } })
     : null;
-  const out = { frames, flips, lifted };
+  const out = { frames, flips, swaps, lifted };
   byKey.set(key, out);
   return out;
 }
@@ -524,6 +648,79 @@ export function cameraFrame(frames, aspect) {
     // MediaPipe coordinates (x right, y down, z away): a turn about y.
     return { ...f, world: f.world.map(([x, y, z]) => [x * c - z * s, y, x * s + z * c]) };
   });
+}
+
+/** Each landmark's mirror partner (left ↔ right); centre landmarks map to themselves. */
+export const MIRROR = Array.from({ length: LANDMARK_COUNT }, (_, k) => {
+  if (k === 0) return 0;
+  if (k <= 10) return k <= 6 ? (k <= 3 ? k + 3 : k - 3) : k % 2 ? k + 1 : k - 1; // eyes 1-3 ↔ 4-6, ears, mouth
+  return k % 2 ? k + 1 : k - 1;
+});
+
+/**
+ * The detector's mirror mistake, with left and right exchanged: it saw a person facing away as
+ * facing the camera (the picture looks the same; only the depth is reflected). Swapping the
+ * names back and reflecting the depth gives the body seen from behind.
+ */
+export function swapSides(frame) {
+  if (!frame.world) return frame;
+  const out = { ...frame, world: MIRROR.map((m) => [frame.world[m][0], frame.world[m][1], -frame.world[m][2]]) };
+  if (frame.image) out.image = MIRROR.map((m) => frame.image[m].slice());
+  if (frame.vis) out.vis = MIRROR.map((m) => frame.vis[m]);
+  return out;
+}
+
+/**
+ * Frames where the detector has exchanged the person's left and right: a person facing away is
+ * read as facing the camera for a while (or the other way round), so in the picture the shoulders
+ * and hips suddenly swap places. A two-state search over the clip (names as given, or exchanged)
+ * picks the labelling that moves the torso least from frame to frame. Each exchanged frame costs a
+ * little, so the detector's own labelling wins whenever motion can't tell (side-on, both sides
+ * overlap), and so does each change of labelling, so the detector's half-way frames during a
+ * mix-up don't make it flicker. Limbs don't count: they cross over each other all the time (a
+ * stride seen side-on). A real turn is continuous and never triggers it.
+ * Returns the frame indices to swap.
+ */
+export function swappedFrames(frames, aspect) {
+  const PAIRS = [[LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER], [LM.LEFT_HIP, LM.RIGHT_HIP]];
+  const img = (f, k) => [f.image[k][0] * aspect, f.image[k][1]];
+  const torso = (f) => {
+    const sh = mid(img(f, LM.LEFT_SHOULDER), img(f, LM.RIGHT_SHOULDER));
+    const hp = mid(img(f, LM.LEFT_HIP), img(f, LM.RIGHT_HIP));
+    return Math.max(0.02, Math.hypot(sh[0] - hp[0], sh[1] - hp[1]));
+  };
+  const det = [];
+  frames.forEach((f, i) => f.world && f.image && PAIRS.flat().every((k) => landmarkConfidence(f, k) > 0.5) && det.push(i));
+  if (det.length < 3) return [];
+  // Cost of going from frame a to frame b keeping the names (same) or exchanging them (cross).
+  const step = (a, b) => {
+    const s2 = ((torso(a) + torso(b)) / 2) ** 2;
+    let same = 0, cross = 0;
+    for (const [l, r] of PAIRS) {
+      const d = (p, q) => ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) / s2;
+      same += d(img(a, l), img(b, l)) + d(img(a, r), img(b, r));
+      cross += d(img(a, l), img(b, r)) + d(img(a, r), img(b, l));
+    }
+    return [same, cross];
+  };
+  const SWAPPED = 0.01; // per exchanged frame
+  const CHANGE = 0.15;  // per change of labelling
+  let cost = [0, SWAPPED];
+  const back = [];
+  for (let t = 1; t < det.length; t++) {
+    const [same, cross] = step(frames[det[t - 1]], frames[det[t]]);
+    const to0 = [cost[0] + same, cost[1] + cross + CHANGE]; // reach "as given" from as given / exchanged
+    const to1 = [cost[0] + cross + CHANGE, cost[1] + same];
+    back.push([to0[0] <= to0[1] ? 0 : 1, to1[0] <= to1[1] ? 0 : 1]);
+    cost = [Math.min(...to0), Math.min(...to1) + SWAPPED];
+  }
+  let state = cost[0] <= cost[1] ? 0 : 1;
+  const out = [];
+  for (let t = det.length - 1; t >= 0; t--) {
+    if (state) out.push(det[t]);
+    if (t > 0) state = back[t - 1][state];
+  }
+  return out.reverse();
 }
 
 /**

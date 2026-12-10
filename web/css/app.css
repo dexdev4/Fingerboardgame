@@ -109,6 +109,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 30px; }
 .avatar-pick .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .pip video, .pip canvas { width: 100%; display: block; }
 .pip canvas { position: absolute; inset: 0; height: 100%; }
+.pip { cursor: pointer; }
+.pip-x { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; background: rgba(0,0,0,0.55); color: #fff; font-size: 11px; line-height: 20px; text-align: center; pointer-events: none; }
+.pip-show { position: absolute; right: 10px; top: 10px; background: var(--scrim); backdrop-filter: blur(4px); font-size: 12px; padding: 5px 11px; }
+.pip[hidden], .pip-show[hidden] { display: none; }
 .badge { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,0.55); padding: 4px 10px; border-radius: 99px; font-size: 13px; }
 
 /* Recording */

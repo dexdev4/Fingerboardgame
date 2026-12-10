@@ -73,7 +73,14 @@ test("legs out of frame stay neutral; the visible arm still animates", () => {
     }
   }
   const guessed = solveTake(t, { smoothing: 0.2, visibleOnly: false });
-  assert.ok(kneeAngle(guessed, 20) > 45, `with "guess" the hidden knees follow MediaPipe's guess (${kneeAngle(guessed, 20).toFixed(0)}°)`);
+  const exact = solveTake(t, { smoothing: 0.2, visibleOnly: false, shinPrior: false });
+  assert.ok(kneeAngle(exact, 20) > 45, `with "guess" the hidden knees follow MediaPipe's guess (${kneeAngle(exact, 20).toFixed(0)}°)`);
+  // By default a shin out of the picture is pulled toward hanging down (the detector's real guesses
+  // sweep it back or forward), but the guessed bend still shows, and the thigh follows the guess.
+  assert.ok(kneeAngle(guessed, 20) > 25 && kneeAngle(guessed, 20) < kneeAngle(exact, 20) - 10, `the guessed shin hangs closer to vertical (${kneeAngle(guessed, 20).toFixed(0)}°)`);
+  const knee = (c) => forwardKinematics(c.local[20], [0, 0, 0]).pos[B.LeftLeg];
+  const d = Math.hypot(...knee(guessed).map((v, i) => v - knee(exact)[i]));
+  assert.ok(d < 0.01, `the thigh keeps the guess (knee moved ${(100 * d).toFixed(1)} cm)`);
   const arm = clip.local.map((q) => q[B.LeftArm]);
   assert.ok(Math.max(...arm.map((q) => qangle(q, arm[0]))) > 20 * DEG, "the arm waves");
   arm.forEach((q, f) => assert.ok(qangle(q, guessed.local[f][B.LeftArm]) < 1e-6, "visible parts are untouched"));

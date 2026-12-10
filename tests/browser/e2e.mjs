@@ -212,7 +212,12 @@ async function main() {
   expect(/Leans forward 20°/.test(await page.locator(".tweaks").textContent()), "an earlier tweak can be changed by name");
 
   console.log("\n== preview characters ==");
-  await page.locator(".pip").evaluate((el) => el.remove()).catch(() => {});
+  // Tapping the source video hides it; the "Video" button brings it back (and it's remembered).
+  await page.locator(".pip").click();
+  expect(!(await page.locator(".pip").isVisible()) && await page.getByRole("button", { name: "Show the video" }).isVisible(), "tapping the video hides it and shows a Video button");
+  await page.getByRole("button", { name: "Show the video" }).click();
+  expect(await page.locator(".pip").isVisible() && !(await page.getByRole("button", { name: "Show the video" }).isVisible()), "the Video button brings the video back");
+  await page.locator(".pip").click(); // hidden for the character screenshots below
   await setPlay(page, false);
   const looks = {};
   for (const name of ["Human", "Cat", "Dog", "Skeleton", "Mannequin"]) {
@@ -220,7 +225,7 @@ async function main() {
     await page.locator(".avatar-pick button", { hasText: name }).click();
     await page.locator(`.viewer canvas[data-avatar="${name.toLowerCase()}"]`).waitFor({ timeout: 30000 });
     await page.waitForTimeout(300);
-    looks[name] = await page.locator(".viewer canvas").screenshot();
+    looks[name] = await page.locator(".viewer canvas[data-engine]").screenshot();
     console.log(`  ${name}: switched in ${Date.now() - t0} ms`);
     await shot(page, `avatar_${name.toLowerCase()}`);
   }
@@ -351,6 +356,7 @@ async function main() {
   expect(Math.abs(d2.solved[0].upperL - d1.solved[0].upperL) < 2 && Math.abs(d2.solved[1].upperL - d1.solved[1].upperL - 30) < 4,
     `only person 2's arms go up (upper arm: person 1 ${d1.solved[0].upperL.toFixed(0)}° → ${d2.solved[0].upperL.toFixed(0)}°, person 2 ${d1.solved[1].upperL.toFixed(0)}° → ${d2.solved[1].upperL.toFixed(0)}°)`);
   await setPlay(page, false);
+  if (await page.getByRole("button", { name: "Show the video" }).isVisible()) await page.getByRole("button", { name: "Show the video" }).click();
   await page.locator(".avatar-pick button", { hasText: "Mannequin" }).click();
   await page.locator('.viewer canvas[data-avatar="mannequin"]').waitFor({ timeout: 30000 });
   await page.waitForTimeout(500);

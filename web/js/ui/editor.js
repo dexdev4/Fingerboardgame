@@ -32,6 +32,7 @@ export function renderEditor(nav, { id }) {
   let saveTimer = 0;
   let pipVideo = null;
   let pipCanvas = null;
+  let pipBox = null; // the source video beside the 3D view; tap to hide, the "Video" button brings it back
   let people = 1;     // how many people the take follows
   let person = null;  // who tweaks go to: 0, 1, or null for everyone
 
@@ -76,7 +77,7 @@ export function renderEditor(nav, { id }) {
     viewer.setFrame(f);
     scrub.value = f;
     time.textContent = `${formatSeconds(f / clip.fps)} / ${formatSeconds((clip.frameCount - 1) / clip.fps)}`;
-    if (pipVideo && pipVideo.readyState >= 1) {
+    if (pipVideo && pipVideo.readyState >= 1 && !pipBox.hidden) {
       const src = Math.min(take.frames.length - 1, take.settings.start + Math.round(clip.source?.[f] ?? f));
       const t = src / take.fps;
       if (!playing || Math.abs(pipVideo.currentTime - t) > 0.25) pipVideo.currentTime = Math.min(t, pipVideo.duration || t);
@@ -437,7 +438,17 @@ export function renderEditor(nav, { id }) {
     if (t.video) {
       pipVideo = h("video", { muted: true, playsInline: true, src: URL.createObjectURL(t.video) });
       pipCanvas = h("canvas");
-      viewerBox.append(h("div.pip", { onclick: (e) => e.currentTarget.remove() }, pipVideo, pipCanvas));
+      pipBox = h("div.pip", { role: "button", "aria-label": "Hide the video", title: "Tap to hide the video", onclick: () => showPip(false) },
+        pipVideo, pipCanvas, h("span.pip-x", { "aria-hidden": "true" }, "✕"));
+      const pipButton = h("button.chip.pip-show", { type: "button", "aria-label": "Show the video", onclick: () => showPip(true) }, "▶ Video");
+      const showPip = (on) => {
+        pipBox.hidden = !on;
+        pipButton.hidden = on;
+        setPref("pip", on ? "shown" : "hidden"); // remembered on this device
+        if (on) showFrame();
+      };
+      viewerBox.append(pipBox, pipButton);
+      showPip(getPref("pip", "shown") !== "hidden");
     }
     resolve(false);
     buildPanel();
