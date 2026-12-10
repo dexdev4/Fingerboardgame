@@ -1,0 +1,23 @@
+{
+  "name": "pocketmocap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turn a video of a person moving into an animation: FBX, GLB and BVH for Unreal, Unity and Blender, plus video and GIF for content creation. On-device pose detection.",
+  "type": "module",
+  "scripts": {
+    "vendor": "node tools/vendor.mjs",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:blender": "python3 tests/blender/validate_exports.py",
+    "test:browser": "node tests/browser/e2e.mjs",
+    "bench": "node tools/accuracy_bench.mjs",
+    "serve": "node tools/serve.mjs",
+    "apk": "bash android/build.sh"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}
