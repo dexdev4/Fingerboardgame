@@ -335,6 +335,16 @@ test("parser turns level and foot lock requests into clean-up settings", () => {
   assert.deepEqual(parsePrompt("tilt the head left").settings, {});
 });
 
+test("parser switches human joint limits on and off", () => {
+  const set = (t) => parsePrompt(t).settings;
+  for (const t of ["make the joints human like", "keep the joints realistic", "no impossible poses", "stop the knees bending backwards",
+    "the elbows bend the wrong way", "realistic jionts please", "only humanly possible poses"]) assert.deepEqual(set(t), { humanLimits: true }, t);
+  for (const t of ["turn off the joint limits", "allow impossible poses", "let the joints bend freely", "rubber limbs"]) assert.deepEqual(set(t), { humanLimits: false }, t);
+  // Bending tweaks stay tweaks ("bending" isn't read as "blending").
+  assert.match(parsePrompt("bend the knees more").ops[0].label, /Bent both knees/);
+  assert.equal(parsePrompt("stop bending the knees").settings.blend, undefined);
+});
+
 test("parser blends captures with stock animations from plain words", () => {
   const blend = (t) => parsePrompt(t).settings.blend;
   assert.equal(blend("make it sitting").stock, "sitChair");

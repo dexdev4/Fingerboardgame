@@ -18,7 +18,10 @@ const LOCKS = {
   levelShoulders: ["Level shoulders", "Shoulder line stays horizontal"],
   levelHead: ["Level head", "No sideways head tilt"],
   footLock: ["Lock feet", "Planted feet don't slide"],
+  humanLimits: ["Human joint limits", "No knee or elbow bending backward, no impossible twists"],
 };
+/** Clean-up switches that are on unless turned off. */
+const ON_BY_DEFAULT = new Set(["footLock", "humanLimits"]);
 
 export function renderEditor(nav, { id }) {
   let take = null;
@@ -304,7 +307,7 @@ export function renderEditor(nav, { id }) {
         : "The character stays on the spot with its feet on the floor (best for loops and game moves)."),
       h("h2", {}, "Clean-up"),
       ...Object.entries(LOCKS).filter(([k]) => !(stock && k === "footLock")).map(([k, [label, hint]]) => {
-        const on = k === "footLock" ? s.footLock !== false : !!s[k];
+        const on = ON_BY_DEFAULT.has(k) ? s[k] !== false : !!s[k];
         const disabled = k === "footLock" && s.root !== "track";
         return h(`label.switch${disabled ? ".disabled" : ""}`, { title: hint },
           h("span", {}, h("b", {}, label), h("small.dim", {}, disabled ? "Used with Follow movement" : hint)),

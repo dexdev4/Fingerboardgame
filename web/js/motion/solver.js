@@ -25,6 +25,7 @@ import {
 } from "./math.js";
 import { fillGaps, predictTrack, smoothTrack } from "./filters.js";
 import { liftDepth } from "./depth.js";
+import { limitFrames } from "./limits.js";
 import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, REST_POSITIONS, endSitePosition, forwardKinematics } from "./skeleton.js";
 
 /** MediaPipe pose landmark indices. */
@@ -444,6 +445,11 @@ export function solveTake(take, opts = {}) {
   const parts = partVisibility(frames, take.fps);
   if (opts.visibleOnly !== false) applyVisibility(local, parts);
 
+  // Human joint limits (settings.humanLimits): a depth misread can't bend a knee backward or
+  // twist a forearm past what the bones allow. Before the root, so the soles are measured on the
+  // final pose.
+  const limited = opts.humanLimits ? limitFrames(local) : 0;
+
   // 4. Root (Hips) position.
   const soles = local.map((q) => lowestSole(forwardKinematics(q, [0, REST_HIPS_HEIGHT, 0])));
   const root = [];
@@ -539,7 +545,7 @@ export function solveTake(take, opts = {}) {
 
   const seen = Object.fromEntries(SUMMARY.map(([key, part]) => [key, parts[part].share]));
   const swapped = prep.swaps.filter((i) => i >= start && i < end).length;
-  const clip = { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length, swapped } };
+  const clip = { fps: take.fps, frameCount: n, local, root, stats: { detected, frames: n, longestGap: worstGap, seen, rejected, despiked, flipped: flips.length, swapped, limited } };
   if (place) clip.place = place;
   return clip;
 }

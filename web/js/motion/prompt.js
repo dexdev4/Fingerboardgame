@@ -82,6 +82,9 @@ const VOCAB = new Set(`
   stronger weaker increase decrease intensify flip changed dont done have
   edit edits change changes walk walking run running dance dancing jump jumping wave waving punch kick throw stand standing sit
   person persons people actor actors dancer dancers performer performers everyone everybody guy girl man woman each
+  joint joints limit limits limited humanly human humanlike possible impossible realistic realistically anatomical anatomically
+  hyperextend hyperextended hyperextending wrong rubber unlimited range ranges freely anywhere permit disable ignore avoid prevent
+  bending bends twist twists twisting twisted
 `.trim().split(/\s+/));
 
 /** Damerau–Levenshtein distance (with an early exit above `max`). */
@@ -439,6 +442,16 @@ function parseOne(c, ctx = {}) {
       if (hit) key = hit[0];
     }
     if (key) return [{ setting: { blend: { stock: key } } }];
+  }
+  // Human joint limits: "keep the joints realistic", "no impossible poses", "stop the knees bending
+  // backwards", "turn off the joint limits", "allow impossible poses".
+  {
+    const talk = /\b(joint limits?|limits? (on|for) (the )?joints|human(ly)? (possible|limits?|joints?|range)|(realistic|human ?like|humanlike|natural|anatomical\w*) (joints?|poses?|limbs?|bends?|range|angles?)|joints? (\w+ )?(realistic\w*|human\w*|natural|anatomical\w*)|impossible (poses?|bends?|angles?|joints?|positions?|twists?)|(bend\w*|bent|twist\w*|go\w*) (the )?wrong way|bend\w* backwards?|hyperextend\w*|rubber ?(joints?|limbs?|arms?|legs?)|unlimited joints?|joints? (that )?(bend|twist|go|move) (too far|anywhere|freely))\b/.test(c);
+    if (talk) {
+      const against = /\b(no|stop|avoid|prevent|never|dont allow|do not allow|dont let|do not let)\b.*\b(impossible|wrong way|backwards?|hyperextend\w*|too far)\b/.test(c);
+      const allow = !against && /\b(allow\w*|let|permit|turn off|switch off|disable|remove|no|without|off|unlimited|rubber|freely|anywhere|dont limit|do not limit|ignore)\b/.test(c);
+      return [{ setting: { humanLimits: !allow } }];
+    }
   }
   // Clean-up locks: "keep the shoulders level", "lock the head", "unlock the hips", "stop the feet sliding".
   {
@@ -822,6 +835,8 @@ function removalTargets(c, edits) {
   if (!verb && !neg) return null;
   // "dont let the head tilt", "stop the feet sliding": clean-up locks, not removals.
   if (!verb && /\b(level\w*|lock\w*|tilt\w*|roll\w*|wobbl\w*|slid\w*|skat\w*|glid\w*)\b/.test(c)) return null;
+  // "stop the knees bending backwards", "no impossible poses": joint limits, not removals.
+  if (!verb && /\b(bend\w*|bent|twist\w*|joints?|impossible|hyperextend\w*|wrong way)\b/.test(c)) return null;
   const lastN = c.match(/\b(?:last|latest|previous) (\d+) (?:tweaks?|edits?|changes?|ones?)\b/);
   if (verb && lastN) {
     const n = Math.min(edits.length, +lastN[1]);
@@ -856,7 +871,7 @@ function removalTargets(c, edits) {
  *   named in the prompt, else the one inherited from the tweak they follow up, else ctx.person) and
  *   out.person says who the prompt last named (the editor selects them).
  * @returns {{ ops: object[], edits: object[], editsChanged: boolean, done: string[], notes: string[],
- *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock?, blend?: {stock, parts}|null }, action: null|"undo"|"reset", unknown: string[] }}
+ *   settings: { smoothing?: {value?, delta?}, root?, visibleOnly?, levelHips?, levelShoulders?, levelHead?, footLock?, humanLimits?, blend?: {stock, parts}|null }, action: null|"undo"|"reset", unknown: string[] }}
  *   ops = new tweaks added; edits = the full tweak list after this prompt (removals and changes included).
  */
 export function parsePrompt(text, ctx = {}) {
@@ -1240,7 +1255,7 @@ export function parsePrompt(text, ctx = {}) {
       if (r.action) out.action = r.action;
       if (r.setting?.root) out.settings.root = r.setting.root;
       if (r.setting?.visibleOnly !== undefined) out.settings.visibleOnly = r.setting.visibleOnly;
-      for (const k of ["levelHips", "levelShoulders", "levelHead", "footLock"]) if (r.setting?.[k] !== undefined) out.settings[k] = r.setting[k];
+      for (const k of ["levelHips", "levelShoulders", "levelHead", "footLock", "humanLimits"]) if (r.setting?.[k] !== undefined) out.settings[k] = r.setting[k];
       if (r.setting && "blend" in r.setting) {
         out.settings.blend = r.setting.blend ? defaultBlend(r.setting.blend.stock) : null;
         const w = clauseWho !== undefined ? clauseWho : defaultWho;

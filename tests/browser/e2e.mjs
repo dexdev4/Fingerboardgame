@@ -128,6 +128,32 @@ async function main() {
   await page.waitForTimeout(800);
   expect(await page.getByRole("checkbox", { name: "Level shoulders" }).isChecked(), "tapping Level shoulders turns it on");
   expect(await page.getByRole("checkbox", { name: "Lock feet" }).isDisabled(), "Lock feet waits for Follow movement");
+  const limits = page.getByRole("checkbox", { name: "Human joint limits" });
+  expect(await limits.isChecked(), "human joint limits are on by default");
+  const hinges = await page.evaluate(async () => {
+    const { listTakes, loadTake } = await import("/js/store/takes_db.js");
+    const { solveWithSettings } = await import("/js/motion/take.js");
+    const { qrotate } = await import("/js/motion/math.js");
+    const { BONE_INDEX: B } = await import("/js/motion/skeleton.js");
+    const clip = solveWithSettings(await loadTake((await listTakes())[0].id));
+    const m = (q, s) => (s === "Right" ? [q[0], -q[1], -q[2], q[3]] : q);
+    let knee = Infinity, elbow = Infinity;
+    for (const q of clip.local) {
+      for (const s of ["Left", "Right"]) {
+        const k = qrotate(m(q[B[`${s}Leg`]], s), [0, -1, 0]);
+        const e = qrotate(m(q[B[`${s}ForeArm`]], s), [1, 0, 0]);
+        knee = Math.min(knee, (Math.atan2(-k[2], -k[1]) * 180) / Math.PI);
+        elbow = Math.min(elbow, (Math.atan2(e[2], e[0]) * 180) / Math.PI);
+      }
+    }
+    return { knee, elbow };
+  });
+  expect(hinges.knee >= -5.5 && hinges.elbow >= -5.5, `no knee or elbow bends backward (least bend: knees ${hinges.knee.toFixed(1)}°, elbows ${hinges.elbow.toFixed(1)}°)`);
+  await page.locator("label.switch", { hasText: "Human joint limits" }).click();
+  await page.waitForTimeout(800);
+  expect(!(await page.getByRole("checkbox", { name: "Human joint limits" }).isChecked()), "tapping Human joint limits turns them off");
+  await page.locator("label.switch", { hasText: "Human joint limits" }).click();
+  await page.waitForTimeout(800);
   await page.locator("h2", { hasText: "Clean-up" }).scrollIntoViewIfNeeded();
   await shot(page, "yoga_3c_cleanup");
   await page.locator("label.switch", { hasText: "Level shoulders" }).click(); // back off for the checks below

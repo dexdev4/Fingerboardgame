@@ -8,8 +8,9 @@
 // in the plane of the two. Loops are short functions of the phase. Every clip loops seamlessly
 // (its last frame leads straight back into its first) and rests on the floor.
 
-import { cross, dot, normalize, qconj, qfromAxisAngle, qfromBasis, qmul, qrotate, scale, sub } from "./math.js";
+import { add, cross, dot, normalize, qconj, qfromAxisAngle, qfromBasis, qmul, qrotate, scale, sub } from "./math.js";
 import { BONES, BONE_INDEX as B, REST_HIPS_HEIGHT, endSitePosition, forwardKinematics } from "./skeleton.js";
+import { softClamp } from "./limits.js";
 import { lowestSole } from "./solver.js";
 
 const DEG = Math.PI / 180;
@@ -46,11 +47,13 @@ const mirror = (v) => [-v[0], v[1], v[2]];
 function aimLimb(restAxis, bendAxis, hingeSign, a, b, hint, fallback) {
   a = normalize(a);
   b = normalize(b);
-  let bend = sub(b, scale(a, dot(b, a)));
-  if (Math.hypot(...bend) < 0.05) bend = sub(hint, scale(a, dot(hint, a)));
-  // A straight limb pointing along the hint (a leg stretched forward): use the fallback hint.
-  if (Math.hypot(...bend) < 0.3) bend = sub(fallback, scale(a, dot(fallback, a)));
-  bend = normalize(bend);
+  // The way the joint bends: the plane of the two bones, with the hint (the way it naturally
+  // bends) taking over smoothly as the limb straightens and that plane becomes unreliable (a
+  // nearly straight knee keeps facing forward instead of turning toward a slight sideways bend).
+  let h = sub(hint, scale(a, dot(hint, a)));
+  // A limb pointing along the hint (a leg stretched forward): use the fallback hint.
+  if (Math.hypot(...h) < 0.3) h = sub(fallback, scale(a, dot(fallback, a)));
+  const bend = normalize(add(sub(b, scale(a, dot(b, a))), scale(normalize(h), 0.05)));
   // Basis: the rest axis → a, the bend axis → bend, the third completes it.
   const toWorld = (rest, bendRest) => {
     const third = cross(rest, bendRest);
@@ -156,7 +159,9 @@ function gaitPose(g, p) {
     const extra = -8 * bump(ph, 0, 0.05) + 25 * bump(ph, g.stanceEnd, 0.06) - 6 * (ph > g.stanceEnd + 0.08 ? 1 : 0);
     q[B[`${side}UpLeg`]] = X(-hip);
     q[B[`${side}Leg`]] = X(knee);
-    q[B[`${side}Foot`]] = X(hip - knee + extra - g.lean * 0.4); // the pelvis leans forward by lean·0.4
+    // Level with the floor (the pelvis leans forward by lean·0.4), within the ankle's range: in
+    // the swing the foot hangs from the shin instead of staying level.
+    q[B[`${side}Foot`]] = X(softClamp((hip - knee + extra - g.lean * 0.4) * DEG, -35 * DEG, 50 * DEG) / DEG);
   }
   const c = Math.cos(2 * Math.PI * (p + 0.05)); // +1 when the left leg is forward
   q[B.Hips] = mul(Y(-g.yaw * c), X(g.lean * 0.4));
@@ -242,7 +247,7 @@ export const STOCK = {
     ...both([1, 0.35, 0], [0.05, 1, 0], { hand: [90, 0, 0] }), ...legs([0.06, -1, 0], [0.06, -1, 0], 75) }) },
   lieSide: { label: "Lying on the side", group: "Poses", description: "On the right side, knees bent, head resting on the lower arm.", pose: pose({ hips: [0, 0, 90], spine: [10], neck: [10, 0, -20],
     L: { u: [0.15, -1, 0.35], f: [0.05, -0.4, 1] }, R: { u: mirror([0, 1, 0.3]), f: mirror([0, 0.3, 1]) },
-    LL: { t: [0.02, -0.75, 0.7], s: [0, -1, -0.3] }, RL: { t: mirror([0.02, -0.85, 0.55]), s: mirror([0, -1, -0.45]) } }) },
+    LL: { t: [0.02, -0.75, 0.7], s: [0, -1, -0.3], foot: 25 }, RL: { t: mirror([0.02, -0.85, 0.55]), s: mirror([0, -1, -0.45]), foot: 25 } }) },
   plank: { label: "Push-up plank", group: "Poses", description: "Straight body, held up on the hands and toes.", pose: pose({ hips: [74], neck: [-30], ...both([0.14, -0.28, 1], [0.14, -0.28, 1], { hand: [0, 0, 70] }), ...legs([0.05, -1, 0], [0.05, -1, 0], 70) }) },
 
   // Loops

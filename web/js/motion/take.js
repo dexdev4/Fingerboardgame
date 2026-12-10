@@ -13,14 +13,18 @@
 import { LANDMARK_COUNT, solveTake } from "./solver.js";
 import { applyEdits } from "./edits.js";
 import { applyCleanup } from "./cleanup.js";
+import { limitClip } from "./limits.js";
 import { STOCK, blendWithStock, buildStock, defaultBlend } from "./stock.js";
 
 export const FLOATS_PER_FRAME = LANDMARK_COUNT * 6;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   smoothing: 0.5, root: "inplace", start: 0, end: null, visibleOnly: true,
-  levelHips: false, levelShoulders: false, levelHead: false, footLock: true,
+  levelHips: false, levelShoulders: false, levelHead: false, footLock: true, humanLimits: true,
 });
+
+/** Last step: joints within human limits (settings.humanLimits), as tweaks can push past them. */
+const finish = (clip, s) => (s.humanLimits ? limitClip(clip) : clip);
 
 /** A new take from detection results (others: more people's frames, see above). */
 export function createTake({ name, fps, width, height, duration, frames, others }) {
@@ -120,10 +124,10 @@ export function solveWithSettings(take) {
     const start = Math.max(0, Math.min(s.start || 0, full.frameCount - 1));
     const end = Math.max(start + 1, Math.min(s.end ?? full.frameCount, full.frameCount));
     const clip = { ...full, frameCount: end - start, local: full.local.slice(start, end), root: full.root.slice(start, end).map((r) => [r[0] - full.root[start][0], r[1], r[2] - full.root[start][2]]) };
-    return applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []);
+    return finish(applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []), s);
   }
   const n = peopleCount(take);
-  const opts = { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly, place: n > 1 };
+  const opts = { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly, humanLimits: s.humanLimits, place: n > 1 };
   const raw = Array.from({ length: n }, (_, i) => solveTake(personTake(take, i), opts));
   if (n === 1) return finishPerson(raw[0], s, 0, false);
   // Several people: one scene, each where they stood in the camera's view. clip.people[i] is
@@ -148,9 +152,9 @@ function finishPerson(clip, s, i, multi) {
       const o = clip.root[0];
       blended = { ...blended, root: blended.root.map((r) => [r[0] + o[0], r[1], r[2] + o[2]]) };
     }
-    return applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), edits);
+    return finish(applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), edits), s);
   }
-  return applyEdits(applyCleanup(clip, s), edits);
+  return finish(applyEdits(applyCleanup(clip, s), edits), s);
 }
 
 /**
