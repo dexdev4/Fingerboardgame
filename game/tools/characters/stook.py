@@ -1,7 +1,3 @@
-# COORDINATOR NOTE (delete this note before you finish): an earlier refine pass on Stook was cut off by a
-# usage limit midway. `git diff 53a08cb -- game/tools/characters/` shows its partial edits to _stook_*.py
-# (stook.glb was not re-baked after them). Read them, keep what is good, finish the review findings, then
-# re-bake, render and verify as usual.
 """Stook, the hero (game/docs/character-bible.md section 3.1): the valley's dead lamplighter, hung up
 as its scarecrow, with the last hearth flame burning in his ribs.
 
@@ -74,8 +70,9 @@ def build():
     for k, tint in enumerate(PATCH_TINTS):
         ch.slot("coat", tint, Ja + d * (0.05 + 0.046 * k), (0.18, 0.18), normal=d, depth=0.023, round=0.04)
 
-    # the Hearth-end's light on the bone, lining and jaw round it
-    ch.bounce(body.WICK, radius=0.30, colour="#F2DFB0")
+    # the Hearth-end's light: the bible's 0.30 reach tinted the whole coat front cream (the term has no
+    # normal factor), so it reaches 0.19: the sternum, the lowest hoop, the nest and the lining near it
+    ch.bounce(body.WICK, radius=0.19, colour="#F2DFB0")
     ch.anchor("flame", "Flame", body.WICK + V(0, 0.04, 0))
     ch.anchor("wick", "Spine2", body.WICK)
     ch.anchor("chest", "Spine2", V(0, 1.21, 0.13))

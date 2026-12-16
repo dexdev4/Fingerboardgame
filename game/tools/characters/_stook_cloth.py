@@ -485,7 +485,7 @@ def add_cloth(ch, rig):
     ch.add("breeches", breeches_f, V(-0.22, 0.42, -0.16), V(0.22, 1.01, 0.16), 0.004, breeches_colour, breeches_skin(rig),
            pattern="breeches", tris=1000)
     ch.region("ticking", base="ticking", stripe="#4E5A74", fade=0.25)
-    patch, ax = knee_patch()
+    patch = knee_patch()
     ch.add_mesh("kneepatch", patch, TICK_GROUND, breeches_skin(rig), pattern="ticking",
                 puv=lambda pos, nrm, side: planar_u(pos, V(0, 0.49, 0), V(0, 1, 0)))
     ch.add_mesh("kneestitch", knee_stitches(), hexcol("#D6CDB2"), breeches_skin(rig))
