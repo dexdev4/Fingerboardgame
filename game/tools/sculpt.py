@@ -813,8 +813,10 @@ class Character:
         `turn` degrees about it, `round` the corner radius). It reaches `depth` metres either side
         of `at` along the normal, so keep that short of the cloth behind. The game reveals it with
         bit (number - 1) of uPatches (dress.setPatches); until then that area shows plain cloth.
-        The shader draws it exactly from the rest position, however coarse the mesh. Returns its
-        number, 1 to 8."""
+        The shader draws it exactly from the rest position, however coarse the mesh, with its
+        border along the rectangle's edges and the slab's faces.
+        A band round a sleeve or limb: `normal` along the limb's axis, `size` big enough to cover
+        its girth, `depth` half the band's width. Returns its number, 1 to 8."""
         r = next((x for x in self.regions if x["name"] == region), None)
         if r is None or r["overlay"] != "patchwork":
             raise ValueError(f"slot: {region!r} is not a patchwork region")

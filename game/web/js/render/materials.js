@@ -194,15 +194,15 @@ const PATTERN_GLSL = /* glsl */ `
       vec4 A = uSlots[sid * 3], B = uSlots[sid * 3 + 1], Q = uSlots[sid * 3 + 2];
       vec3 q = P - A.xyz;
       q += 2.0 * cross(Q.xyz, cross(Q.xyz, q) + Q.w * q);           // into the patch's frame
-      if (abs(q.z) > B.z) continue;
       vec2 e2 = abs(q.xy) - (B.xy - B.w);
       float d = B.w - length(max(e2, 0.0)) - min(max(e2.x, e2.y), 0.0);  // metres inside the edge
+      d = min(d, B.z - abs(q.z));                                    // and inside the slab (bands)
       d += 0.004 * (vnoise(P * 70.0) - 0.5);                         // cut by hand
       if (d <= 0.0) continue;
       if (((uPatches >> sid) & 1) == 0) return c;
       float border = R3.w > 0.0 ? R3.w : 0.02;
-      vec2 g = q.xy / border;
-      vec2 gw = q.xy / 0.008;
+      vec2 g = planeUV(P, N) / border;
+      vec2 gw = planeUV(P, N) / 0.008;
       float weave = sin(gw.x * 3.1416) * sin(gw.y * 3.1416) * (1.0 - smoothstep(0.3, 0.9, fwidth(gw.x)));
       vec3 s = pal(A.w, DEF_TINTS[0] * 1.3) * (1.0 + 0.05 * weave) * (0.95 + 0.1 * vnoise(P * 50.0));
       float inBorder = 1.0 - smoothstep(border * 0.85, border, d);

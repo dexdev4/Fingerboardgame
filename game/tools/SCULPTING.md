@@ -170,8 +170,10 @@ n = ch.slot("coat", "#C9A44C", at=chest + [0.09, -0.03, 0.18], size=(0.11, 0.08)
 
 A slot is a rounded rectangle laid on the cloth of a patchwork region, facing `normal`, turned
 `turn` degrees, reaching `depth` metres along the normal either side of `at` (keep it short of
-the cloth behind). The shader draws it exactly, whatever the mesh density. Declare a region's
-slots one after another; at most 8 per character.
+the cloth behind). The shader draws it exactly, whatever the mesh density. A **band** round a
+sleeve or a limb is a slot whose `normal` runs along the limb's axis, with `size` bigger than
+the girth and `depth` half the band's width (its border then runs along both edges of the band).
+Declare a region's slots one after another; at most 8 per character.
 
 ## Sheets: capes, brims, ears, flaps
 
