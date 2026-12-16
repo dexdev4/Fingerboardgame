@@ -19,6 +19,8 @@ LINING = hexcol("#2E3A36")
 OAT = hexcol("#A39066")
 HEMP = hexcol("#A08C5F")
 ASH = hexcol("#6B6257")
+ASH_PALE = hexcol("#857A68")
+FRESH = hexcol("#B09E7E")
 MITTEN = hexcol("#A63A2A")
 SACK = hexcol("#9A8660")
 TICK_GROUND = hexcol("#BFAF8A")
@@ -57,7 +59,8 @@ class Coat:
         return smax(d, smax(0.95 - y, y - 1.39, 0.02), 0.02)
 
     def shoulders(self, p):
-        return box(p, V(0, 1.352, -0.022), [0.19, 0.047, 0.086], r=0.045)
+        """Padded square shoulders: flat-topped out to the yoke stubs (the coat-hanger line)."""
+        return box(p, V(0, 1.356, -0.024), [0.205, 0.042, 0.084], r=0.03)
 
     def sleeve(self, p, s):
         J, d = self.J[s], self.d[s]
@@ -117,7 +120,7 @@ class Coat:
             cut = np.minimum(cut, end)
         # holes where the yoke's snapped ends come through
         for sx in (1, -1):
-            cut = np.minimum(cut, box(p, V(0.235 * sx, 1.348, -0.078), [0.05, 0.026, 0.026], r=0.01))
+            cut = np.minimum(cut, box(p, V(0.245 * sx, YOKE_Y, YOKE_Z), [0.05, 0.026, 0.026], r=0.01))
         return cut
 
     def field(self, p):
@@ -162,17 +165,18 @@ def coat_colour(coat):
 
 # ---- the pieces on top of the coat -----------------------------------------------------------------
 def collar_right(p):
-    """The coat's collar turned up on the right only: a band standing round the right and back of
-    the neck, flaring out a little."""
+    """The coat's collar turned up on the right only: a soft wool band tucked under the sack's
+    roll, standing round the right and back of the neck, its top edge flared out and rolled back
+    (about 20 degrees), dropping low at the front so the jaw shows in profile."""
     q = p - V(0, 0, -0.004)
     rho = np.hypot(q[:, 0], q[:, 2])
     th = np.degrees(np.arctan2(q[:, 0], q[:, 2]))
     y = p[:, 1]
-    r = 0.08 + 0.3 * np.clip(y - 1.39, 0, None)
-    d = np.abs(rho - r) - 0.0048
-    top = 1.478 - 0.02 * smoothstep(-60, -25, th) + 0.006 * noise3(p, 40, 3)
-    d = smax(d, smax(1.385 - y, y - top, 0.004), 0.004)
-    span = np.maximum(th + 20, -172 - th)       # from the right front (-20 deg) round to the back (-172 deg)
+    r = 0.074 + 0.2 * np.clip(y - 1.39, 0, None) + 3.2 * np.clip(y - 1.43, 0, None) ** 2 + 0.004 * noise3(p, 30, 5)
+    d = np.abs(rho - r) - 0.0034
+    top = 1.477 - 0.034 * smoothstep(-80, -32, th) + 0.005 * noise3(p, 40, 3) - 0.006 * smoothstep(-120, -170, th)
+    d = smax(d, smax(1.392 - y, y - top, 0.004), 0.004)
+    span = np.maximum(th + 22, -172 - th)       # from the right front (-22 deg) round to the back (-172 deg)
     return smax(d, np.radians(span) * rho, 0.004)
 
 
@@ -184,12 +188,23 @@ def sack_field(coat):
         d = np.abs(o - 0.011) - 0.0055
         reach = np.linalg.norm((p - V(0, 1.40, -0.004)) / V(0.182, 0.062, 0.145), axis=1)
         drape = np.linalg.norm((p - V(-0.2, 1.375, 0.005)) / V(0.07, 0.065, 0.075), axis=1)      # it hangs over his right shoulder
-        reach = np.minimum(reach, drape) - 1 + 0.09 * np.sin(np.arctan2(p[:, 0], p[:, 2]) * 9 + 0.6) + 0.07 * noise3(p, 30, 8)
+        reach = np.minimum(reach, drape) - 1 + torn_edge(p)
         d = smax(d, reach * 0.06, 0.003)
         d = smax(d, -capsule(p, V(0, 1.3, -0.004), V(0, 1.5, 0.03), 0.052), 0.004)
         roll = torus(p, V(0, 1.425, 0.004), 0.06, 0.0155) + 0.004 * noise3(p, 50, 9)
         return smin(d, roll, 0.012)
     return f
+
+
+def torn_edge(p):
+    """How far the sack's torn edge is pulled in (+) or out (-) round the neck: unrelated sines,
+    a few hard notches and one long tear down his left front."""
+    th = np.arctan2(p[:, 0], p[:, 2])
+    e = 0.05 * np.sin(th * 4.3 + 0.6) + 0.035 * np.sin(th * 7.9 + 2.1) + 0.022 * np.sin(th * 13.7 + 0.3)
+    for t0, w, depth in ((0.55, 0.07, 0.28), (-1.25, 0.05, 0.2), (2.4, 0.06, 0.24), (-2.75, 0.045, 0.18)):
+        e = e + depth * np.clip(1 - np.abs(np.angle(np.exp(1j * (th - t0)))) / w, 0, 1)            # notches
+    e = e + 0.55 * np.clip(1 - np.abs(np.angle(np.exp(1j * (th - 0.25)))) / 0.11, 0, 1) ** 0.7 * smoothstep(1.39, 1.33, p[:, 1])  # the long tear
+    return e + 0.07 * noise3(p, 30, 8)
 
 
 EYE_AT = (V(-0.26, 1.40, 0.008), V(-0.84, 0.54, 0.05))     # the painted eye: found from outside his right shoulder
@@ -242,15 +257,35 @@ def toggle(p):
     return smin(d, torus(p, V(0.012, 1.33, 0.138), 0.012, 0.003, axis=(0, 0, 1)), 0.003)
 
 
-def yoke_stub(p):
-    """The scarecrow's crossbar, sewn in behind the shoulder blades: 4 cm square, its snapped
-    ends splintered and poking 3 cm out of the coat shoulders (left; mirrored)."""
-    x = p[:, 0]
-    end = 0.272 + 0.014 * noise3(p, 60, 3) + 0.012 * np.abs(np.sin(p[:, 1] * 300 + p[:, 2] * 210))
-    d = box(p, V(0.21, 1.348, -0.078), [0.07, 0.02, 0.02], r=0.004)
-    d = smax(d, x - end, 0.004)
-    grain = 0.0015 * (np.abs(np.sin((p[:, 1] - 1.348) * 900)) + np.abs(np.sin((p[:, 2] + 0.078) * 900)))
-    return d + grain
+YOKE_Y, YOKE_Z = 1.362, -0.078
+
+
+def yoke_stub(sx, kink, end, seed):
+    """The scarecrow's crossbar, sewn in behind the shoulder blades: 4 cm square with worn round
+    edges, its snapped ends poking out of the coat's shoulders and kinked up `kink` degrees
+    past the shoulder, splintered and pale where they broke. sx: +1 his left, -1 his right."""
+    def f(p):
+        u = sx * p[:, 0]
+        yc = YOKE_Y + np.tan(np.radians(kink)) * np.clip(u - 0.225, 0, None)
+        a, b = np.abs(p[:, 1] - yc), np.abs(p[:, 2] - YOKE_Z)
+        rr, h = 0.009, 0.019
+        qa, qb = a - (h - rr), b - (h - rr)
+        d = np.hypot(np.maximum(qa, 0), np.maximum(qb, 0)) - rr + np.minimum(np.maximum(qa, qb), 0)
+        cut = end + 0.012 * noise3(p, 60, seed) + 0.013 * np.abs(np.sin(p[:, 1] * 300 + p[:, 2] * 210 + seed))
+        d = smax(d, u - cut, 0.004)
+        d = smax(d, 0.13 - u, 0.004)
+        grain = 0.0012 * (np.abs(np.sin((p[:, 1] - yc) * 800)) + np.abs(np.sin((p[:, 2] - YOKE_Z) * 760)))
+        return d + grain
+    return f
+
+
+def yoke_colour(sx, end):
+    def f(pos, nrm):
+        u = sx * pos[:, 0]
+        c = mix(ASH, ASH_PALE, smoothstep(0.21, 0.25, u)[:, None] * np.ones((1, 3)))
+        c = c * (1 + 0.08 * noise3(pos * V(0.3, 3, 3), 40, 7))[:, None]
+        return mix(c, FRESH, smoothstep(end - 0.022, end - 0.004, u)[:, None] * np.ones((1, 3)))
+    return f
 
 
 # ---- breeches ------------------------------------------------------------------------------------
@@ -309,21 +344,49 @@ def breeches_colour(pos, nrm):
     return np.where(out[:, None], c, c * 0.45)
 
 
-def knee_patch():
-    """Valley ticking, 12 x 14 cm, sewn on the right knee flap with the stripes horizontal."""
+def _knee_point(u, y, off):
     a, b = V(-0.09, 0.86, -0.006), V(-0.1, 0.5, 0.008)
-    ax = normalize(b - a)
-    u, v = np.meshgrid(np.linspace(-0.74, 0.62, 8), np.linspace(0.475, 0.615, 6), indexing="ij")
-    G = np.zeros(u.shape + (3,))
-    for i in range(u.shape[0]):
-        for j in range(u.shape[1]):
-            y = v[i, j]
-            t = (y - a[1]) / (b[1] - a[1])
-            c = a + (b - a) * t
-            r = 0.082 + (0.077 - 0.082) * t + 0.006
-            G[i, j] = c + r * V(np.sin(u[i, j]), 0, np.cos(u[i, j]))
-    G = G + 0.003 * np.stack([noise3(G.reshape(-1, 3), 30, 4).reshape(u.shape)] * 3, -1) * V(1, 0, 1)
-    return sheet_mesh(G, 0.004), ax
+    t = (y - a[1]) / (b[1] - a[1])
+    c = a + (b - a) * t
+    r = 0.082 + (0.077 - 0.082) * t + off
+    return c + r * V(np.sin(u), 0, np.cos(u))
+
+
+KNEE_U = (-0.72, 0.6)
+KNEE_Y = (0.497, 0.635)
+
+
+def knee_patch():
+    """Valley ticking, 12 x 14 cm, sewn flat on the right knee flap (2 cm up off the hem) with
+    the stripes horizontal; its front face thins toward the edges so it lies into the cloth
+    instead of standing as a card."""
+    u, v = np.meshgrid(np.linspace(*KNEE_U, 9), np.linspace(*KNEE_Y, 7), indexing="ij")
+    G = np.stack([[_knee_point(uu, vv, 0.0034) for uu, vv in zip(ru, rv)] for ru, rv in zip(u, v)])
+    G = G + 0.0015 * np.stack([noise3(G.reshape(-1, 3), 30, 4).reshape(u.shape)] * 3, -1) * V(1, 0, 1)
+    a, b = V(-0.09, 0.86, -0.006), V(-0.1, 0.5, 0.008)
+
+    def disp(pos, nrm, side):
+        t = (pos[:, 1] - a[1]) / (b[1] - a[1])
+        c = a + (b - a) * t[:, None]
+        uu = np.arctan2(pos[:, 0] - c[:, 0], pos[:, 2] - c[:, 2])
+        e = np.maximum(np.abs(uu - np.mean(KNEE_U)) / (np.ptp(KNEE_U) / 2), np.abs(pos[:, 1] - np.mean(KNEE_Y)) / (np.ptp(KNEE_Y) / 2))
+        return -0.0013 * smoothstep(0.55, 1.0, e) * (side > 0)
+
+    return sheet_mesh(G, 0.0028, disp=disp)
+
+
+def knee_stitches():
+    """Fat pale running stitches (6 x 20 mm dashes) along the patch's top and sides."""
+    ms = []
+    u0, u1 = KNEE_U
+    y0, y1 = KNEE_Y
+    dashes = [((u - 0.085, y1 - 0.01), (u + 0.085, y1 - 0.008)) for u in np.linspace(u0 + 0.16, u1 - 0.16, 4)]
+    dashes += [((uu, y - 0.01), (uu + 0.012, y + 0.01)) for uu in (u0 + 0.07, u1 - 0.07) for y in np.linspace(y0 + 0.025, y1 - 0.035, 3)]
+    for (ua, ya), (ub, yb) in dashes:
+        A, B = _knee_point(ua, ya, 0.0058), _knee_point(ub, yb, 0.0058)
+        M = _knee_point((ua + ub) / 2, (ya + yb) / 2, 0.0072)
+        ms.append(tube_mesh([A, M, B], [0.0026, 0.003, 0.0026], seg=4))
+    return join_meshes(ms)
 
 
 # ---- ropes ---------------------------------------------------------------------------------------
@@ -412,7 +475,11 @@ def add_cloth(ch, rig):
     ch.add("mitten", mf, mc - 0.075, mc + 0.075, 0.0024, lambda pos, nrm: MITTEN * (1 + 0.06 * noise3(pos, 40, 2))[:, None], coat.skin,
            pattern="mitten", tris=280)
     ch.add("toggle", toggle, V(-0.04, 1.31, 0.12), V(0.04, 1.36, 0.16), 0.002, ASH, "Spine2", tris=80)
-    ch.add("yoke", yoke_stub, V(0.13, 1.31, -0.12), V(0.31, 1.39, -0.04), 0.003, ASH, "Spine2", tris=120, mirror=True)
+    for name, sx, kink, end, seed in (("yokeL", 1, 4, 0.268, 3), ("yokeR", -1, 7, 0.279, 5)):
+        lo, hi = V(0.12, 1.32, -0.12), V(0.315, 1.41, -0.035)
+        if sx < 0:
+            lo, hi = V(-hi[0], lo[1], lo[2]), V(-lo[0], hi[1], hi[2])
+        ch.add(name, yoke_stub(sx, kink, end, seed), lo, hi, 0.0028, yoke_colour(sx, end), "Spine2", tris=140)
     # breeches and their knee patch
     ch.region("breeches", base="burlap")
     ch.add("breeches", breeches_f, V(-0.22, 0.42, -0.16), V(0.22, 1.01, 0.16), 0.004, breeches_colour, breeches_skin(rig),
@@ -420,7 +487,8 @@ def add_cloth(ch, rig):
     ch.region("ticking", base="ticking", stripe="#4E5A74", fade=0.25)
     patch, ax = knee_patch()
     ch.add_mesh("kneepatch", patch, TICK_GROUND, breeches_skin(rig), pattern="ticking",
-                puv=lambda pos, nrm, side: planar_u(pos, V(0, 0.47, 0), V(0, 1, 0)))
+                puv=lambda pos, nrm, side: planar_u(pos, V(0, 0.49, 0), V(0, 1, 0)))
+    ch.add_mesh("kneestitch", knee_stitches(), hexcol("#D6CDB2"), breeches_skin(rig))
     # ropes
     ch.add_mesh("braces", braces(rig), HEMP, hips_to_chest(rig), pattern="rope")
     ch.add_mesh("belt", belt(), HEMP, "Hips", pattern="rope")

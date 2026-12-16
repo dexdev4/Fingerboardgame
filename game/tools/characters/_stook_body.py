@@ -122,13 +122,13 @@ def clavicle(p):
 
 
 # ---- arms and hands --------------------------------------------------------------------------------
-def forearm_local(q):
+def forearm_local(q, thin=1.0):
     """The fused forearm in its bone's frame (x along the arm): one flattened bone 5.0 x 2.5 cm with a
     groove where the two bones would part, a 7 cm elbow knob and a knobbly wrist."""
     x = q[:, 0]
     t = np.clip(x / 0.32, 0, 1)
-    rz = 0.025 * (1 + 0.15 * smoothstep(0.7, 1.0, t) - 0.1 * np.sin(np.pi * t))
-    ry = 0.0125 * (1 + 0.1 * smoothstep(0.7, 1.0, t))
+    rz = 0.025 * (1 + 0.15 * smoothstep(0.7, 1.0, t) - 0.1 * np.sin(np.pi * t)) * (1 - (1 - thin) * np.sin(np.pi * t))
+    ry = 0.0125 * (1 + 0.1 * smoothstep(0.7, 1.0, t)) * (1 - (1 - thin) * np.sin(np.pi * t))
     shaft = (np.sqrt((q[:, 1] / ry) ** 2 + (q[:, 2] / rz) ** 2) - 1) * np.minimum(ry, rz)
     shaft = smax(shaft, smax(-x + 0.01, x - 0.31, 0.01), 0.01)
     groove = np.hypot(np.abs(q[:, 1]) - ry, q[:, 2] - 0.002) - 0.0028
@@ -171,33 +171,58 @@ def hand_left_local(q):
     return d + 0.0006 * noise3(q, 80, 5)
 
 
-CHANNEL = (V(0.118, -0.041, 0.0), 0.0225)              # the right hand's C-hook: a 4.5 cm channel along local z
+CHANNEL = (V(0.116, -0.043, 0.0), 0.0225)              # the right hand's grip: a 4.5 cm channel along local z
 
 
 def hand_right_local(q):
-    """The right hand, sculpted in the left's frame (it is mirrored onto the right bones): curled
-    in a C-hook round the pole's 4.5 cm channel, whose axis runs along z (toward the thumb)."""
+    """The right hand, sculpted in the left's frame (it is mirrored onto the right bones): four
+    jointed fingers curled round the pole's 4.5 cm channel (axis along z, toward the thumb), each
+    with ball knuckles and stopping at a different point round it, and a thumb whose pad presses
+    on the inside of the curl, so it reads as a bony hand holding nothing rather than a crook."""
     c, rc = CHANNEL
     d = box(q, V(0.045, 0.0, 0.0), [0.046, 0.0155, 0.0425], r=0.012)
     d = smin(d, ell(q, V(0.006, 0.0, 0.0), [0.016, 0.017, 0.035]), 0.01)
-    rr = rc + 0.0115
-    for k, (z, lag) in enumerate(((0.031, 0), (0.0105, -8), (-0.0105, -16), (-0.031, -10))):
+    rr = rc + 0.0105                                    # the fingers' centreline round the channel
+    # (z at the knuckle, how far round it curls in degrees, fan in degrees, finger radius)
+    for z, wrap, fan, rf in ((0.031, 200, 5, 0.0094), (0.0105, 222, 1.5, 0.0097), (-0.0105, 212, -2, 0.0095), (-0.031, 178, -6, 0.0088)):
         k0 = V(0.093, 0.002, z)
-        d = smin(d, sphere(q, k0, 0.012), 0.005)
-        angs = np.radians(np.array([95, 45, -5, -60, -115 - lag]))
-        pts = [k0] + [V(c[0] + rr * np.cos(a), c[1] + rr * np.sin(a), z * 0.95) for a in angs]
-        d = smin(d, _finger_chain(pts, 0.0098)(q), 0.004)
-    t0, t1 = V(0.02, -0.006, 0.04), V(0.06, -0.022, 0.058)
-    t2 = V(0.1, -0.03, 0.07)
-    d = smin(d, smin(capsule(q, t0, t1, 0.0105), capsule(q, t1, t2, 0.0098), 0.004), 0.008)
-    d = smax(d, -(np.hypot(q[:, 0] - c[0], q[:, 1] - c[1]) - rc), 0.003)                # keep the channel clear
+        d = smin(d, sphere(q, k0, 0.0122), 0.004)                                     # ball knuckle on the palm
+        a0 = np.degrees(np.arctan2(k0[1] - c[1], k0[0] - c[0]))
+        # joints spaced along the curl: 4.2, 2.9 and 2.3 cm segments, the tip a little short of `wrap`
+        angs = np.radians(a0 - np.array([0, 0.48, 0.79, 1.0]) * wrap)
+        pts = [V(c[0] + rr * np.cos(t), c[1] + rr * np.sin(t), z + np.tan(np.radians(fan)) * 0.06 * k) for k, t in enumerate(angs)]
+        pts[0] = k0
+        for i in range(3):
+            d = smin(d, capsule(q, pts[i], pts[i + 1], rf * (1 - 0.06 * i)), 0.003)
+        for i, rk in ((1, 0.0112), (2, 0.0102)):
+            d = smin(d, sphere(q, pts[i], rk), 0.0025)                                 # knuckle balls
+        d = smin(d, sphere(q, pts[3], rf * 0.92), 0.002)                              # a blunt fingertip
+    # the thumb: from the heel of the palm, its pad pressing on the inside of the curl
+    t0, t1 = V(0.02, -0.006, 0.042), V(0.058, -0.03, 0.05)
+    t2 = V(0.087, -0.052, 0.036)
+    d = smin(d, smin(capsule(q, t0, t1, 0.0108), capsule(q, t1, t2, 0.0098), 0.004), 0.008)
+    d = smin(d, sphere(q, t1, 0.0122), 0.003)
+    d = smin(d, ell(q, t2 + V(0.002, -0.002, -0.004), [0.011, 0.0095, 0.012]), 0.003)    # the pad
+    d = smax(d, -(np.hypot(q[:, 0] - c[0], q[:, 1] - c[1]) - rc), 0.002)                # keep the channel clear
     return d + 0.0006 * noise3(q, 80, 6)
 
 
 # ---- legs and boots ---------------------------------------------------------------------------------
-def shin_local(q):
+def shin_kink(y, kink):
+    """The shaft's forward offset (m) at y metres down the shin for a `kink` degree bend at 45%."""
+    t = np.clip(y / 0.41, 0, 1)
+    tent = np.minimum(t / 0.45, (1 - t) / 0.55)
+    return np.tan(np.radians(kink)) * 0.41 * 0.45 * 0.55 / 0.5 * np.clip(tent, 0, 1) ** 1.15
+
+
+def shin_local(q, kink=0.0):
     """Fused shin in the Leg bone's frame (y down the leg): 5.5 x 3.0 cm with a groove, an 8 cm
-    knee knob on top and the ankle knobs at the foot."""
+    knee knob on top and the ankle knobs at the foot. `kink` bends the shaft forward at mid-shin
+    (the joints stay where they are)."""
+    y0 = -q[:, 1]
+    q0 = q
+    q = q.copy()
+    q[:, 2] = q[:, 2] - shin_kink(y0, kink)
     y = -q[:, 1]
     t = np.clip(y / 0.41, 0, 1)
     rx = 0.0275 * (1 - 0.12 * np.sin(np.pi * t) + 0.1 * smoothstep(0.75, 1, t))
@@ -206,9 +231,33 @@ def shin_local(q):
     shaft = smax(shaft, smax(-y + 0.02, y - 0.4, 0.01), 0.01)
     groove = np.hypot(q[:, 0] - 0.002, np.abs(q[:, 2]) - rz) - 0.003
     shaft = smax(shaft, -groove, 0.002)
-    d = smin(shaft, ell(q, V(0, -0.005, 0.006), [0.04, 0.036, 0.038]), 0.014)            # knee knob
-    d = smin(d, ell(q, V(0, -0.395, 0), [0.034, 0.018, 0.024]), 0.01)                   # ankle knobs
+    d = smin(shaft, ell(q0, V(0, -0.005, 0.006), [0.04, 0.036, 0.038]), 0.014)           # knee knob
+    d = smin(d, ell(q0, V(0, -0.395, 0), [0.034, 0.018, 0.024]), 0.01)                  # ankle knobs
     return d
+
+
+def shin_binding(rig):
+    """Twine bound round the right shin's kink, where it cracked: three and a half turns and a
+    knot with two short tails (in the left Leg frame; mirrored onto the right)."""
+    ms = []
+    n = 46
+    th = np.linspace(0, 2 * np.pi * 3.5, n)
+    yy = 0.16 + 0.03 * th / th[-1]
+    t = yy / 0.41
+    rx = 0.0275 * (1 - 0.12 * np.sin(np.pi * t)) + 0.0035
+    rz = 0.015 + 0.0035
+    pts = np.stack([rx * np.cos(th), -yy, rz * np.sin(th) + shin_kink(yy, SHIN_KINK)], 1)
+    ms.append(tube_mesh(pts, 0.0032, seg=4))
+    k = V(rx[-1] * 0.6, -0.19, rz + shin_kink(0.19, SHIN_KINK) + 0.002)
+    ms.append(tube_mesh([k + V(-0.004, 0.002, 0), k + V(0.004, -0.002, 0.002)], 0.0048, seg=5))
+    for d in (V(0.006, -0.022, 0.008), V(-0.004, -0.026, 0.006)):
+        ms.append(tube_mesh([k, k + d * 0.5, k + d], [0.003, 0.0026, 0.0014], seg=4))
+    pos, tris, nrm = join_meshes(ms)
+    b = rig.i["LeftLeg"]
+    return rig.J[b] + pos @ rig.W[b].T, tris, nrm @ rig.W[b].T
+
+
+SHIN_KINK = 5.5
 
 
 def femur_end_local(q):
@@ -316,6 +365,11 @@ def straw_colour(pos, nrm):
 
 
 # ---- adding the pieces --------------------------------------------------------------------------------
+def mirror_box(lo, hi):
+    """A box's mirror image (x -> -x)."""
+    return np.minimum(lo * [-1, 1, 1], hi * [-1, 1, 1]), np.maximum(lo * [-1, 1, 1], hi * [-1, 1, 1])
+
+
 def bb(points, pad):
     P = np.asarray(points, float)
     return P.min(0) - pad, P.max(0) + pad
@@ -348,25 +402,31 @@ def add_bones(ch, rig):
         ch.add(f"lumbar{k}", f, lo, hi, 0.003, bone_colour, "Spine" if k < 2 else "Spine1", tris=120)
     ch.add("pelvis", pelvis, V(-0.13, 0.84, -0.09), V(0.13, 1.02, 0.08), 0.004, bone_colour, "Hips", tris=380)
     # arms: the fused forearm, a hidden stub of the upper arm's end in the sleeve, the hands
-    ch.add("forearm", rig.local("LeftForeArm", forearm_local), *bb([J("LeftForeArm"), J("LeftHand")], 0.07), 0.0028, bone_colour,
-           "LeftForeArm", tris=420, mirror=True)
+    flo, fhi = bb([J("LeftForeArm"), J("LeftHand")], 0.07)
+    ch.add("forearmL", rig.local("LeftForeArm", lambda q: forearm_local(q, thin=0.9)), flo, fhi, 0.0028, bone_colour, "LeftForeArm", tris=420)
+    fr = rig.local("LeftForeArm", forearm_local)
+    ch.add("forearmR", lambda p: fr(p * [-1, 1, 1]), *mirror_box(flo, fhi), 0.0028, bone_colour, "RightForeArm", tris=420)
     ch.add("humerus", rig.local("LeftArm", humerus_end_local), *bb([J("LeftForeArm"), rig.at("LeftArm", [0.18, 0, 0])], 0.05), 0.004, SMOKE,
            "LeftArm", tris=50, mirror=True)
     lo, hi = bb([J("LeftHand"), rig.at("LeftHand", [0.21, 0, 0])], 0.11)
     ch.add("handL", rig.local("LeftHand", hand_left_local), lo, hi, 0.0022, bone_colour, "LeftHand", tris=700)
     rlo, rhi = np.minimum(lo * [-1, 1, 1], hi * [-1, 1, 1]), np.maximum(lo * [-1, 1, 1], hi * [-1, 1, 1])
     hr = rig.local("LeftHand", hand_right_local)
-    ch.add("handR", lambda p: hr(p * [-1, 1, 1]), rlo, rhi, 0.0022, bone_colour, "RightHand", tris=700)
+    ch.add("handR", lambda p: hr(p * [-1, 1, 1]), rlo, rhi, 0.0019, bone_colour, "RightHand", tris=820)
     # legs: fused shins with knee knobs; a hidden stub of the thigh bone's end in the breeches
-    ch.add("shin", rig.local("LeftLeg", shin_local), J("LeftFoot") - 0.06, J("LeftLeg") + 0.06, 0.004, bone_colour, "LeftLeg",
-           tris=360, mirror=True)
+    slo, shi = J("LeftFoot") - 0.06, J("LeftLeg") + 0.06
+    ch.add("shinL", rig.local("LeftLeg", shin_local), slo, shi, 0.004, bone_colour, "LeftLeg", tris=360)
+    sr = rig.local("LeftLeg", lambda q: shin_local(q, SHIN_KINK))
+    ch.add("shinR", lambda p: sr(p * [-1, 1, 1]), *mirror_box(slo, shi), 0.004, bone_colour, "RightLeg", tris=380)
+    m = shin_binding(rig)
+    ch.add_mesh("shinbind", (m[0] * [-1, 1, 1], m[1][:, [0, 2, 1]], m[2] * [-1, 1, 1]), HEMP, "RightLeg", pattern="rope")
     ch.add("femur", rig.local("LeftUpLeg", femur_end_local), J("LeftLeg") - [0.05, 0.03, 0.05], J("LeftLeg") + [0.05, 0.25, 0.05], 0.004,
            SMOKE, "LeftUpLeg", tris=50, mirror=True)
     # hidden balls under the cloth: shoulders (on the arms) and bloomers (on the thighs)
     ch.add("shoulderball", lambda p: sphere(p, J("LeftArm"), 0.046), J("LeftArm") - 0.06, J("LeftArm") + 0.06, 0.005, LINING,
            "LeftArm", tris=60, mirror=True)
-    ch.add("bloomer", lambda p: sphere(p, J("LeftUpLeg") + V(0.008, -0.005, -0.004), 0.078), J("LeftUpLeg") - 0.1, J("LeftUpLeg") + 0.1,
-           0.006, OAT * 0.8, "LeftUpLeg", tris=80, mirror=True)
+    ch.add("bloomer", lambda p: sphere(p, J("LeftUpLeg") + V(-0.002, -0.006, 0.0), 0.07), J("LeftUpLeg") - 0.1, J("LeftUpLeg") + 0.1,
+           0.006, OAT * 0.92, "LeftUpLeg", tris=80, mirror=True, ao=0)
     # boots: the upper and toe cap on Foot; the right sole's front flaps on ToeBase
     an = J("LeftFoot")
     ch.add("boot", rig.local("LeftFoot", boot_local), an + [-0.08, -0.1, -0.1], an + [0.08, 0.1, 0.26], 0.003, boot_colour, "LeftFoot",

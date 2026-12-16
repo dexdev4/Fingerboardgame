@@ -136,7 +136,7 @@ def add_bodice(ch, rig):
 
     def pattern(pos, nrm):
         return np.where(inside_bodice(pos, nrm) | gusset(pos), "peat", "frock")
-    ch.add("bodice", f, V(-0.48, 0.80, -0.42), V(0.48, 1.88, 0.62), 0.0055, colour, skin, pattern=pattern, alpha=frock_wear, tris=3000)
+    ch.add("bodice", f, V(-0.48, 0.80, -0.42), V(0.48, 1.88, 0.62), 0.0055, colour, skin, pattern=pattern, alpha=frock_wear, tris=1700)
 
 
 def add_darn(ch, rig):
@@ -146,7 +146,7 @@ def add_darn(ch, rig):
     u = normalize(np.cross(V(0, 1, 0), n))
     v = np.cross(n, u)
     pts = []
-    for t in np.linspace(0, 3 * 2 * np.pi, 70):
+    for t in np.linspace(0, 3 * 2 * np.pi, 46):
         r = 0.006 + 0.035 * t / (2 * np.pi)
         q = c + u * r * np.cos(t) + v * r * np.sin(t)
         # settle each point onto the frock's outside
@@ -239,7 +239,7 @@ def add_skirt(ch, rig):
     nu, nv = G.shape[:2]
     cPH, cY = (PH[:-1, :-1] + PH[1:, 1:]) / 2, (Y[:-1, :-1] + Y[1:, 1:]) / 2
     keep_mask = ~skirt_open(cPH, cY)
-    mesh = sheet_mesh(G, FROCK_T, keep=lambda u, v: keep_mask.reshape(-1), tris=3600)
+    mesh = sheet_mesh(G, FROCK_T, keep=lambda u, v: keep_mask.reshape(-1), tris=2400)
     from scipy.spatial import cKDTree
     tree = cKDTree(G.reshape(-1, 3))
 
@@ -285,7 +285,7 @@ def add_skirt(ch, rig):
 
     ch.add_mesh("skirt", mesh, colour, skin, pattern=pattern, alpha=wear, clamp=lambda p, n, sd: p[:, 1] < 0.55,
                 puv=lambda p, n, sd: planar_u(p, V(0, 0, 0), V(1, 0, 0.0)))
-    return dict(G=G, PH=PH, Y=Y, at=at)
+    return dict(G=G, PH=PH, Y=Y, at=at, skin=skin)
 
 
 # ---- burst sleeves --------------------------------------------------------------------------------
@@ -326,7 +326,7 @@ def add_sleeves(ch, rig):
             th = np.arctan2(q[:, 2], q[:, 1])
             r = 0.122 + 0.02 * np.clip(q[:, 0] / 0.40, 0, 1.3) + 0.004 * np.sin(th * 5 + q[:, 0] * 20)
             d = shell((rho - r) * 0.95, 0.012)
-            d = smax(d, -0.03 - q[:, 0], 0.004)
+            d = smax(d, -0.01 - q[:, 0], 0.004)
             d = smax(d, q[:, 0] - end_x(th), 0.004)
             return d
 
@@ -339,7 +339,7 @@ def add_sleeves(ch, rig):
 
         ends = [Ja + Wa @ V(x * side, y, z) for x in (-0.08, 0.66) for y in (-0.2, 0.2) for z in (-0.2, 0.2)]
         ch.add(f"sleeve{s}", f, np.min(ends, 0), np.max(ends, 0), 0.005, colour, skin, pattern=pattern,
-               alpha=lambda pos: 0.55 + 0.3 * noise3(pos, 8, 2), tris=900)
+               alpha=lambda pos: 0.55 + 0.3 * noise3(pos, 8, 2), tris=600)
 
 
 # ---- the cowl capelet, the hood hump and its spiral point, the fleece collar -------------------------
@@ -349,14 +349,14 @@ def shoulder_hull(rig):
     parts = []
     for s, side in (("Left", 1), ("Right", -1)):
         Ja = J(rig, s + "Arm")
-        parts.append((V(0.32 * side, 1.74, 0.0), Ja, rig.at(s + "Arm", [0.22 * side, 0, 0])))
+        parts.append((V(0.30 * side, 1.69, 0.0), Ja - V(0, 0.06, 0), rig.at(s + "Arm", [0.22 * side, 0, 0])))
 
     def f(p):
         d = ell(p, CHEST_C + V(0, 0.0, 0.0), CHEST_R + V(0.01, 0.012, 0.012))
         for sm, Ja, a2 in parts:
-            d = smin(d, ell(p, sm, V(0.15, 0.125, 0.15)), 0.07)
-            d = smin(d, sphere(p, Ja, 0.135), 0.06)
-            d = smin(d, sd_round_cone(p, Ja, a2, 0.135, 0.15), 0.04)
+            d = smin(d, ell(p, sm, V(0.15, 0.115, 0.15)), 0.07)
+            d = smin(d, sphere(p, Ja, 0.11), 0.06)
+            d = smin(d, sd_round_cone(p, Ja, a2, 0.11, 0.14), 0.04)
         return d
     return f
 
@@ -386,7 +386,7 @@ def under_collar(p):
 
 
 def add_capelet(ch, rig):
-    hull = curtain(shoulder_hull(rig))
+    hull = curtain(shoulder_hull(rig), flare=0.09)
 
     def edge(p):
         a = np.arctan2(p[:, 0], p[:, 2] - 0.02)
@@ -397,7 +397,7 @@ def add_capelet(ch, rig):
         a = np.arctan2(p[:, 0], p[:, 2] - 0.02)
         folds = 0.006 * np.sin(a * 13 + 0.7 * noise3(p, 4, 2)) * smoothstep(1.72, 1.56, p[:, 1])
         D = hull(p) + folds + 0.003 * noise3(p, 14, 9)
-        d = shell(D - 0.024, 0.014)
+        d = shell(D - 0.022, 0.014)
         d = smax(d, edge(p) - p[:, 1], 0.004)
         d = smax(d, under_collar(p), 0.008)
         return d
@@ -421,7 +421,7 @@ def add_capelet(ch, rig):
         c = COWL * (0.92 + 0.1 * noise3(pos, 9, 12))[:, None]
         inside = np.sum(nrm * normalize((pos - V(0, 1.62, 0.02)) * V(1, 0.3, 1)), 1) < -0.2
         return np.where(inside[:, None], PEAT, c)
-    ch.add("capelet", f, V(-0.72, 1.40, -0.42), V(0.72, 2.0, 0.42), 0.005, colour, skin, pattern="cowl", tris=2000)
+    ch.add("capelet", f, V(-0.72, 1.40, -0.42), V(0.72, 2.0, 0.42), 0.005, colour, skin, pattern="cowl", tris=1100)
 
 
 # the four scruff spikes come through tears along the hump's top: (z, y) of each tear's middle
@@ -464,7 +464,7 @@ def add_hood(ch, rig):
         return np.where(lips(pos)[:, None], TICK, c)
     lo, hi = HUMP_C - HUMP_R - V(0.05, 0.16, 0.05), HUMP_C + HUMP_R + V(0.05, 0.05, 0.16)
     ch.add("hood", f, lo, hi, 0.0045, colour, "Spine2", pattern=lambda pos: np.where(lips(pos), "lining", "cowl"),
-           puv=lambda pos: planar_u(pos, V(0, 0, 0), V(0, 0.3, 1.0)), tris=1500, inside=tear_field)
+           puv=lambda pos: planar_u(pos, V(0, 0, 0), V(0, 0.3, 1.0)), tris=800, inside=tear_field)
 
     # the hood's point hangs 0.45 down his back and twists into a 1.5-turn spiral 0.10 across (his curl)
     top = V(0, 1.66, -0.40)
@@ -483,8 +483,8 @@ def add_hood(ch, rig):
     def skin(pos):
         t = smoothstep(1.62, 1.50, pos[:, 1])
         return direct(rig, pos, [("Spine2", 1 - t), ("HoodPoint", t)])
-    ch.add("hoodpoint", lambda p: tube(p) + 0.002 * noise3(p, 30, 2), V(-0.08, 1.12, -0.52), V(0.08, 1.72, -0.30), 0.0035,
-           lambda pos, nrm: COWL * (0.92 + 0.1 * noise3(pos, 12, 2))[:, None], skin, pattern="cowl", tris=700)
+    ch.add("hoodpoint", lambda p: tube(p) + 0.002 * noise3(p, 30, 2), V(-0.09, 1.10, -0.53), V(0.09, 1.78, -0.29), 0.0035,
+           lambda pos, nrm: COWL * (0.92 + 0.1 * noise3(pos, 12, 2))[:, None], skin, pattern="cowl", tris=400)
 
 
 def add_collar(ch, rig):
@@ -502,7 +502,7 @@ def add_collar(ch, rig):
         k = noise3(pos, 26, 5) * 0.5 + noise3(pos, 55, 6) * 0.5
         return mix(FLEECE, FLEECE_DK, smoothstep(-0.1, 0.6, k)) * (0.97 + 0.05 * noise3(pos, 80, 1))[:, None]
     ch.add("collar", f, COLLAR_C - V(0.30, 0.20, 0.30), COLLAR_C + V(0.30, 0.16, 0.30), 0.004, colour,
-           lambda pos: direct(rig, pos, [("Spine2", 0.8), ("Neck", 0.2 * smoothstep(1.76, 1.86, pos[:, 1]))]), pattern="fleece", tris=1500)
+           lambda pos: direct(rig, pos, [("Spine2", 0.8), ("Neck", 0.2 * smoothstep(1.76, 1.86, pos[:, 1]))]), pattern="fleece", tris=850)
 
 
 # ---- the sack patch on the right hip ---------------------------------------------------------------
@@ -521,7 +521,7 @@ def add_sack(ch, rig, sk):
     curl = smoothstep(0.35, 1.0, (U + Vv) / 2) ** 2                       # the bottom-front corner lifts and curls
     curl = smoothstep(0.4, 1.0, (U - Vv) / 2) ** 2
     G = G + out * (0.010 + 0.05 * curl)[..., None] + V(0, 1, 0) * (0.03 * curl)[..., None]
-    mesh = sheet_mesh(G, 0.006, tris=420)
+    mesh = sheet_mesh(G, 0.006, tris=340)
     from scipy.spatial import cKDTree
     tree = cKDTree(G.reshape(-1, 3))
 

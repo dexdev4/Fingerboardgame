@@ -18,6 +18,7 @@ HOLE = hexcol("#0E0B0A")
 CORN = hexcol("#D9982B")
 HEMP = hexcol("#A08C5F")
 PIP = hexcol("#FFE9B8")
+PIP_TIP = hexcol("#FFD27A")
 ROOT = hexcol("#6FD3FF")
 
 HEAD = V(0, 1.555, 0.05)
@@ -57,7 +58,7 @@ class Socket:
 
 
 R_SOCK = Socket(-1, (-0.056, 1.583, 0.188))      # his right: a 7.4 cm circle, top at 1.62
-L_SOCK = Socket(+1, (0.056, 1.577, 0.186))       # his left: a 6.0 x 5.2 teardrop, set lower
+L_SOCK = Socket(+1, (0.056, 1.571, 0.186))       # his left: a 6.0 x 5.2 teardrop, set 1.2 cm lower
 DEPTH = 0.058                                    # 4.5 cm behind the pips
 
 
@@ -68,10 +69,11 @@ def socket_cavity(s, p, big):
     if big:
         d2 = np.hypot(su, sv) - 0.037
     else:
-        # teardrop: the round part (r 2.6 cm) with its point drooping outward and down
-        tip = V(0.47, -0.88) * 0.032
+        # teardrop: the round part (r 2.5 cm) with a long sharp point drooping outward and down,
+        # tilted out so it shows at play size
+        tip = V(np.cos(np.radians(-48)), np.sin(np.radians(-48))) * 0.041
         q = np.stack([su, sv, np.zeros_like(su)], 1)
-        d2 = sd_round_cone(q, V(0, 0, 0), V(tip[0], tip[1], 0), 0.026, 0.004)
+        d2 = sd_round_cone(q, V(0, 0, 0), V(tip[0], tip[1], 0), 0.025, 0.0028)
     d2 = d2 * k
     d = np.maximum(d2, np.maximum(-sw - DEPTH, sw - 0.03))
     # the outer orbital rim cut back 2 cm, so the pip shows from the side
@@ -177,11 +179,24 @@ def skull_colour(pos, nrm):
     under_brow = smoothstep(0.01, 0.0, np.abs(pos[:, 1] - 1.622)) * (pos[:, 2] > 0.14) * (nrm[:, 1] < 0.3)
     round_nose = smoothstep(0.016, 0.0, nose(pos))
     c = mix(c, SMOKE, np.clip(0.75 * under_brow + 0.8 * round_nose, 0, 0.85))
-    cav = np.clip(1.1 - np.minimum(sockets(pos), nose(pos)) / 0.005, 0, 1)
-    c = mix(c, HOLE, cav)
+    c = mix(c, HOLE, cavity_dark(pos))
     c = mix(c, HOLE, palate_dark(pos).astype(float))
     crack = smoothstep(0.008, 0.002, _CRACK_F(pos))
     return mix(c, SMOKE * 0.6, crack)
+
+
+def cavity_dark(pos):
+    """How dark the cavity lining is: by depth below each socket's rim plane and behind the nose's
+    opening, only on the cavity walls, so the dark stops at the rim instead of bleeding past it
+    across big triangles."""
+    out = np.zeros(len(pos))
+    for s, big in ((R_SOCK, True), (L_SOCK, False)):
+        near = smoothstep(0.004, 0.0015, socket_cavity(s, pos, big))
+        _, _, sw = s.local(pos)
+        out = np.maximum(out, near * smoothstep(0.0005, 0.0065, -sw))
+    near = smoothstep(0.004, 0.0015, nose(pos)) * smoothstep(0.0, 0.002, septum(pos))
+    out = np.maximum(out, near * smoothstep(0.2045, 0.1985, pos[:, 2] + 0.24 * np.abs(pos[:, 0])))
+    return out
 
 
 def onto(f, pts, iters=8, e=0.0005):
@@ -326,27 +341,48 @@ def pip_centre(s, behind=0.012):
     return s.c - s.a * behind
 
 
-def pip_f(s, h, w):
+def pip_f(s, h, w, lean, kink=0.0):
+    """A small candle flame standing in the socket: a round bowl a third of the way up (wider than
+    a drop's), a long tip leaning `lean` degrees toward his right (-X), with an S `kink` (degrees
+    the other way at mid height). Flattened front to back."""
     c = pip_centre(s)
-    bot = c + V(0, -h / 2 + w / 2, 0)
-    top = c + V(0, h / 2 - 0.0015, 0)
     a = s.a
+    side = normalize(V(-1, 0, 0) - a * (a @ V(-1, 0, 0)))
+    bowl = c + V(0, -h / 2 + 0.5 * w, 0)
+    mid = c + V(0, 0.12 * h, 0) + side * (np.tan(np.radians(lean * 0.4 - kink)) * 0.45 * h)
+    top = c + V(0, h / 2 - 0.0012, 0) + side * (np.tan(np.radians(lean)) * 0.9 * h * 0.5)
+    rb, rm = 0.52 * w, 0.27 * w
 
     def f(p):
         q = p - c
         dz = q @ a
         q = q - a[None] * dz[:, None] * (1 - 1 / 0.6)           # flattened front to back
-        return sd_round_cone(q + c, bot, top, w / 2, 0.0015) * 0.6
-    return f, c, bot[1] - w / 2, h
+        q = q + c
+        d = smin(sd_round_cone(q, bowl, mid, rb, rm), sd_round_cone(q, mid, top, rm, 0.0011), 0.004)
+        return d * 0.6
+    return f, c, bowl[1] - rb, h + 0.02 * w
 
 
 def pip_colour(bottom, h):
-    return lambda pos, nrm: mix(ROOT, PIP, smoothstep(0.18, 0.34, (pos[:, 1] - bottom) / h)[:, None] * np.ones((1, 3)))
+    """A pilot-blue bead at the root (the lowest eighth), a pale gold core, a warmer tip."""
+    def f(pos, nrm):
+        t = (pos[:, 1] - bottom) / h
+        c = mix(ROOT, PIP, smoothstep(0.05, 0.16, t)[:, None] * np.ones((1, 3)))
+        return mix(c, PIP_TIP, smoothstep(0.5, 0.95, t)[:, None] * np.ones((1, 3)))
+    return f
+
+
+def throat_f(p):
+    """The dark back of the mouth: a curtain behind the jaw's floor, bowed forward at its sides,
+    seen only when the jaw drops (dark on both faces, so no angle shows a pale card)."""
+    q = p.copy()
+    q[:, 2] = p[:, 2] - 0.25 * p[:, 0] ** 2
+    return box(q, V(0, 1.478, 0.118), [0.048, 0.019, 0.004], r=0.003)
 
 
 def add_head(ch, rig):
     lo, hi = V(-0.135, 1.44, -0.1), V(0.135, 1.785, 0.24)
-    ch.add("skull", skull_f, lo, hi, 0.0024, skull_colour, "Head", tris=2450, inside=lambda p: np.minimum(sockets(p), nose(p)))
+    ch.add("skull", skull_f, lo, hi, 0.0022, skull_colour, "Head", tris=2950, inside=lambda p: np.minimum(sockets(p), nose(p)))
     ch.add_mesh("skullstitch", crack_stitches(skull_f), HEMP, "Head", pattern="rope")
     ch.add("teethup", teeth_f(UPPER), V(-0.08, 1.46, 0.1), V(0.08, 1.51, 0.225), 0.0012, upper_teeth_colour, "Head", tris=500)
     jaw = jaw_rest(JAW_CLOSED)
@@ -356,10 +392,9 @@ def add_head(ch, rig):
            lambda pos, nrm: BONE * (1.02 + 0.03 * noise3(pos, 90, 8))[:, None], "Jaw", tris=400)
     ch.add_mesh("jawties", jaw_ties(), HEMP, "Jaw", pattern="rope")
     # the dark back of the mouth: a curtain behind the jaw's floor, seen only when the jaw drops
-    ch.add("throat", lambda p: box(p, V(0, 1.478, 0.112), [0.05, 0.02, 0.004], r=0.003), V(-0.07, 1.44, 0.09), V(0.07, 1.51, 0.13), 0.003,
-           lambda pos, nrm: np.where((nrm[:, 2] > 0)[:, None], HOLE, SMOKE), "Head", tris=60, ao=0)
-    for s, name, h, w, glow in ((R_SOCK, "EyeR", 0.040, 0.026, "pipR"), (L_SOCK, "EyeL", 0.032, 0.021, "pipL")):
-        f, c, bottom, hh = pip_f(s, h, w)
+    ch.add("throat", throat_f, V(-0.07, 1.44, 0.09), V(0.07, 1.51, 0.14), 0.003, HOLE * 1.4, "Head", tris=60, ao=0)
+    for s, name, h, w, glow, lean, kink in ((R_SOCK, "EyeR", 0.040, 0.026, "pipR", 13, 0), (L_SOCK, "EyeL", 0.032, 0.021, "pipL", 9, 7)):
+        f, c, bottom, hh = pip_f(s, h, w, lean, kink)
         ch.add("pip" + name[-1], f, c - 0.035, c + 0.035, 0.0011, pip_colour(bottom, hh), name, mat="glow", glow=glow, tris=120, ao=0)
 
 

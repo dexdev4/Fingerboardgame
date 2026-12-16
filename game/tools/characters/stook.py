@@ -1,3 +1,7 @@
+# COORDINATOR NOTE (delete this note before you finish): an earlier refine pass on Stook was cut off by a
+# usage limit midway. `git diff 53a08cb -- game/tools/characters/` shows its partial edits to _stook_*.py
+# (stook.glb was not re-baked after them). Read them, keep what is good, finish the review findings, then
+# re-bake, render and verify as usual.
 """Stook, the hero (game/docs/character-bible.md section 3.1): the valley's dead lamplighter, hung up
 as its scarecrow, with the last hearth flame burning in his ribs.
 

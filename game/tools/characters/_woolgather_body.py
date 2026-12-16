@@ -82,14 +82,14 @@ def add_legs(ch, rig):
     def skin(pos):
         top = smoothstep(hp[1] - 0.08, hp[1] + 0.06, pos[:, 1])
         return weights(rig, pos, [(bones[1:], 1 - top, 0.035), (["Hips", "LeftUpLeg"], top, 0.08)])
-    ch.add("leg", leg_field(hp, kn, an, toe), V(0.03, -0.01, -0.16), V(0.34, 1.10, 0.31), 0.005, leg_colour(hp, kn, an), skin,
-           pattern="fur", tris=1500, mirror=True)
+    ch.add("leg", leg_field(hp, kn, an, toe), V(0.03, -0.01, -0.16), V(0.34, 1.16, 0.31), 0.005, leg_colour(hp, kn, an), skin,
+           pattern="fur", tris=950, mirror=True)
     # fur: hock tufts behind the ankle, a fringe of three tufts on the back of each thigh
     tufts = []
     for k, (dx, ang) in enumerate(((-0.02, -8), (0.025, 10))):
-        tufts.append(cone(an + V(dx, 0.06, -0.035), rot([0, 1, 0], ang) @ V(0, -0.35, -1), 0.075, 0.024, bend=(0, -0.5, 0), n=5))
+        tufts.append(cone(an + V(dx, 0.06, -0.035), rot([0, 1, 0], ang) @ V(0, -0.35, -1), 0.075, 0.024, bend=(0, -0.5, 0), n=5, seg=5))
     for k, (dx, y, ln) in enumerate(((-0.06, 0.66, 0.12), (0.0, 0.62, 0.15), (0.07, 0.65, 0.11))):
-        tufts.append(cone(V(hp[0] + dx, y, -0.08 + 0.02 * abs(dx) / 0.07), V(dx * 2, -1.0, -0.55), ln, 0.03, bend=(0, -0.2, 0.25), n=5))
+        tufts.append(cone(V(hp[0] + dx, y, -0.08 + 0.02 * abs(dx) / 0.07), V(dx * 2, -1.0, -0.55), ln, 0.03, bend=(0, -0.2, 0.25), n=5, seg=5))
     ch.add_mesh("legfur", join_meshes(tufts), lambda pos, nrm: SOOT * (1.05 + 0.25 * smoothstep(0.3, 0.0, pos[:, 1]))[:, None],
                 lambda pos: weights(rig, pos, [(["LeftUpLeg", "LeftLeg", "LeftFoot"], 1.0, 0.03)]), pattern="fur", mirror=True)
 
@@ -115,45 +115,65 @@ def add_hips(ch, rig):
         core = np.clip(1 - front - legs, 0, 1)
         return weights(rig, pos, [(["Hips", "Spine"], core, 0.08), (["Belly"], front, 0.1),
                                   (["LeftUpLeg", "RightUpLeg", "Hips"], legs, 0.05)])
-    ch.add("hips", f, V(-0.42, 0.70, -0.36), V(0.42, 1.12, 0.56), 0.008, colour, skin, pattern="fur", tris=900)
+    ch.add("hips", f, V(-0.42, 0.70, -0.36), V(0.42, 1.12, 0.56), 0.008, colour, skin, pattern="fur", tris=420)
 
 
 # ---- shoulders, arms --------------------------------------------------------------------------
 
 
-def _arm_colour(el):
+def _arm_colour(el, paint=None):
     def colour(pos, nrm):
         # slate upper arm, frost from the elbow down
         c = mix(FROST, SLATE, smoothstep(el[1] - 0.02, el[1] + 0.07, pos[:, 1]))
-        return c * (0.93 + 0.08 * noise3(pos, 15, 6))[:, None]
+        c = c * (0.93 + 0.08 * noise3(pos, 15, 6))[:, None]
+        return paint(pos, c) if paint else c
     return colour
 
 
-def add_arms(ch, rig):
+def _arm_pattern(bald):
+    def pattern(pos):
+        return np.where(bald(pos), "plain", "fur")
+    return pattern
+
+
+def arm_field(rig, s):
+    """The arm on side s ("Left"/"Right"): a thin upper arm, then a club of a forearm (7 cm at the
+    elbow, 11 cm at 70%, 8.5 cm at the wrist) with a pointed elbow."""
+    side = 1 if s == "Left" else -1
+    arm, el, wr = J(rig, s + "Arm"), J(rig, s + "ForeArm"), J(rig, s + "Hand")
+    at = lambda b, q: rig.at(s + b, [q[0] * side, q[1], q[2]])   # noqa: E731
+    club = [at("ForeArm", [-0.02, 0, 0]), at("ForeArm", [0.10, 0.004, -0.004]), at("ForeArm", [0.32, 0.012, -0.01]), wr]
+    u_arm = [arm, at("Arm", [0.24, 0, 0]), el]
+    swell = rig.at(s + "ForeArm", [0.30 * side, 0.025, -0.012])
+    point = el + rig.W[rig.i[s + "ForeArm"]] @ V(0, 0, -0.03)
+
+    def f(p):
+        d = chain(p, u_arm, [0.06, 0.058, 0.062], 0.0)
+        d = smin(d, chain(p, club, [0.068, 0.085, 0.11, 0.084], 0.0), 0.04)
+        d = smin(d, ell(p, swell, V(0.10, 0.10, 0.09)), 0.05)          # the club's swell
+        d = smin(d, sphere(p, point, 0.06), 0.03)                       # the elbow point
+        return d + 0.0025 * noise3(p, 28, 5 + side)
+    return f
+
+
+def add_arms(ch, rig, bite=None):
+    """bite = (paint, bald) for the right forearm's scar (see the gear module)."""
     for s, side in (("Left", 1), ("Right", -1)):
         sh = J(rig, s + "Shoulder")
         arm, el, wr = J(rig, s + "Arm"), J(rig, s + "ForeArm"), J(rig, s + "Hand")
-        sm = V(0.32 * side, 1.74, 0.0)
-        ch.add(f"shoulder{s}", lambda p, c=sm: ell(p, c, V(0.14, 0.12, 0.14)) + 0.003 * noise3(p, 18, 2), sm - 0.17, sm + 0.17, 0.008,
-               SLATE, s + "Shoulder", pattern="fur", tris=300)
-        ch.add(f"ball{s}", lambda p, c=arm: sphere(p, c, 0.13), arm - 0.15, arm + 0.15, 0.008, SLATE, s + "Arm", pattern="fur", tris=260)
+        sm = V(0.30 * side, 1.69, 0.0)
+        ch.add(f"shoulder{s}", lambda p, c=sm: ell(p, c, V(0.14, 0.11, 0.14)) + 0.003 * noise3(p, 18, 2), sm - 0.17, sm + 0.17, 0.008,
+               SLATE, s + "Shoulder", pattern="fur", tris=140)
+        ch.add(f"ball{s}", lambda p, c=arm: sphere(p, c - V(0, 0.03, 0), 0.085), arm - 0.15, arm + 0.15, 0.008, SLATE, s + "Arm", pattern="fur", tris=110)
 
-        at = lambda b, q, s=s, side=side: rig.at(s + b, [q[0] * side, q[1], q[2]])   # noqa: E731
-        club = [at("ForeArm", [-0.02, 0, 0]), at("ForeArm", [0.10, 0.004, -0.004]), at("ForeArm", [0.32, 0.012, -0.01]), wr]
-        u_arm = [arm, at("Arm", [0.24, 0, 0]), el]
+        f = arm_field(rig, s)
 
-        def f(p, club=club, u_arm=u_arm, el=el, side=side, s=s):
-            d = chain(p, u_arm, [0.07, 0.058, 0.062], 0.0)
-            d = smin(d, chain(p, club, [0.068, 0.085, 0.11, 0.084], 0.0), 0.04)
-            d = smin(d, ell(p, rig.at(s + "ForeArm", [0.30 * side, 0.025, -0.012]), V(0.10, 0.10, 0.09)), 0.05)   # the club's swell
-            d = smin(d, sphere(p, el + rig.W[rig.i[s + "ForeArm"]] @ V(0, 0, -0.03), 0.06), 0.03)                      # the elbow point
-            return d + 0.0025 * noise3(p, 28, 5 + side)
-
-        colour = _arm_colour(el)
+        scar = bite if (bite and side < 0) else None
+        colour = _arm_colour(el, scar[0] if scar else None)
         lo = np.minimum(arm, wr) - 0.16
         hi = np.maximum(arm, wr) + 0.16
         ch.add(f"arm{s}", f, lo, hi, 0.005, colour, lambda pos, s=s: weights(rig, pos, [([s + "Arm", s + "ForeArm", s + "Hand"], 1.0, 0.045)]),
-               pattern="fur", tris=1100)
+               pattern=_arm_pattern(scar[1]) if scar else "fur", tris=680)
         # three soot spikes off the back of each elbow, not matched left and right
         Wf = rig.W[rig.i[s + "ForeArm"]]
         spikes = []
@@ -161,7 +181,7 @@ def add_arms(ch, rig):
             ang = a + (8 if side < 0 else 0)
             dl = rot([1, 0, 0], ang) @ V(-0.55 * side, 0.0, -1.0)
             base = el + Wf @ V(0.015 * side, up + 0.02 * np.sin(np.radians(ang)), -0.05)
-            spikes.append(cone(base, Wf @ dl, ln * (0.9 if side < 0 else 1.0), 0.026, bend=Wf @ V(0.25 * side, 0, 0.1), n=5))
+            spikes.append(cone(base, Wf @ dl, ln * (0.9 if side < 0 else 1.0), 0.026, bend=Wf @ V(0.25 * side, 0, 0.1), n=5, seg=5))
         ch.add_mesh(f"elbowfur{s}", join_meshes(spikes), SOOT, lambda pos, s=s: weights(rig, pos, [([s + "Arm", s + "ForeArm"], 1.0, 0.03)]),
                     pattern="fur")
 
@@ -202,11 +222,11 @@ def add_mittens(ch, rig):
     for s, side in (("Left", 1), ("Right", -1)):
         W, Jh = rig.W[rig.i[s + "Hand"]], J(rig, s + "Hand")
         f = lambda p, W=W, Jh=Jh, side=side: mitten_local(((p - Jh) @ W) * V(side, 1, 1))   # noqa: E731
-        ends = [Jh + W @ V(x * side, y, z) for x in (-0.06, 0.30) for y in (-0.13, 0.08) for z in (-0.12, 0.15)]
+        ends = [Jh + W @ V(x * side, y, z) for x in (-0.13, 0.34) for y in (-0.21, 0.14) for z in (-0.14, 0.17)]
         lo, hi = np.min(ends, 0) - 0.02, np.max(ends, 0) + 0.02
 
         colour = _mitten_colour(W, Jh, side)
-        ch.add(f"mitt{s}", f, lo, hi, 0.0032, colour, s + "Hand", pattern="knit", tris=900)
+        ch.add(f"mitt{s}", f, lo, hi, 0.0032, colour, s + "Hand", pattern="knit", tris=520)
         # five dark claw tips poking through the end: never a matched pair
         claws = []
         tips = [(0.255, -0.105, -0.06, 0.030), (0.27, -0.112, -0.02, 0.034), (0.268, -0.108, 0.025, 0.031), (0.25, -0.1, 0.065, 0.026),
@@ -215,7 +235,7 @@ def add_mittens(ch, rig):
             jit = (0.006 * np.sin(k * 3.1 + side), 0.004 * np.cos(k * 2.3 - side))
             base = Jh + W @ V(x * side, y + jit[0], z + jit[1])
             dl = W @ V(0.35 * side, -1.0, 0.25 * (z - 0.02) / 0.08)
-            claws.append(cone(base, dl, ln * (1.0 + 0.15 * np.sin(k * 1.7 + 2 * side)), 0.006, bend=W @ V(-0.3 * side, 0, 0), n=4, seg=5))
+            claws.append(cone(base, dl, ln * (1.0 + 0.15 * np.sin(k * 1.7 + 2 * side)), 0.006, bend=W @ V(-0.3 * side, 0, 0), n=4, seg=4))
         ch.add_mesh(f"claws{s}", join_meshes(claws), HORN, s + "Hand", mat="gloss")
         # a yarn bow on the back of the wrist
         bow = []
@@ -223,9 +243,9 @@ def add_mittens(ch, rig):
         for k, sgn in enumerate((1, -1)):
             ang = np.linspace(0, 2 * np.pi, 9)
             loop = [c0 + W @ V(0.012 * side * np.sin(a), 0.008 + 0.01 * (1 - np.cos(a)), sgn * (0.012 + 0.018 * (1 - np.cos(a)) / 2)) for a in ang]
-            bow.append(tube_mesh(np.array(loop), 0.0045, seg=4))
+            bow.append(tube_mesh(np.array(loop), 0.0045, seg=3))
             tail = [c0 + W @ V(0.0, 0.004, sgn * 0.004), c0 + W @ V(0.022 * side, -0.004, sgn * 0.016), c0 + W @ V(0.045 * side, -0.016, sgn * 0.02)]
-            bow.append(tube_mesh(np.array(tail), 0.004, seg=4))
+            bow.append(tube_mesh(np.array(tail), 0.004, seg=3))
         yarn = CHARCOAL if side < 0 else OATMEAL * 0.92
         ch.add_mesh(f"bow{s}", join_meshes(bow), yarn, s + "Hand", pattern="knit")
 
@@ -272,7 +292,7 @@ def add_tail(ch, rig):
                                  ("TailTip", smoothstep(0.42, 0.62, t))])
     end = TAIL_ROOT + TAIL_DIR * TAIL_LEN
     ch.add("tail", f, np.minimum(TAIL_ROOT, end) - 0.13, np.maximum(TAIL_ROOT, end) + 0.13, 0.005, colour, skin, pattern="fur",
-           clamp=lambda pos: t_of(pos) > 0.5, tris=1000)
+           clamp=lambda pos: t_of(pos) > 0.5, tris=600)
 
 
 _ = (capsule, torus, rigid, smax)

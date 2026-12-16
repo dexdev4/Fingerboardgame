@@ -67,7 +67,8 @@ _C = _centre(_S)
 _RAD = 0.02 * (1 - 0.1 * smoothstep(0.2, 0.75, _S)) * (1 + 0.04 * np.sin(_S * 23))
 _SHAFT = sweep(_C, V(1, 0, 0), _RAD, _RAD)
 _GS = np.arange(-0.125, 0.126, 0.003)
-_GRIP = sweep(_centre(_GS), V(1, 0, 0), 0.0213, 0.0213)
+GRIP_R = 0.0236                         # the wrapped grip stands 3-4 mm proud of the shaft and its grain
+_GRIP = sweep(_centre(_GS), V(1, 0, 0), GRIP_R, GRIP_R)
 
 
 def _theta(q):
@@ -81,6 +82,9 @@ def shaft_local(q):
     # grain grooves along the wood and a knot
     d = d + 0.0009 * np.abs(np.sin(th * 5 + 9 * q[:, 1] + 0.6 * noise3(q, 30, 2))) - 0.0006
     d = smin(d, sphere(q, V(-0.017, 0.28, 0.006), 0.009), 0.006)
+    # under the grip the wood is carved down, so only the wrap's surface shows there (no z-fight)
+    under = np.hypot(q[:, 0] - bends(q[:, 1])[0], q[:, 2] - bends(q[:, 1])[1]) - 0.0175
+    d = smax(d, -smax(-under, np.abs(q[:, 1]) - 0.117, 0.003), 0.002)
     # the splintered break at the foot: long spikes standing down from a ragged edge
     t = np.mod(th * 7 / (2 * np.pi) + 0.25 * noise3(q * V(1, 0, 1), 60, 4), 1.0)
     spikes = np.clip(1 - np.abs(t - 0.5) * 2.6, 0, 1) ** 1.5 * (0.6 + 0.4 * noise3(q * V(1, 0, 1), 90, 5))
@@ -92,8 +96,12 @@ def grip_local(q):
     th = _theta(q)
     d = _GRIP(q)
     wrap = np.abs(np.sin((q[:, 1] * 2 * np.pi / 0.024) + th * 0.5))           # the strip wound round
-    d = d + 0.0012 * wrap
-    return smax(d, np.abs(q[:, 1]) - 0.12 - 0.004 * noise3(q, 120, 3), 0.002)
+    d = d + 0.0009 * wrap
+    d = smax(d, np.abs(q[:, 1]) - 0.12 - 0.003 * noise3(q, 120, 3), 0.004)    # bevelled ends
+    for y0 in (-0.112, 0.112):                                                  # a fatter turn of wrap at each end
+        c = V(*_centre(np.array([y0]))[0])
+        d = smin(d, torus(q, c, GRIP_R + 0.0005, 0.0032), 0.003)
+    return d
 
 
 def wood_colour(pos, nrm):
@@ -107,8 +115,8 @@ def wood_colour(pos, nrm):
 
 
 # ---- iron and tin fittings ------------------------------------------------------------------
-BELL_A = V(0, 0.772, 0.014)              # the bell's crown, riveted to the top of the shaft
-BELL_D = normalize(V(0, -0.55, 1.0))      # its mouth faces forward and down, away from the hook
+BELL_A = V(0, 0.79, 0.046)               # the bell's crown, hung from a bracket at the top of the shaft
+BELL_D = normalize(V(0, -1.0, 0.3))       # it hangs mouth-down like a real snuffer (the hook curls the other way)
 TOP = V(0, 0.792, 0)                      # the very tip: the shaft's capped end
 
 
@@ -123,8 +131,9 @@ def bell_local(q):
     d = smin(d, sphere(q, BELL_A + BELL_D * 0.006, 0.0135), 0.006)              # the bell's rounded crown
     lip = torus(q, BELL_A + BELL_D * 0.079, 0.0302, 0.0032, axis=BELL_D)
     d = smin(d, lip, 0.003)
-    d = smin(d, capsule(q, V(0, 0.735, 0), TOP - V(0, 0.008, 0), 0.0145), 0.006)   # the iron ferrule capping the shaft
-    d = smin(d, sphere(q, TOP, 0.009), 0.004)
+    d = smin(d, capsule(q, V(0, 0.735, -0.016), TOP - V(0, 0.008, 0.012), 0.0145), 0.006)   # the iron ferrule capping the shaft
+    d = smin(d, sphere(q, TOP - V(0, 0, 0.012), 0.009), 0.004)
+    d = smin(d, capsule(q, TOP - V(0, 0.004, 0.008), BELL_A + V(0, 0.004, 0), 0.0042), 0.003)       # the bracket the bell hangs from
     return d
 
 
@@ -132,7 +141,7 @@ def _hook_path():
     c, r = V(0, 0.615, -0.078), 0.05
     a = np.radians(np.linspace(90, -138, 40))
     arc = np.stack([np.zeros_like(a), c[1] + r * np.sin(a), c[2] - r * np.cos(a)], 1)
-    lead = np.array([V(0, 0.66, 0.0), V(0, 0.665, -0.03)])
+    lead = np.array([V(0, 0.66, -0.012), V(0, 0.665, -0.04)])
     P, _ = spline(np.vstack([lead, arc[1:]]), 0.003)
     return P
 
@@ -143,7 +152,7 @@ _HOOK = sweep(_HOOK_P, V(1, 0, 0), np.linspace(0.0062, 0.0045, len(_HOOK_P)), np
 
 def hook_local(q):
     d = _HOOK(q)
-    d = smin(d, torus(q, V(0, 0.655, 0), 0.0195, 0.005), 0.003)                  # the collar it is forged onto
+    d = smin(d, torus(q, V(*_centre(np.array([0.655]))[0]), 0.0195, 0.005), 0.003)   # the collar it is forged onto (round the shaft)
     return d
 
 
@@ -227,8 +236,9 @@ def add_pole(ch, rig, channel):
     lo, hi = np.minimum(FOOT, TIP) - 0.07, np.maximum(FOOT, TIP) + 0.07
     ch.add("pole_shaft", local(shaft_local), lo, hi, 0.0032, wood_colour, "Hips", prop="pole", tris=380)
     glo, ghi = to_world(_centre(np.array([-0.14]))[0]), to_world(_centre(np.array([0.14]))[0])
-    ch.add("pole_grip", local(grip_local), np.minimum(glo, ghi) - 0.035, np.maximum(glo, ghi) + 0.035, 0.0024, TICK_GROUND, "Hips",
-           prop="pole", pattern="ticking", puv=lambda pos: planar_u(pos, O, AXIS), tris=140)
+    ch.region("grip", base="ticking", stripe="#4E5A74", scale=0.6, fade=0.0)
+    ch.add("pole_grip", local(grip_local), np.minimum(glo, ghi) - 0.035, np.maximum(glo, ghi) + 0.035, 0.0022, TICK_GROUND, "Hips",
+           prop="pole", pattern="grip", puv=lambda pos: planar_u(pos, O + AXIS * 0.02, AXIS), tris=200)
     tlo, thi = to_world(V(0, 0.54, 0)), to_world(V(0, 0.83, 0))
     ch.add("pole_bell", local(bell_local), np.minimum(tlo, thi) - 0.13, np.maximum(tlo, thi) + 0.13, 0.0018, metal_colour, "Hips",
            prop="pole", mat="metal", tris=180)

@@ -9,7 +9,7 @@ eye's outer half; mutton-chop ruffs; tall leaf ears, the left one notched and ki
 
 import numpy as np
 
-from sculpt import capsule, ell, join_meshes, mix, noise3, normalize, rot, sd_round_cone, smax, smin, smoothstep, sphere, spline, sweep, torus, tri_wave
+from sculpt import capsule, ell, join_meshes, sheet_mesh, mix, noise3, normalize, rot, sd_round_cone, smax, smin, smoothstep, sphere, spline, sweep, torus, tri_wave
 
 from characters._woolgather_body import cone
 from characters._woolgather_common import (EAR_BASE, EYE_L, EYE_R, FROST, HINGE, MAUVE, MAW, MOON, NOSE, SCAR, SEAM_FRONT, SLATE, SOCKET,
@@ -161,14 +161,14 @@ def upper_teeth():
             d = V(0.12 * s * (k > 1), -1, 0.06 + 0.04 * np.sin(k * 2.1 + s))
             if s < 0 and k == 2:
                 d = rot([1, 0, 0], -15) @ V(-0.08, -1, 0)                  # the right canine splays forward
-            teeth.append(cone(base + V(0, 0.012, 0), d, lens[k] + 0.012, r0, bend=(0, 0, 0.04), n=4, seg=6, power=0.9))
+            teeth.append(cone(base + V(0, 0.012, 0), d, lens[k] + 0.012, r0, bend=(0, 0, 0.04), n=4, seg=5, power=0.9))
     return join_meshes(teeth)
 
 
 def add_head(ch, rig):
     lo, hi = V(-0.20, 1.70, 0.12), V(0.20, 2.10, 0.86)
-    ch.add("head", upper_field, lo, hi, 0.0028, head_colour, "Head", pattern="fur", tris=3200, inside=socket_field)
-    ch.add("nose", nose_field, V(-0.08, 1.78, 0.68), V(0.06, 1.90, 0.84), 0.002, NOSE, "Head", mat="gloss", tris=360,
+    ch.add("head", upper_field, lo, hi, 0.0028, head_colour, "Head", pattern="fur", tris=1900, inside=socket_field)
+    ch.add("nose", nose_field, V(-0.09, 1.76, 0.64), V(0.07, 1.92, 0.88), 0.002, NOSE, "Head", mat="gloss", tris=240,
            inside=nostrils)
     ch.add_mesh("teeth", upper_teeth(), lambda pos, nrm: TOOTH * (0.94 + 0.08 * noise3(pos, 90, 2))[:, None], "Head")
     add_eyes(ch)
@@ -231,9 +231,9 @@ def add_jaw(ch, rig):
         c = FROST * (0.94 + 0.07 * noise3(pos, 22, 4))[:, None]
         top = (seam(pos) > -0.012) & (np.sum(nrm * SEAM_N, 1) > 0.4)
         return np.where(top[:, None], MAW, c)
-    ch.add("jaw", jaw_field, V(-0.15, 1.66, 0.18), V(0.15, 1.90, 0.78), 0.003, colour, "Jaw", pattern="fur", tris=900)
-    ch.add("jawteeth", lower_teeth_field, V(-0.12, 1.78, 0.36), V(0.12, 1.88, 0.75), 0.0022, TOOTH, "Jaw", tris=420)
-    ch.add("tongue", tongue_field, V(-0.07, 1.77, 0.34), V(0.07, 1.86, 0.71), 0.0025, TONGUE, "Jaw", mat="gloss", tris=260)
+    ch.add("jaw", jaw_field, V(-0.15, 1.66, 0.18), V(0.15, 1.90, 0.78), 0.003, colour, "Jaw", pattern="fur", tris=560)
+    ch.add("jawteeth", lower_teeth_field, V(-0.12, 1.74, 0.36), V(0.12, 1.92, 0.76), 0.0022, TOOTH, "Jaw", tris=260)
+    ch.add("tongue", tongue_field, V(-0.08, 1.73, 0.33), V(0.08, 1.90, 0.73), 0.0042, TONGUE, "Jaw", mat="gloss", tris=180)
 
 
 # ---- eyes: glowing domes in black lid rings, pupils, the left's drooping lid, the halo -------------
@@ -244,9 +244,9 @@ def add_eyes(ch):
         base, axis, C, r, a = eye(s)
         dome = lambda p, base=base, axis=axis, C=C, r=r: smax(sphere(p, C, r), (base - axis * 0.004 - p) @ axis, 0.002)   # noqa: E731
         box = (base - 0.06, base + 0.06)
-        ch.add(f"eye{tag}", dome, *box, 0.0016, MOON, "Head", mat="glow", glow="eyes", tris=240, ao=0)
+        ch.add(f"eye{tag}", dome, *box, 0.0028, MOON, "Head", mat="glow", glow="eyes", tris=190, ao=0)
         ring = lambda p, base=base, axis=axis, a=a: torus(p, base + axis * 0.002, a + 0.002, 0.0065, axis)   # noqa: E731
-        ch.add(f"lid{tag}", ring, *box, 0.0016, SOCKET, "Head", mat="gloss", tris=260)
+        ch.add(f"lid{tag}", ring, *box, 0.0016, SOCKET, "Head", mat="gloss", tris=160)
         # the pupil: 9 mm, gloss black, fixed, aimed a little down
         n = normalize(axis + V(0, -0.32, 0))
         pc = C + n * (r + 0.0005)
@@ -254,7 +254,7 @@ def add_eyes(ch):
                pc - 0.01, pc + 0.01, 0.0009, SOCKET, "Head", mat="gloss", tris=60)
         # the halo ring (the stress-scale fallback and the Lull), at 35% of the glow colour
         halo = lambda p, base=base, axis=axis, a=a: torus(p, base - axis * 0.002, a + 0.0125, 0.0035, axis)   # noqa: E731
-        ch.add(f"halo{tag}", halo, *box, 0.0014, MOON * 0.35, "Head", mat="glow", glow="halo", tris=140, ao=0)
+        ch.add(f"halo{tag}", halo, *box, 0.0014, MOON * 0.35, "Head", mat="glow", glow="halo", tris=90, ao=0)
     # the left eye's drooping bald scarred lid: a shell over its top half, sagging toward the outside
     base, axis, C, r, a = eye(1)
 
@@ -266,7 +266,7 @@ def add_eyes(ch):
         d = smax(d, -edge, 0.003)
         d = smax(d, (base - axis * 0.01 - p) @ axis, 0.003)
         return d
-    ch.add("droopL", lid, base - 0.06, base + 0.06, 0.0015, SCAR, "Head", tris=240)
+    ch.add("droopL", lid, base - 0.06, base + 0.06, 0.0015, SCAR, "Head", tris=150)
 
 
 # ---- the brow bar (on Brow) -------------------------------------------------------------------------
@@ -314,7 +314,7 @@ def add_brow(ch):
 
     def colour(pos, nrm):
         return FROST * ((1.04 + 0.06 * noise3(pos, 30, 3)) * (0.86 + 0.14 * np.clip(nrm[:, 1] + 0.4, 0, 1)))[:, None]
-    ch.add("brow", f, V(-0.2, 1.93, 0.36), V(0.2, 2.08, 0.53), 0.002, colour, "Brow", pattern="fur", tris=420)
+    ch.add("brow", f, V(-0.2, 1.93, 0.36), V(0.2, 2.08, 0.53), 0.002, colour, "Brow", pattern="fur", tris=330)
     tl = []
     for s in (1, -1):
         end = path[0 if s < 0 else -1]
@@ -354,7 +354,7 @@ def add_ruffs(ch):
             return mix(FROST * 1.05, FROST * 0.78, root) * (0.95 + 0.08 * noise3(pos, 35, 7))[:, None]
         lo = V(min(0.06 * s, 0.24 * s) - 0.01, 1.68, 0.16)
         hi = V(max(0.06 * s, 0.24 * s) + 0.01, 1.95, 0.46)
-        ch.add(f"ruff{tag}", f, lo, hi, 0.0026, colour, "Head", pattern="fur", tris=320)
+        ch.add(f"ruff{tag}", f, lo, hi, 0.0026, colour, "Head", pattern="fur", tris=240)
 
 
 # ---- ears (on EarL / EarR): tall leaves, mauve inside, soot backs; the left notched and kinked ------
@@ -398,26 +398,62 @@ def ear_local(q, side):
     return d * 0.85
 
 
-def _ear_colour(R, base):
-    def colour(pos, nrm):
-        q = (pos - base) @ R
-        n = nrm @ R
-        t = np.clip(q[:, 1] / 0.32, 0, 1)
-        w = 0.05 * np.clip(1.15 * np.sin(np.pi * t ** 0.62), 0.08, 1.0)
-        inner = (n[:, 2] > 0.35) & (np.abs(q[:, 0]) < w * 0.8)
-        return np.where(inner[:, None], MAUVE * (0.9 + 0.12 * smoothstep(0.05, 0.25, q[:, 1]))[:, None], SOOT * 1.1)
-    return colour
+def ear_width(y):
+    t = np.clip(y / 0.32, 0, 1)
+    w = 0.05 * np.clip(1.15 * np.sin(np.pi * t ** 0.62), 0.06, 1.0)
+    return np.where(y < 0.04, 0.045, w)
+
+
+def ear_grid(side, nu=13, nv=25):
+    """The ear as a cupped sheet in its own frame (x outward, y along from the pivot, z the cup's
+    face), 0.33 long above the pivot plus 3 cm buried in the crown."""
+    u = np.linspace(-1, 1, nu)
+    y = np.linspace(-0.03, 0.33, nv)
+    U, Y = np.meshgrid(u, y, indexing="ij")
+    w = ear_width(Y)
+    X = U * w
+    Z = -0.03 * (1 - U * U) * np.sin(np.pi * np.clip(Y / 0.30, 0, 1)) + 0.01 * U * U
+    if side > 0:
+        # the kinked, flopped tip: the top 7 cm fold forward and out by 55 degrees
+        h = np.maximum(Y - 0.25, 0)
+        ang = np.radians(55)
+        Y2 = np.where(Y > 0.25, 0.25 + h * np.cos(ang) - Z * np.sin(ang), Y)
+        Z2 = np.where(Y > 0.25, Z * np.cos(ang) + h * np.sin(ang), Z)
+        X = X + 0.012 * h / 0.08
+        Y, Z = Y2, Z2
+    return np.stack([X, Y, Z], -1), U
 
 
 def add_ears(ch):
     for side, tag in ((1, "L"), (-1, "R")):
         base = EAR_BASE * V(side, 1, 1)
         R = ear_frame(side)
-        f = lambda p, base=base, R=R, side=side: ear_local((p - base) @ R, side)   # noqa: E731
-        corners = np.array([base + R @ V(x, y, z) for x in (-0.08, 0.08) for y in (-0.09, 0.36) for z in (-0.08, 0.12)])
+        nu, nv = 13, 25
+        G, U = ear_grid(side, nu, nv)[0], np.linspace(-1, 1, nu)
+        ys = np.linspace(-0.03, 0.33, nv)
 
-        colour = _ear_colour(R, base)
-        ch.add(f"ear{tag}", f, corners.min(0), corners.max(0), 0.0022, colour, "Ear" + tag, pattern="fur", tris=380)
+        def keep(u, v, side=side):
+            if side < 0:
+                return np.ones(len(u), bool)
+            # the flock's lug mark: two square notches, 2.5 cm, cut into the outer edge
+            y = -0.03 + v * 0.36
+            x = (u * 2 - 1)
+            cut = np.zeros(len(u), bool)
+            for yc in (0.13, 0.19):
+                cut |= (np.abs(y - yc) < 0.0125) & (x * ear_width(y) > ear_width(y) - 0.024)
+            return ~cut
+        Gw = base + G.reshape(-1, 3) @ R.T
+        Gw = Gw.reshape(G.shape)
+        if side < 0:
+            Gw = Gw[::-1]                                                     # keep the cup's face as the sheet's front
+        mesh = sheet_mesh(Gw, 0.012, keep=keep if side > 0 else None, tris=290)
+
+        def colour(pos, nrm, sd, R=R, base=base, side=side):
+            q = (pos - base) @ R
+            inner = (sd > 0) & (np.abs(q[:, 0]) < ear_width(q[:, 1]) * 0.78) & (q[:, 1] > 0.03)
+            pink = MAUVE * (0.88 + 0.14 * smoothstep(0.05, 0.25, q[:, 1]))[:, None]
+            return np.where(inner[:, None], pink, SOOT * (1.1 + 0.1 * noise3(pos, 30, 2))[:, None])
+        ch.add_mesh(f"ear{tag}", mesh, colour, "Ear" + tag, pattern="fur")
 
 
 # ---- the neck (mostly buried in the fleece collar) and the back dewlap roll ---------------------------
@@ -438,7 +474,7 @@ def add_neck(ch, rig):
     def skin(pos):
         t = smoothstep(1.76, 1.88, pos[:, 1] + 0.3 * (pos[:, 2] - 0.15))
         return direct(rig, pos, [("Spine2", smoothstep(1.78, 1.70, pos[:, 1]) * 0.6), ("Neck", 1 - t), ("Head", t)])
-    ch.add("neck", f, V(-0.18, 1.52, -0.12), V(0.18, 1.92, 0.56), 0.0045, colour, skin, pattern="fur", tris=700)
+    ch.add("neck", f, V(-0.18, 1.50, -0.12), V(0.18, 1.94, 0.56), 0.0045, colour, skin, pattern="fur", tris=360)
     # a throat tuft (frost) under the dewlaps, over the collar
     tuft = [cone(V(0.01 * k, 1.735, 0.40 - 0.01 * abs(k)), V(0.15 * k, -1, 0.5), 0.07 - 0.01 * abs(k), 0.022, bend=(0, 0, -0.2), n=5) for k in (-1, 0, 1)]
     ch.add_mesh("throattuft", join_meshes(tuft), FROST * 0.98, ["Neck", "Head"], pattern="fur")
