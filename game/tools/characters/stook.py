@@ -70,9 +70,11 @@ def build():
     for k, tint in enumerate(PATCH_TINTS):
         ch.slot("coat", tint, Ja + d * (0.05 + 0.046 * k), (0.18, 0.18), normal=d, depth=0.023, round=0.04)
 
-    # the Hearth-end's light: the bible's 0.30 reach tinted the whole coat front cream (the term has no
-    # normal factor), so it reaches 0.19: the sternum, the lowest hoop, the nest and the lining near it
-    ch.bounce(body.WICK, radius=0.19, colour="#F2DFB0")
+    # the Hearth-end's light. The term has no normal factor, so a sphere round the wick tinted the
+    # whole cage cream and the flame read white on bone. It is centred in front of the sternum
+    # instead, reaching 0.15: the sternum, the front rib faces and the front of the nest catch it,
+    # while the smoked back ribs and spine behind the flame stay dark (a lit flame on a dark field)
+    ch.bounce(V(0, 1.20, 0.125), radius=0.15, colour="#F2DFB0")
     ch.anchor("flame", "Flame", body.WICK + V(0, 0.04, 0))
     ch.anchor("wick", "Spine2", body.WICK)
     ch.anchor("chest", "Spine2", V(0, 1.21, 0.13))

@@ -29,8 +29,39 @@ OAT = hexcol("#A39066")
 LINING = hexcol("#33403C")
 
 
+SOOT = hexcol("#3E382D")
+SCORCH = hexcol("#4A3A22")
+
+
 def bone_colour(pos, nrm):
     return BONE * (1 + 0.035 * noise3(pos, 30, 1) + 0.02 * noise3(pos, 110, 2))[:, None]
+
+
+def rib_colour(pos, nrm):
+    """The ribcage: clean bone outside, but forty-one years of candle smoke have stained the inside
+    of the cage. Faces turned into the cage, the back ribs and the thoracic spine go smoked
+    (#8E8468) to soot, deepest above the wick, so the flame burns on a dark field and is not
+    white on bone. The sternum's front and the outsides of the front ribs stay pale."""
+    c = bone_colour(pos, nrm)
+    x, y, z = pos[:, 0], pos[:, 1], pos[:, 2]
+    radial = np.stack([x, np.zeros(len(pos)), z - 0.02], 1)
+    radial = radial / np.maximum(np.linalg.norm(radial, axis=1), 1e-6)[:, None]
+    inner = smoothstep(-0.2, 0.5, -np.sum(nrm * radial, 1))
+    back = smoothstep(0.04, -0.05, z)
+    rise = smoothstep(1.12, 1.22, y)
+    spine = smoothstep(0.034, 0.018, np.abs(x)) * smoothstep(-0.035, -0.05, z)
+    blot = 0.85 + 0.3 * noise3(pos, 45, 23)
+    w = np.clip(np.maximum(inner * (0.65 + 0.35 * back), back * 0.5) * (0.6 + 0.4 * rise) * blot, 0, 1)
+    c = mix(c, SMOKE, np.maximum(w, spine))
+    deep = np.clip(np.maximum(inner * (0.35 + 0.65 * back) * rise, spine * (0.6 + 0.4 * rise)) * blot, 0, 1)
+    return mix(c, SOOT, 0.85 * deep)
+
+
+def cage_inside(p):
+    """The back of the cage's hollow, behind the wick: its walls (the back ribs and the spine) go
+    dark in the occlusion too, so the flame always has a dark field behind it."""
+    d = ell(p, V(0, 1.225, 0.005), [0.15, 0.16, 0.125])
+    return np.maximum(d, (p[:, 2] - 0.0) * 0.6) * 0.5
 
 
 # ---- neck, ribcage, spine, pelvis ----------------------------------------------------------------
@@ -62,7 +93,7 @@ def rib_hoops():
     B = [0.07, 0.082, 0.09, 0.095, 0.094, 0.088]
     out = []
     for i in range(6):
-        y0 = 1.326 - i * 0.042
+        y0 = 1.32 - i * 0.042                     # a gap lines up with the flame's bulb, in front and in profile
         phi = np.linspace(-np.pi + 0.18, np.pi - 0.18, 160) if i < 5 else np.linspace(0.42, np.pi - 0.18, 80)
         pts = np.stack([A[i] * np.sin(phi), y0 - 0.02 * (1 + np.cos(phi)) / 2, 0.02 + B[i] * np.cos(phi)], 1)
         out.append(sweep(pts, V(0, 1, 0), 0.0095, 0.0068))
@@ -84,9 +115,11 @@ def ribcage(p):
         c = V(0, 1.115 + k * 0.036, -0.066)
         d = smin(d, ell(p, c, [0.019, 0.017, 0.017]), 0.006)
         d = smin(d, ell(p, c + V(0, -0.004, -0.02), [0.006, 0.012, 0.012]), 0.004)
-    # the keel sternum
-    keel = sd_round_cone(p, V(0, 1.33, 0.098), V(0, 1.14, 0.104), 0.017, 0.009)
+    # the keel sternum: narrow side to side (2.2 cm, a little wider at the top) and deep front to
+    # back, so it hides as little of the flame behind it as it can
+    keel = sd_round_cone(p, V(0, 1.33, 0.098), V(0, 1.14, 0.104), 0.017, 0.011)
     keel = smax(keel, np.abs(p[:, 2] - 0.102) - 0.012 - 0.01 * smoothstep(0.0, 0.02, -np.abs(p[:, 0]) + 0.02), 0.004)
+    keel = smax(keel, np.abs(p[:, 0]) - 0.011 - 0.004 * smoothstep(1.29, 1.33, p[:, 1]), 0.004)
     keel = smin(keel, _KEEL(p), 0.006)
     d = smin(d, keel, 0.006)
     return d + 0.0008 * noise3(p, 60, 21)
@@ -176,15 +209,15 @@ CHANNEL = (V(0.116, -0.043, 0.0), 0.0225)              # the right hand's grip: 
 
 def hand_right_local(q):
     """The right hand, sculpted in the left's frame (it is mirrored onto the right bones): four
-    jointed fingers curled round the pole's 4.5 cm channel (axis along z, toward the thumb), each
-    with ball knuckles and stopping at a different point round it, and a thumb whose pad presses
-    on the inside of the curl, so it reads as a bony hand holding nothing rather than a crook."""
+    jointed fingers curled about 200 degrees round the pole's 4.5 cm channel (axis along z, toward
+    the thumb), each with ball knuckles and stopping at a different point round it, and a thumb
+    whose pad stops 2 cm short of the fingertips: an open C-hook, never a closed ring."""
     c, rc = CHANNEL
     d = box(q, V(0.045, 0.0, 0.0), [0.046, 0.0155, 0.0425], r=0.012)
     d = smin(d, ell(q, V(0.006, 0.0, 0.0), [0.016, 0.017, 0.035]), 0.01)
     rr = rc + 0.0105                                    # the fingers' centreline round the channel
     # (z at the knuckle, how far round it curls in degrees, fan in degrees, finger radius)
-    for z, wrap, fan, rf in ((0.031, 200, 5, 0.0094), (0.0105, 222, 1.5, 0.0097), (-0.0105, 212, -2, 0.0095), (-0.031, 178, -6, 0.0088)):
+    for z, wrap, fan, rf in ((0.031, 198, 5, 0.0094), (0.0105, 214, 1.5, 0.0097), (-0.0105, 205, -2, 0.0095), (-0.031, 183, -6, 0.0088)):
         k0 = V(0.093, 0.002, z)
         d = smin(d, sphere(q, k0, 0.0122), 0.004)                                     # ball knuckle on the palm
         a0 = np.degrees(np.arctan2(k0[1] - c[1], k0[0] - c[0]))
@@ -197,9 +230,10 @@ def hand_right_local(q):
         for i, rk in ((1, 0.0112), (2, 0.0102)):
             d = smin(d, sphere(q, pts[i], rk), 0.0025)                                 # knuckle balls
         d = smin(d, sphere(q, pts[3], rf * 0.92), 0.002)                              # a blunt fingertip
-    # the thumb: from the heel of the palm, its pad pressing on the inside of the curl
-    t0, t1 = V(0.02, -0.006, 0.042), V(0.058, -0.03, 0.05)
-    t2 = V(0.087, -0.052, 0.036)
+    # the thumb: from the heel of the palm toward the open side of the curl, its pad stopping short
+    # of the fingertips, so the hand is an open C round the channel (never a closed ring)
+    t0, t1 = V(0.02, -0.006, 0.042), V(0.058, -0.03, 0.046)
+    t2 = c + V(rr * np.cos(np.radians(-168)), rr * np.sin(np.radians(-168)), 0.028)
     d = smin(d, smin(capsule(q, t0, t1, 0.0108), capsule(q, t1, t2, 0.0098), 0.004), 0.008)
     d = smin(d, sphere(q, t1, 0.0122), 0.003)
     d = smin(d, ell(q, t2 + V(0.002, -0.002, -0.004), [0.011, 0.0095, 0.012]), 0.003)    # the pad
@@ -240,7 +274,7 @@ def shin_binding(rig):
     """Twine bound round the right shin's kink, where it cracked: three and a half turns and a
     knot with two short tails (in the left Leg frame; mirrored onto the right)."""
     ms = []
-    n = 46
+    n = 29
     th = np.linspace(0, 2 * np.pi * 3.5, n)
     yy = 0.16 + 0.03 * th / th[-1]
     t = yy / 0.41
@@ -364,6 +398,16 @@ def straw_colour(pos, nrm):
     return mix(STRAW_DEEP, STRAW, np.clip(0.55 + 0.5 * noise3(pos, 40, 7), 0, 1))
 
 
+def nest_colour(pos, nrm):
+    """The nest's straw, scorched dark round the cup and over its top where the flame sits."""
+    c = straw_colour(pos, nrm)
+    r = np.hypot(pos[:, 0] - CUP[0], pos[:, 2] - CUP[2])
+    top = smoothstep(-0.1, 0.5, nrm[:, 1]) * smoothstep(1.105, 1.13, pos[:, 1])
+    near = smoothstep(0.1, 0.04, r)
+    w = np.clip(top * (0.5 + 0.5 * near) + 0.6 * near * smoothstep(1.1, 1.13, pos[:, 1]), 0, 1)
+    return mix(c, SCORCH, (0.92 * w * (0.85 + 0.25 * noise3(pos, 60, 9)).clip(0, 1))[:, None])
+
+
 # ---- adding the pieces --------------------------------------------------------------------------------
 def mirror_box(lo, hi):
     """A box's mirror image (x -> -x)."""
@@ -394,25 +438,25 @@ def hobnails(rig, side):
 def add_bones(ch, rig):
     J = lambda n: rig.J[rig.i[n]]  # noqa: E731
     f, lo, hi = neck_beads(rig)
-    ch.add("neck", f, lo, hi, 0.0025, bone_colour, "Neck", tris=500)
-    ch.add("ribs", ribcage, V(-0.15, 1.08, -0.1), V(0.15, 1.36, 0.14), 0.0028, bone_colour, "Spine2", tris=1700)
+    ch.add("neck", f, lo, hi, 0.0025, bone_colour, "Neck", tris=380)
+    ch.add("ribs", ribcage, V(-0.15, 1.08, -0.1), V(0.15, 1.36, 0.14), 0.0028, rib_colour, "Spine2", tris=1480, inside=cage_inside)
     ch.add("clavicle", clavicle, V(0, 1.31, -0.06), V(0.2, 1.38, 0.12), 0.003, bone_colour, "LeftShoulder", tris=90, mirror=True)
     for k in range(4):
         f, lo, hi = lumbar(k)
         ch.add(f"lumbar{k}", f, lo, hi, 0.003, bone_colour, "Spine" if k < 2 else "Spine1", tris=120)
-    ch.add("pelvis", pelvis, V(-0.13, 0.84, -0.09), V(0.13, 1.02, 0.08), 0.004, bone_colour, "Hips", tris=380)
+    ch.add("pelvis", pelvis, V(-0.13, 0.84, -0.09), V(0.13, 1.02, 0.08), 0.004, bone_colour, "Hips", tris=320)
     # arms: the fused forearm, a hidden stub of the upper arm's end in the sleeve, the hands
     flo, fhi = bb([J("LeftForeArm"), J("LeftHand")], 0.07)
-    ch.add("forearmL", rig.local("LeftForeArm", lambda q: forearm_local(q, thin=0.9)), flo, fhi, 0.0028, bone_colour, "LeftForeArm", tris=420)
+    ch.add("forearmL", rig.local("LeftForeArm", lambda q: forearm_local(q, thin=0.9)), flo, fhi, 0.0028, bone_colour, "LeftForeArm", tris=380)
     fr = rig.local("LeftForeArm", forearm_local)
-    ch.add("forearmR", lambda p: fr(p * [-1, 1, 1]), *mirror_box(flo, fhi), 0.0028, bone_colour, "RightForeArm", tris=420)
+    ch.add("forearmR", lambda p: fr(p * [-1, 1, 1]), *mirror_box(flo, fhi), 0.0028, bone_colour, "RightForeArm", tris=390)
     ch.add("humerus", rig.local("LeftArm", humerus_end_local), *bb([J("LeftForeArm"), rig.at("LeftArm", [0.18, 0, 0])], 0.05), 0.004, SMOKE,
            "LeftArm", tris=50, mirror=True)
     lo, hi = bb([J("LeftHand"), rig.at("LeftHand", [0.21, 0, 0])], 0.11)
-    ch.add("handL", rig.local("LeftHand", hand_left_local), lo, hi, 0.0022, bone_colour, "LeftHand", tris=700)
+    ch.add("handL", rig.local("LeftHand", hand_left_local), lo, hi, 0.0022, bone_colour, "LeftHand", tris=640)
     rlo, rhi = np.minimum(lo * [-1, 1, 1], hi * [-1, 1, 1]), np.maximum(lo * [-1, 1, 1], hi * [-1, 1, 1])
     hr = rig.local("LeftHand", hand_right_local)
-    ch.add("handR", lambda p: hr(p * [-1, 1, 1]), rlo, rhi, 0.0019, bone_colour, "RightHand", tris=820)
+    ch.add("handR", lambda p: hr(p * [-1, 1, 1]), rlo, rhi, 0.0019, bone_colour, "RightHand", tris=750)
     # legs: fused shins with knee knobs; a hidden stub of the thigh bone's end in the breeches
     slo, shi = J("LeftFoot") - 0.06, J("LeftLeg") + 0.06
     ch.add("shinL", rig.local("LeftLeg", shin_local), slo, shi, 0.004, bone_colour, "LeftLeg", tris=360)
@@ -430,10 +474,10 @@ def add_bones(ch, rig):
     # boots: the upper and toe cap on Foot; the right sole's front flaps on ToeBase
     an = J("LeftFoot")
     ch.add("boot", rig.local("LeftFoot", boot_local), an + [-0.08, -0.1, -0.1], an + [0.08, 0.1, 0.26], 0.003, boot_colour, "LeftFoot",
-           tris=700)
+           tris=620)
     rb = rig.local("RightFoot", lambda q: boot_local(q * [-1, 1, 1], True))
     ran = J("RightFoot")
-    ch.add("bootR", rb, ran + [-0.08, -0.1, -0.1], ran + [0.08, 0.1, 0.26], 0.003, boot_colour, "RightFoot", tris=700)
+    ch.add("bootR", rb, ran + [-0.08, -0.1, -0.1], ran + [0.08, 0.1, 0.26], 0.003, boot_colour, "RightFoot", tris=620)
     toe = J("RightToeBase")
     open5 = rot([1, 0, 0], 5)                       # sculpted 5 degrees open (+X drops the front)
     flap = rig.local("RightToeBase", lambda q: sole_flap_local((q @ open5) * [-1, 1, 1]))
@@ -468,4 +512,4 @@ def add_hearth(ch, rig):
     wires = [tube_mesh([CUP + V(0.02 * s, 0.03, 0.02), CUP + V(0.014 * s, 0.05, 0.04), V(0.012 * s, 1.17, 0.093)], 0.0022, seg=4)
              for s in (1, -1)]
     ch.add_mesh("wire", join_meshes(wires), TIN, "Spine2", mat="metal")
-    ch.add("nest", nest_f, V(-0.13, 1.06, -0.07), V(0.13, 1.17, 0.12), 0.004, straw_colour, "Spine2", pattern="straw", tris=350)
+    ch.add("nest", nest_f, V(-0.13, 1.06, -0.07), V(0.13, 1.17, 0.12), 0.004, nest_colour, "Spine2", pattern="straw", tris=300)

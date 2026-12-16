@@ -4,32 +4,41 @@ import numpy as np
 
 from sculpt import Rig, hexcol, normalize, rot, skin, smoothstep, top4
 
-# ---- palette (bible 3.2) ------------------------------------------------------------------------
-CAPE = hexcol("#2B2A26")          # cape and collar outside
-DUST = hexcol("#4A4840")          # cape dust fade
-COAT = hexcol("#23211F")          # tailcoat
-LAPEL = hexcol("#2E2B27")
+# ---- palette (bible 3.2, with the trio review's value and hue corrections) -------------------------
+# Rule 9: his darks are a WARM charcoal that keeps its own hue under any rim and sits above the
+# night backdrop's value (no violet, nothing below #1B on a large surface), and his pales sit one
+# value step below Stook's bone. The bible's hexes were too dark and too neutral in render: the
+# darks below are lifted and warmed, the pales dropped a step.
+CAPE = hexcol("#4A4038")          # cape and collar outside: a dust-faded step lighter than the coat
+DUST = hexcol("#625849")          # cape dust fade toward the hem
+COAT = hexcol("#3A322B")          # tailcoat (warm charcoal)
+LAPEL = hexcol("#453B33")         # velvet lapels and cuff rolls
+LAPEL_WORN = hexcol("#62574C")    # velvet rubbed shiny at the edges and roll crests
+GUSSET = hexcol("#54493E")        # the let-out insert: a browner wool than the coat, from the castle's linen press
 OXB_BRIGHT = hexcol("#B8203A")    # accent 1: collar inside and facing, cape facings, train curl
 OXB = hexcol("#A3122A")           # cape lining, brau
 OXB_CREASE = hexcol("#6E0C1F")
-DOUGH = hexcol("#C6BFAD")
-CREASE = hexcol("#9A8A94")
+DOUGH = hexcol("#B9B19F")         # one step below the bible's #C6BFAD
+CREASE = hexcol("#8F808A")
 FLUSH = hexcol("#A6475C")
 STAIN = hexcol("#7A1F33")
-IVORY = hexcol("#EDE3C4")
-BOOT = hexcol("#0B0A0E")
-LINEN = hexcol("#D0C9B8")
-GLOVE = hexcol("#C9C1AC")
-PARCH = hexcol("#ADA387")
-SLATE = hexcol("#3A3A38")
+IVORY = hexcol("#D8CFB2")         # eye domes (one step below Stook's bone)
+BOOT = hexcol("#0B0A0E")          # pupils at rest (pinpricks only)
+POLISH = hexcol("#2A2220")        # hair and painted brows: a warm boot-black, not a void
+LINEN = hexcol("#BDB6A5")         # wing collar, tie, shirt, napkin, lozenges
+GLOVE = hexcol("#B5AD99")
+PARCH = hexcol("#9E9479")         # waistcoat: the big pale belly shape
+SLATE = hexcol("#4A4540")         # trousers
 WOOD = hexcol("#B59B72")
-LACQUER = hexcol("#1B181C")
+LACQUER = hexcol("#2A211E")       # clog lacquer (near-black is allowed for lacquer)
+LACQUER_SCUFF = hexcol("#4A3B31")
 BRASS = hexcol("#9C7B34")
 VERDIGRIS = hexcol("#4F7F6C")
 SILVER = hexcol("#8F9197")
-FANG = hexcol("#E6DDC4")
+FANG = hexcol("#D3CAB2")
 VOID = hexcol("#2A0A12")
 TWINE = hexcol("#B49A6A")
+STITCH = hexcol("#C9BFA4")        # fat pale repair stitches (the valley's thread, a step below Stook's)
 GEM_REST = hexcol("#4A0E16")
 
 # ---- measurements (metres, T-pose rest; the sculpting A-pose differs only in the arms) ----------
@@ -76,7 +85,7 @@ def pupil(side):
 
 
 def make_rig():
-    from characters._pomp_cloth import scroll_pivot
+    from characters._pomp_cloth import TRAIN_END, TRAIN_Z, scroll_axis
     L = {
         "Hips": [0, 0.36, 0],
         "Spine": [0, 0.08, 0], "Spine1": [0, 0.11, 0], "Spine2": [0, 0.11, 0], "Neck": [0, 0.11, 0], "Head": [0, 0.03, 0],
@@ -86,6 +95,7 @@ def make_rig():
         "RightUpLeg": [-0.11, 0, 0], "RightLeg": [0, -0.15, 0], "RightFoot": [0, -0.14, 0], "RightToeBase": [0, -0.04, 0.10],
     }
     cL, cR = eye(1)[2], eye(-1)[2]
+    sc_pivot, _, sc_tail = scroll_axis()
     extras = [
         # (name, parent, offset from the parent joint, tip offset)
         ("Jaw", "Head", [0, 0.07, -0.04], [0, -0.07, 0.22]),                      # hinge at y 0.87, z -0.04
@@ -93,18 +103,18 @@ def make_rig():
         ("LidBrow_R", "Head", (cR - HEAD_J).tolist(), [0, 0.04, 0.07]),
         ("Belly", "Spine", [0, 0.03, 0.0], [0, 0, 0.40]),                        # belly centre line; leaf (scales)
         ("Collar", "Spine2", [0, 0.10, -0.12], [0, 0.31, -0.144]),                # base of the collar
-        ("CollarScroll", "Collar", (scroll_pivot() - np.array([0, 0.76, -0.12])).tolist(), [0.0, -0.02, 0.07]),
+        ("CollarScroll", "Collar", (sc_pivot - np.array([0, 0.76, -0.12])).tolist(), sc_tail.tolist()),   # on the fold
         ("CapeL", "Spine2", [0.24, 0.08, -0.12], [0.1, -0.70, -0.2]),              # yoke corners
         ("CapeR", "Spine2", [-0.24, 0.08, -0.12], [-0.1, -0.70, -0.2]),
-        ("Train", "Hips", [0, -0.35, -0.37], [0, 0, -0.26]),                      # back hem on the floor line
-        ("TrainCurl", "Train", [0, 0.0, -0.27], [0, 0.07, -0.06]),                 # where the curl starts
+        # Train: pivot at the back hem on the floor line; -X pitches the train down (ledges), +X lifts the tip
+        ("Train", "Hips", [0, -0.35, TRAIN_Z], [0, 0, TRAIN_END - TRAIN_Z]),
+        # TrainCurl: on the straight line where every column's curl starts; +X rolls it up and over toward the hem
+        ("TrainCurl", "Train", [0, -0.003, TRAIN_END - TRAIN_Z], [0, 0.07, -0.06]),
         ("Pupil_L", "Head", (pupil(1)[0] - HEAD_J).tolist(), (pupil(1)[1] * 0.02).tolist()),   # scale 1 to 2.5 with thirst
         ("Pupil_R", "Head", (pupil(-1)[0] - HEAD_J).tolist(), (pupil(-1)[1] * 0.02).tolist()),
     ]
     return Rig(L, extras=extras, tips={"LeftHand": [0.13, 0, 0], "RightHand": [-0.13, 0, 0], "LeftToeBase": [0, 0, 0.05],
                                        "RightToeBase": [0, 0, 0.05], "Neck": [0, 0.03, 0]}, arm_out=35)
-
-
 
 
 def weights(rig, pos, parts):

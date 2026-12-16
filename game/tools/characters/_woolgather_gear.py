@@ -8,7 +8,7 @@ import numpy as np
 from sculpt import capsule, chain, ell, mix, noise3, normalize, rot, sd_round_cone, sheet_mesh, smax, smin, smoothstep, sphere, tube_mesh
 
 from characters._woolgather_body import arm_field, cone
-from characters._woolgather_cloth import FROCK_T, REAR_TONGUE, FRONT_TONGUE, TEARS, TONGUES, belt_y, skirt_point, torso_body
+from characters._woolgather_cloth import FROCK_T, REAR_TONGUE, FRONT_TONGUE, TEAR_X, TEARS, TONGUES, belt_y, skirt_point, torso_body
 from characters._woolgather_common import (BELL_KNOT, BRASS, HEAD_J, HEMP, HORN, NECK_J, SCAR, SLATE, SOOT, STITCH, TAR, TOOTH, VERDIGRIS,
                                            WORN, CHARCOAL, OATMEAL, LEATHER, V, J, weights)
 
@@ -112,7 +112,7 @@ def small_bell(top, R, h, seed, cord=0.03):
     """One flock bell: the folded shell, a dark clapper showing in the mouth, and its cord up to
     the attachment point (top + cord along the bell's up axis)."""
     rng = np.random.default_rng(seed)
-    G = bell_grid(h, h * 0.92, h * 0.62, dent=(int(rng.integers(0, 8)), 0.18 + 0.1 * rng.random()))
+    G = bell_grid(h, h * 0.92, h * 0.62, nu=6, dent=(int(rng.integers(0, 6)), 0.18 + 0.1 * rng.random()))
     tilt = rot(R[:, 2], rng.uniform(-8, 8)) @ R
     shell = sheet_mesh(place(G, top, tilt), 0.003)
     y = tilt[:, 1]
@@ -263,7 +263,7 @@ def rope_colour(pos, nrm):
 
 def add_rope(ch, rig, sk):
     pts, degs = belt_path()
-    belt = tube_mesh(np.vstack([pts, pts[1:2]]), ROPE_R, seg=6)
+    belt = tube_mesh(np.vstack([pts, pts[1:2]]), ROPE_R, seg=4)
     ch.add_mesh("ropeBelt", belt, rope_colour, sk["skin"], pattern="rope")
 
     # the knots: the big one on the right hip, and where hemp meets tar and tar meets the bell-rope
@@ -279,13 +279,13 @@ def add_rope(ch, rig, sk):
         return d + 0.003 * noise3(p, 70, 9)
     lo = np.min([K, J1, J2], 0) - 0.07
     hi = np.max([K, J1, J2], 0) + 0.07
-    ch.add("ropeKnots", knots, lo, hi, 0.003, rope_colour, sk["skin"], pattern="rope", tris=180)
+    ch.add("ropeKnots", knots, lo, hi, 0.003, rope_colour, sk["skin"], pattern="rope", tris=140)
 
     # the braided bell-rope's tassel, hanging from the knot
     tassel = []
     base = K + kn * 0.03 + V(0.03, -0.02, 0.01)
-    for k in range(7):
-        a = k / 7 * 2 * np.pi
+    for k in range(5):
+        a = k / 5 * 2 * np.pi
         off = V(np.cos(a) * 0.008, 0, np.sin(a) * 0.008)
         tassel.append(tube_mesh([base + off, base + off * 2.2 + V(0, -0.05, 0) + kn * 0.006, base + off * 2.8 + V(0, -0.095 - 0.01 * (k % 3), 0) + kn * 0.012],
                                 [0.004, 0.0035, 0.001], seg=3))
@@ -317,11 +317,11 @@ def add_rope(ch, rig, sk):
         d = smin(d, ell(p, sc + V(0, 0.022, 0), V(0.022, 0.012, 0.022)), 0.006)
         return d + 0.0025 * noise3(p, 80, 2)
     lo, hi = path.min(0) - 0.05, path.max(0) + 0.05
-    ch.add("ropeEnd", end, lo, hi, 0.003, HEMP, sk["skin"], pattern="rope", tris=300, clamp=True)
+    ch.add("ropeEnd", end, lo, hi, 0.003, HEMP, sk["skin"], pattern="rope", tris=230, clamp=True)
     # frayed fibres at the very end
     tip = path[-1]
     fibres = [tube_mesh([tip, tip + V(0.01 * np.cos(a), -0.035 - 0.01 * np.sin(a * 3), 0.01 * np.sin(a))], [0.003, 0.0008], seg=3)
-              for a in np.linspace(0, 2 * np.pi, 6, endpoint=False)]
+              for a in np.linspace(0, 2 * np.pi, 4, endpoint=False)]
     ch.add_mesh("ropeFray", join(fibres), HEMP * 1.05, sk["skin"], pattern="rope", clamp=True)
 
 
@@ -445,22 +445,55 @@ def bite_paint(rig):
     return paint, bald
 
 
+# ---- the side gussets' cross-stitches (rule 7: 3 cm crosses in 6 mm thread) --------------------------
+
+
+def add_gusset_stitches(ch, rig, sk):
+    """Pale cross-stitches down the middle of each side gusset, from the armpit to the slit."""
+    from characters._woolgather_cloth import _belly_point, bodice_skin, TICK as PALE
+    top, bot = [], []
+    for side in (1, -1):
+        for k, y in enumerate((1.50, 1.37, 1.24, 1.12)):
+            phi = 90 * side + (3 * np.sin(k * 2.3 + side))
+            P = _belly_point(phi, y, 0.001)
+            n = normalize(P - V(0, y, 0.12))
+            top.append((P, n, k))
+        for k, y in enumerate((0.89, 0.77)):
+            phi = 90 * side + (2 * np.sin(k * 1.7 - side))
+            P, n, down = skirt_frame(phi, y)
+            bot.append((P + n * 0.001, n, k))
+
+    def crosses(items):
+        legs = []
+        for P, n, k in items:
+            u = normalize(np.cross(V(0, 1, 0), n))
+            v = np.cross(n, u)
+            tw = np.radians(8 * np.sin(k * 3.7))
+            u, v = u * np.cos(tw) + v * np.sin(tw), v * np.cos(tw) - u * np.sin(tw)
+            for a, b in ((u + v, -u - v), (u - v, -u + v)):
+                legs.append(tube_mesh([P + a * 0.0106 + n * 0.0025, P + b * 0.0106 + n * 0.0025], 0.003, seg=3))
+        return join(legs)
+    ch.add_mesh("gussetStitches", crosses(top), PALE, lambda pos: bodice_skin(rig, pos))
+    ch.add_mesh("gussetStitchesSkirt", crosses(bot), PALE, sk["skin"])
+
+
 # ---- the scruff: four jagged spikes through the hood tears, and the shoulder-seam tuft ---------------
 
 
 def add_scruff(ch, rig):
     cones = []
     # (tear, rake direction (y, z), lengths of the fan's three cones)
-    specs = [(0, (0.10, -1.0), (0.13, 0.17, 0.12)), (1, (0.12, -1.0), (0.15, 0.20, 0.14)),
-             (2, (-0.05, -1.0), (0.14, 0.19, 0.13)), (3, (-0.35, -1.0), (0.12, 0.16, 0.12))]
+    specs = [(0, (0.10, -1.0), (0.13, 0.17, 0.12)), (1, (0.12, -1.0), (0.14, 0.18, 0.13)),
+             (2, (-0.05, -1.0), (0.12, 0.15, 0.12)), (3, (-0.30, -1.0), (0.12, 0.14, 0.12))]
     for k, (ti, (dy, dz), lens) in enumerate(specs):
         z, y = TEARS[ti]
-        base = V(0.0, y - 0.005, z + 0.01)
+        base = V(TEAR_X[ti], y - 0.016, z + 0.01)                  # raked low: no more than 3 cm over the hump
         for j, (yaw, ln) in enumerate(zip((-24, 3, 27), lens)):
-            yaw = yaw + (5 if k % 2 else -4)
-            d = rot([0, 1, 0], yaw) @ normalize(V(0, dy + 0.06 * (j == 1), dz))
+            yaw = yaw * (1.0 + 0.6 * (k >= 2)) + (5 if k % 2 else -4) - 10 * (k >= 2)
+            d = rot([0, 1, 0], yaw) @ normalize(V(0, dy - 0.04 + 0.06 * (j == 1), dz))
             b = base + V(0.012 * (j - 1), 0.002 * j, 0.0)
-            cones.append(cone(b, d, ln, 0.03 - 0.004 * abs(j - 1), bend=V(0, -0.05, 0) + rot([0, 1, 0], yaw) @ V(0.06 * (j - 1), 0, 0), n=4, seg=5))
+            cones.append(cone(b, d, ln, 0.046 - 0.008 * abs(j - 1), bend=V(0, 0.05, 0) + rot([0, 1, 0], yaw) @ V(0.08 * (j - 1), 0, 0),
+                              n=5, seg=4, power=1.3, swell=0.35))
     m = join(cones)
 
     def colour(pos, nrm):
@@ -495,7 +528,7 @@ def add_shadow(ch, rig):
         d = ell(p, HEAD_J + V(0, 0.06, 0.06), V(0.13, 0.12, 0.15))
         d = smin(d, sd_round_cone(p, HEAD_J + V(0, 0.03, 0.18), HEAD_J + V(0, -0.03, 0.52), 0.075, 0.04), 0.04)
         for s in (1, -1):                                                           # tall erect ears
-            d = np.minimum(d, sd_round_cone(p, HEAD_J + V(0.08 * s, 0.14, 0.02), HEAD_J + V(0.12 * s, 0.44, -0.04), 0.05, 0.008))
+            d = np.minimum(d, sd_round_cone(p, HEAD_J + V(0.08 * s, 0.14, 0.02), HEAD_J + V(0.13 * s, 0.42, -0.04), 0.05, 0.008))
         return d
     ch.add("shadowHead", head, HEAD_J + V(-0.25, -0.2, -0.2), HEAD_J + V(0.25, 0.5, 0.6), 0.015, SOOT, "ShadowHead", mat="shadow", tris=110)
 

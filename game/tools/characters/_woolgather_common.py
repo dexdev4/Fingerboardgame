@@ -9,9 +9,9 @@ from sculpt import Rig, hexcol, normalize, rot, skin, smoothstep, top4
 V = lambda *a: np.array(a, float)  # noqa: E731
 
 # ---- palette (bible 3.3) ------------------------------------------------------------------------
-UMBER = hexcol("#5F4C3E")         # frock, skirt, sleeves: the dominant colour
-COWL = hexcol("#4A3B31")          # hood and hump, capelet
-PEAT = hexcol("#35291F")          # gussets, insides, folds, grimed hem
+UMBER = hexcol("#6B5840")         # frock, skirt, sleeves (bible #5F4C3E, lifted and warmed so it stays brown under the moon)
+COWL = hexcol("#584736")          # hood and hump, capelet (bible #4A3B31, lifted the same way)
+PEAT = hexcol("#403225")          # gussets, insides, folds, grimed hem (bible #35291F)
 WORN = hexcol("#8C7A64")          # threadbare zones
 SLATE = hexcol("#3C4048")         # main coat
 SOOT = hexcol("#1F2126")          # scruff, ear backs, tufts
@@ -37,7 +37,8 @@ BRASS = hexcol("#A8853A")
 VERDIGRIS = hexcol("#4E9A88")
 LEATHER = hexcol("#33261F")
 MAUVE = hexcol("#7D5C62")         # inside the ears
-MOON = hexcol("#D9E86E")          # the eye domes (glow channel "eyes")
+MOON = hexcol("#D9E86E")          # the hungry eye colour (glow channel "eyes", hungry state)
+EYE_CALM = hexcol("#AEBB58")      # the eye domes as baked: calm, a step under the hungry glow and the Lull
 
 # ---- measurements (bible 3.3) -------------------------------------------------------------------
 HIPS_Y = 1.00
@@ -50,19 +51,25 @@ EYE_R = V(-0.09, 1.975, 0.42)     # his right eye (the bigger one, 1 cm higher)
 EYE_L = V(0.09, 1.965, 0.42)
 NOSE_TIP = V(0, 1.84, 0.80)
 HINGE = V(0, 1.885, 0.245)        # the jaw's hinge, under the ear base, behind the hidden lip seam
-SEAM_FRONT = V(0, 1.778, 0.735)   # where the lip seam meets the front of the lower jaw
+SEAM_FRONT = V(0, 1.790, 0.735)   # where the lip seam meets the front of the lower jaw (raised to the tapered lip line)
 BROW_PIVOT = V(0, 2.005, 0.30)
-EAR_BASE = V(0.092, 2.045, 0.285)  # left ear base (the right one mirrors it)
+EAR_BASE = V(0.100, 2.040, 0.272)  # left ear base, at the cranium's back corner (the right one mirrors it)
 BELL_KNOT = V(0, 1.72, 0.30)
 TAIL_ROOT = V(0, 0.98, -0.30)
 BELT_FRONT_Y, BELT_BACK_Y = 0.92, 1.06
+HOOD_CURL = V(-0.229, 1.200, -0.255)   # where the hood point's cone turns into its curl (on the back, to his right)
 
 TAIL_DIR = normalize(V(0, -np.sin(np.radians(35)), -np.cos(np.radians(35))))
+# the brush is kinked to his right (rule 4): the root half yawed 3 degrees, the tip half 9
+TAIL_DIR1 = rot([0, 1, 0], 3) @ TAIL_DIR
+TAIL_DIR2 = rot([0, 1, 0], 9) @ TAIL_DIR
 
 
 def ear_axis(side):
-    """The ear's long axis at rest: upright, swept back 15 degrees, splayed 10 outward."""
-    return normalize(rot([0, 0, 1], -10 * side) @ rot([1, 0, 0], -15) @ V(0, 1, 0))
+    """The ear's long axis at rest: swept back 15 degrees on average, splayed 19 outward (a tired
+    dog's ears, never a jackal's horns). Left and right never match: the right swept back 9, the notched left 27, so in profile they
+    part into two spikes instead of one."""
+    return normalize(rot([0, 0, 1], -19 * side) @ rot([1, 0, 0], -27 if side > 0 else -9) @ V(0, 1, 0))
 
 
 def make_rig():
@@ -73,12 +80,15 @@ def make_rig():
     }
     for s, sx in (("Left", 1), ("Right", -1)):
         off.update({
-            s + "Shoulder": [0.10 * sx, 0.16, 0], s + "Arm": [0.30 * sx, 0.04, 0],
+            # sloped shoulders (the cowl slopes from the neck like a bell's crown): the arm joints sit
+            # at (+-0.38, 1.67), 9 cm lower and 2 cm narrower than the bible's first figure
+            s + "Shoulder": [0.09 * sx, 0.09, 0], s + "Arm": [0.29 * sx, 0.02, 0],
             s + "ForeArm": [0.46 * sx, 0, 0], s + "Hand": [0.46 * sx, 0, 0],
             s + "UpLeg": [0.18 * sx, -0.02, 0], s + "Leg": [0, -0.45, 0], s + "Foot": [0, -0.41, 0],
             s + "ToeBase": [0, -0.07, 0.12],
         })
-    tail_half = (TAIL_DIR * 0.30).tolist()
+    tail_half = (TAIL_DIR1 * 0.30).tolist()
+    tail_tip = (TAIL_DIR2 * 0.30).tolist()
     ear_l, ear_r = EAR_BASE, EAR_BASE * V(-1, 1, 1)
     extras = [
         # (name, parent, offset from the parent joint, tip offset)
@@ -89,10 +99,12 @@ def make_rig():
         ("Belly", "Spine", [0, 0.02, 0.10], [0, 0, 0.44]),
         ("Bell", "Spine2", (BELL_KNOT - V(0, 1.56, 0)).tolist(), [0, -0.245, 0.114]),
         ("Tail", "Hips", (TAIL_ROOT - V(0, HIPS_Y, 0)).tolist(), tail_half),
-        ("TailTip", "Tail", tail_half, tail_half),
+        ("TailTip", "Tail", tail_half, tail_tip),
         ("Skirt", "Hips", [0, -0.02, -0.02], [0, -0.55, 0]),
         ("SkirtFront", "Hips", [0, BELT_FRONT_Y - HIPS_Y, 0.47], [0, -0.40, 0.05]),
-        ("HoodPoint", "Spine2", [0, 0.07, -0.43], [0, -0.42, -0.02]),
+        # the hood point's curl, at the bottom of the cone lying on his back (rope-belt height): on
+        # Spine, like the frock it lies on, so it stays on the back when he bends; the game can bob it
+        ("HoodPoint", "Spine", (HOOD_CURL - V(0, 1.14, 0)).tolist(), [0.0, -0.02, -0.07]),
         ("ShadowHead", "Neck", (HEAD_J - NECK_J).tolist(), [0, 0.03, 0.44]),
     ]
     tips = {"LeftHand": [0.28, 0, 0], "RightHand": [-0.28, 0, 0], "LeftToeBase": [0, 0, 0.13], "RightToeBase": [0, 0, 0.13],

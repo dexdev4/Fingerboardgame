@@ -7,10 +7,10 @@ tail of six lumps, the knitted Mufflers with claw tips poking through, and the c
 import numpy as np
 
 from sculpt import (capsule, chain, ell, join_meshes, mix, noise3, normalize, rot, sd_round_cone, smax, smin, smoothstep, sphere,
-                    torus, tube_mesh)
+                    spline, sweep, torus, tube_mesh)
 
-from characters._woolgather_common import (BELLY_C, BELLY_R, CHARCOAL, FROST, HORN, OATMEAL, SLATE, SOOT, TAIL_DIR, TAIL_ROOT, V,
-                                           J, direct, rigid, weights)
+from characters._woolgather_common import (BELLY_C, BELLY_R, CHARCOAL, FROST, HORN, OATMEAL, SLATE, SOOT, TAIL_DIR, TAIL_DIR1, TAIL_DIR2,
+                                           TAIL_ROOT, V, J, direct, rigid, weights)
 
 
 def cone(base, d, length, r0, bend=(0, 0, 0), n=6, seg=6, power=0.8, swell=0.0):
@@ -82,8 +82,8 @@ def add_legs(ch, rig):
     def skin(pos):
         top = smoothstep(hp[1] - 0.08, hp[1] + 0.06, pos[:, 1])
         return weights(rig, pos, [(bones[1:], 1 - top, 0.035), (["Hips", "LeftUpLeg"], top, 0.08)])
-    ch.add("leg", leg_field(hp, kn, an, toe), V(0.03, -0.01, -0.16), V(0.34, 1.16, 0.31), 0.005, leg_colour(hp, kn, an), skin,
-           pattern="fur", tris=950, mirror=True)
+    ch.add("leg", leg_field(hp, kn, an, toe), V(0.03, -0.02, -0.17), V(0.34, 1.20, 0.31), 0.005, leg_colour(hp, kn, an), skin,
+           pattern="fur", tris=740, mirror=True)
     # fur: hock tufts behind the ankle, a fringe of three tufts on the back of each thigh
     tufts = []
     for k, (dx, ang) in enumerate(((-0.02, -8), (0.025, 10))):
@@ -115,10 +115,12 @@ def add_hips(ch, rig):
         core = np.clip(1 - front - legs, 0, 1)
         return weights(rig, pos, [(["Hips", "Spine"], core, 0.08), (["Belly"], front, 0.1),
                                   (["LeftUpLeg", "RightUpLeg", "Hips"], legs, 0.05)])
-    ch.add("hips", f, V(-0.42, 0.70, -0.36), V(0.42, 1.12, 0.56), 0.008, colour, skin, pattern="fur", tris=420)
+    ch.add("hips", f, V(-0.42, 0.70, -0.36), V(0.42, 1.12, 0.56), 0.008, colour, skin, pattern="fur", tris=300)
 
 
 # ---- shoulders, arms --------------------------------------------------------------------------
+
+SHOULDER_MASS, SHOULDER_R = V(0.24, 1.615, 0.0), V(0.12, 0.09, 0.13)
 
 
 def _arm_colour(el, paint=None):
@@ -161,10 +163,11 @@ def add_arms(ch, rig, bite=None):
     for s, side in (("Left", 1), ("Right", -1)):
         sh = J(rig, s + "Shoulder")
         arm, el, wr = J(rig, s + "Arm"), J(rig, s + "ForeArm"), J(rig, s + "Hand")
-        sm = V(0.30 * side, 1.69, 0.0)
-        ch.add(f"shoulder{s}", lambda p, c=sm: ell(p, c, V(0.14, 0.11, 0.14)) + 0.003 * noise3(p, 18, 2), sm - 0.17, sm + 0.17, 0.008,
+        # the deltoid and trapezius mass, low and tucked under the sloping cowl (no padded shoulder line)
+        sm = SHOULDER_MASS * V(side, 1, 1)
+        ch.add(f"shoulder{s}", lambda p, c=sm: ell(p, c, SHOULDER_R) + 0.003 * noise3(p, 18, 2), sm - 0.17, sm + 0.17, 0.008,
                SLATE, s + "Shoulder", pattern="fur", tris=140)
-        ch.add(f"ball{s}", lambda p, c=arm: sphere(p, c - V(0, 0.03, 0), 0.085), arm - 0.15, arm + 0.15, 0.008, SLATE, s + "Arm", pattern="fur", tris=110)
+        ch.add(f"ball{s}", lambda p, c=arm: sphere(p, c - V(0, 0.02, 0), 0.066), arm - 0.15, arm + 0.15, 0.008, SLATE, s + "Arm", pattern="fur", tris=110)
 
         f = arm_field(rig, s)
 
@@ -173,7 +176,7 @@ def add_arms(ch, rig, bite=None):
         lo = np.minimum(arm, wr) - 0.16
         hi = np.maximum(arm, wr) + 0.16
         ch.add(f"arm{s}", f, lo, hi, 0.005, colour, lambda pos, s=s: weights(rig, pos, [([s + "Arm", s + "ForeArm", s + "Hand"], 1.0, 0.045)]),
-               pattern=_arm_pattern(scar[1]) if scar else "fur", tris=680)
+               pattern=_arm_pattern(scar[1]) if scar else "fur", tris=550)
         # three soot spikes off the back of each elbow, not matched left and right
         Wf = rig.W[rig.i[s + "ForeArm"]]
         spikes = []
@@ -211,88 +214,144 @@ def _mitten_colour(W, Jh, side):
     def colour(pos, nrm):
         q = ((pos - Jh) @ W) * V(side, 1, 1)
         c = OATMEAL * (0.95 + 0.06 * noise3(pos, 25, 8))[:, None]
-        if side < 0:   # two charcoal bands from the black ewe's wool
-            band = ((q[:, 0] > 0.085) & (q[:, 0] < 0.115)) | ((q[:, 0] > 0.15) & (q[:, 0] < 0.18))
-            c = np.where(band[:, None], CHARCOAL, c)
-        return c
+        # the ribbed cuff a shade darker, so the wrist reads between the frost forearm and the mitten
+        return mix(c, OATMEAL * 0.74, smoothstep(0.055, 0.035, q[:, 0]))
     return colour
+
+
+def _project_local(f, q, iters=6, h=1e-3):
+    q = np.array(q, float).reshape(-1, 3)
+    for _ in range(iters):
+        g = normalize(np.stack([(f(q + h * e) - f(q - h * e)) / (2 * h) for e in np.eye(3)], 1))
+        q = q - g * f(q)[:, None]
+    return q
 
 
 def add_mittens(ch, rig):
     for s, side in (("Left", 1), ("Right", -1)):
         W, Jh = rig.W[rig.i[s + "Hand"]], J(rig, s + "Hand")
         f = lambda p, W=W, Jh=Jh, side=side: mitten_local(((p - Jh) @ W) * V(side, 1, 1))   # noqa: E731
+        to_world = lambda q, W=W, Jh=Jh, side=side: Jh + (q * V(side, 1, 1)) @ W.T            # noqa: E731
         ends = [Jh + W @ V(x * side, y, z) for x in (-0.13, 0.34) for y in (-0.21, 0.14) for z in (-0.14, 0.17)]
         lo, hi = np.min(ends, 0) - 0.02, np.max(ends, 0) + 0.02
 
         colour = _mitten_colour(W, Jh, side)
         ch.add(f"mitt{s}", f, lo, hi, 0.0032, colour, s + "Hand", pattern="knit", tris=520)
-        # five dark claw tips poking through the end: never a matched pair
+        # five dark claw tips poking through the end: never a matched pair. Each base sits on the
+        # knit and sinks 1 cm into it, so the tips come out through the wool
         claws = []
         tips = [(0.255, -0.105, -0.06, 0.030), (0.27, -0.112, -0.02, 0.034), (0.268, -0.108, 0.025, 0.031), (0.25, -0.1, 0.065, 0.026),
                 (0.145, -0.088, 0.128, 0.028)]
         for k, (x, y, z, ln) in enumerate(tips):
             jit = (0.006 * np.sin(k * 3.1 + side), 0.004 * np.cos(k * 2.3 - side))
-            base = Jh + W @ V(x * side, y + jit[0], z + jit[1])
-            dl = W @ V(0.35 * side, -1.0, 0.25 * (z - 0.02) / 0.08)
-            claws.append(cone(base, dl, ln * (1.0 + 0.15 * np.sin(k * 1.7 + 2 * side)), 0.006, bend=W @ V(-0.3 * side, 0, 0), n=4, seg=4))
+            dq = normalize(V(0.35, -1.0, 0.25 * (z - 0.02) / 0.08))
+            qb = _project_local(mitten_local, V(x, y + jit[0], z + jit[1]))[0] - dq * 0.010
+            base = to_world(qb[None])[0]
+            dl = (dq * V(side, 1, 1)) @ W.T
+            claws.append(cone(base, dl, ln * (1.0 + 0.15 * np.sin(k * 1.7 + 2 * side)) + 0.010, 0.006, bend=W @ V(-0.3 * side, 0, 0), n=4, seg=4))
         ch.add_mesh(f"claws{s}", join_meshes(claws), HORN, s + "Hand", mat="gloss")
-        # a yarn bow on the back of the wrist
+        # a yarn bow on the back of the wrist, big enough to mark it
         bow = []
-        c0 = Jh + W @ V(0.0, 0.088, 0.0)
+        c0 = Jh + W @ V(0.0, 0.090, 0.0)
         for k, sgn in enumerate((1, -1)):
             ang = np.linspace(0, 2 * np.pi, 9)
-            loop = [c0 + W @ V(0.012 * side * np.sin(a), 0.008 + 0.01 * (1 - np.cos(a)), sgn * (0.012 + 0.018 * (1 - np.cos(a)) / 2)) for a in ang]
-            bow.append(tube_mesh(np.array(loop), 0.0045, seg=3))
-            tail = [c0 + W @ V(0.0, 0.004, sgn * 0.004), c0 + W @ V(0.022 * side, -0.004, sgn * 0.016), c0 + W @ V(0.045 * side, -0.016, sgn * 0.02)]
-            bow.append(tube_mesh(np.array(tail), 0.004, seg=3))
-        yarn = CHARCOAL if side < 0 else OATMEAL * 0.92
+            loop = [c0 + W @ V(0.018 * side * np.sin(a), 0.010 + 0.016 * (1 - np.cos(a)), sgn * (0.016 + 0.028 * (1 - np.cos(a)) / 2)) for a in ang]
+            bow.append(tube_mesh(np.array(loop), 0.0062, seg=3))
+            tail = [c0 + W @ V(0.0, 0.004, sgn * 0.005), c0 + W @ V(0.03 * side, -0.006, sgn * 0.022), c0 + W @ V(0.062 * side, -0.022, sgn * 0.028)]
+            bow.append(tube_mesh(np.array(tail), 0.0055, seg=3))
+        bow.append(tube_mesh([c0 + W @ V(0, 0.002, -0.009), c0 + W @ V(0, 0.002, 0.009)], 0.010, seg=5))     # the knot
+        yarn = CHARCOAL if side < 0 else OATMEAL * 0.88
         ch.add_mesh(f"bow{s}", join_meshes(bow), yarn, s + "Hand", pattern="knit")
+        if side < 0:
+            # the right Muffler's two bands of the black ewe's wool, knitted in: raised rings round
+            # the hand (not round the thumb)
+            def band(p, W=W, Jh=Jh, side=side):
+                q = ((p - Jh) @ W) * V(side, 1, 1)
+                m = mitten_local(q)
+                d = np.full(len(p), 1.0)
+                for xc, hw in ((0.092, 0.014), (0.168, 0.013)):
+                    d = np.minimum(d, np.maximum(np.abs(m - 0.0028) - 0.0042, np.abs(q[:, 0] - xc) - hw))
+                return np.maximum(d, q[:, 2] - 0.068)
+            ch.add("mittbands", band, lo, hi, 0.0028, lambda pos, nrm: CHARCOAL * (0.92 + 0.12 * noise3(pos, 60, 3))[:, None], s + "Hand",
+                   pattern="knit", tris=170)
 
 
-# ---- the tail: six overlapping lumps with a pale tip ----------------------------------------------
+# ---- the tail: a wolf's brush, flattened, shingled with ragged tufts, a pointed pale tip ------------
 
 TAIL_LEN = 0.60
 
 
+def tail_curve(n=40):
+    """The brush's centre line: from the root along the Tail bone, then the TailTip bone, curving
+    gently to his right; returns points and their t (0 root .. 1 tip)."""
+    mid = TAIL_ROOT + TAIL_DIR1 * 0.30
+    tip = mid + TAIL_DIR2 * 0.30
+    ctrl = [TAIL_ROOT - TAIL_DIR1 * 0.04, TAIL_ROOT + TAIL_DIR1 * 0.15, mid, mid + TAIL_DIR2 * 0.17, tip]
+    P, (t,) = spline(ctrl, 0.004, [[-0.07, 0.25, 0.5, 0.78, 1.0]])
+    return P, np.clip(t, 0, 1)
+
+
+def tail_frame(P):
+    T = normalize(np.gradient(P, axis=0))
+    up = normalize(np.cross(T, V(1, 0, 0)))          # across the brush's thin direction
+    side = np.cross(up, T)
+    return T, up, side
+
+
 def add_tail(ch, rig):
-    lumps = []
-    for k in range(6):
-        t0 = 0.02 + k * 0.095
-        r = 0.088 - 0.0055 * k
-        c = TAIL_ROOT + TAIL_DIR * (t0 + 0.07) + V(0, 0.006 * np.sin(k * 1.9), 0)
-        lumps.append((c, r, k))
-
-    up = normalize(np.cross(TAIL_DIR, V(1, 0, 0)))
-
-    def f(p):
-        d = np.full(len(p), 1.0)
-        for c, r, k in lumps:
-            # each lump: a shingle, fat at its back end, overlapping the next one down
-            a = c - TAIL_DIR * 0.06
-            b = c + TAIL_DIR * 0.05
-            e = sd_round_cone(p, a, b, r * 0.72, r)
-            d = smin(d, e, 0.012)
-        tip = sd_round_cone(p, TAIL_ROOT + TAIL_DIR * 0.56, TAIL_ROOT + TAIL_DIR * TAIL_LEN + up * 0.01, 0.05, 0.012)
-        d = smin(d, tip, 0.02)
-        d = smin(d, sphere(p, TAIL_ROOT + TAIL_DIR * 0.02, 0.07), 0.03)
-        return d + 0.003 * noise3(p, 30, 13)
+    P, t = tail_curve()
+    T, up, side = tail_frame(P)
+    # wider (across x) than deep, fullest past the middle, drawn to a point
+    width = 0.046 + 0.056 * np.sin(np.pi * np.clip(t, 0, 1) ** 0.75) ** 0.8
+    width = np.where(t > 0.78, width * smoothstep(1.02, 0.70, t) + 0.003, width)
+    depth = width * (0.70 - 0.1 * np.clip(t, 0, 1))
+    core = sweep(P, up, depth, width)
+    # shingled fur: flat ragged locks lying back along the brush toward its tip, overlapping in
+    # rows over the top and both edges; the last pale lock draws the tip to one point
+    rng = np.random.default_rng(11)
+    locks = []
+    for k, tr in enumerate((0.10, 0.22, 0.34, 0.46, 0.58, 0.70)):
+        i = int(np.argmin(np.abs(t - tr)))
+        for j, a in enumerate((-1.15, -0.6, 0.0, 0.6, 1.15)):
+            a = a + 0.18 * (k % 2) + 0.12 * rng.standard_normal()
+            out = up[i] * np.cos(a * np.pi / 2) + side[i] * np.sin(a * np.pi / 2)
+            rad = depth[i] * abs(np.cos(a * np.pi / 2)) + width[i] * abs(np.sin(a * np.pi / 2))
+            ln = (0.12 + 0.05 * rng.random()) * (1 - 0.25 * k / 5)
+            j2 = min(len(P) - 1, int(np.argmin(np.abs(t - (tr + ln / TAIL_LEN)))))
+            a0 = P[i] + out * rad * 0.55
+            a1 = P[(i + j2) // 2] + out * rad * 1.02
+            a2 = P[j2] + out * (rad * 0.9 + 0.016) + side[i] * 0.012 * rng.standard_normal()
+            Q, (rq,) = spline([a0, a1, a2], 0.004, [[0.030, 0.026, 0.002]])
+            Nq = normalize(np.cross(np.gradient(Q, axis=0), np.cross(out, T[i])))
+            locks.append(sweep(Q, out, rq * 0.32, rq))
+    i = int(np.argmin(np.abs(t - 0.80)))
+    tipQ, (tipr,) = spline([P[i], P[-1] + T[-1] * 0.03], 0.004, [[0.04, 0.002]])
+    locks.append(sweep(tipQ, up[i], tipr * 0.6, tipr))
+    from scipy.spatial import cKDTree
+    tree = cKDTree(P)
 
     def t_of(pos):
-        return np.clip((pos - TAIL_ROOT) @ TAIL_DIR / TAIL_LEN, 0, 1)
+        return t[tree.query(pos)[1]]
+
+    def f(p):
+        d = core(p)
+        for L in locks:
+            d = smin(d, L(p), 0.006)
+        d = smin(d, sphere(p, TAIL_ROOT + TAIL_DIR * 0.02, 0.06), 0.03)
+        return d + 0.0025 * noise3(p, 30, 13)
 
     def colour(pos, nrm):
-        t = t_of(pos)
-        c = mix(SLATE, FROST, smoothstep(0.80, 0.86, t))
+        tt = t_of(pos)
+        c = mix(SLATE, SOOT * 1.3, 0.45 * smoothstep(0.25, 0.6, tt) + 0.25 * smoothstep(0.2, 0.8, noise3(pos, 25, 6)))
+        c = mix(c, FROST, smoothstep(0.76, 0.86, tt))
         return c * (0.92 + 0.09 * noise3(pos, 14, 2))[:, None]
 
     def skin(pos):
-        t = t_of(pos)
-        return direct(rig, pos, [("Hips", smoothstep(0.12, 0.0, t)), ("Tail", smoothstep(0.0, 0.15, t) * smoothstep(0.62, 0.42, t)),
-                                 ("TailTip", smoothstep(0.42, 0.62, t))])
-    end = TAIL_ROOT + TAIL_DIR * TAIL_LEN
-    ch.add("tail", f, np.minimum(TAIL_ROOT, end) - 0.13, np.maximum(TAIL_ROOT, end) + 0.13, 0.005, colour, skin, pattern="fur",
-           clamp=lambda pos: t_of(pos) > 0.5, tris=600)
+        tt = t_of(pos)
+        return direct(rig, pos, [("Hips", smoothstep(0.12, 0.0, tt)), ("Tail", smoothstep(0.0, 0.15, tt) * smoothstep(0.62, 0.42, tt)),
+                                 ("TailTip", smoothstep(0.42, 0.62, tt))])
+    lo, hi = P.min(0) - 0.15, P.max(0) + 0.15
+    ch.add("tail", f, lo, hi, 0.004, colour, skin, pattern="fur", clamp=lambda pos: t_of(pos) > 0.5, tris=720)
 
 
 _ = (capsule, torus, rigid, smax)

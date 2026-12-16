@@ -1,7 +1,10 @@
 """Stook's lamp-pole: a separate rigid prop. Crooked ash 1.30 long and 4 cm thick with two gentle
-bends, a splintered foot, a Valley-ticking grip, a tin snuffer bell at the very tip, a small iron
-J-hook curling back and down below it, a wick clamp with an unlit cream wick and one bent nail
-carrying a 0.20 tether rope (a prop of its own, so the game can swing it as a pendulum).
+bends, a splintered foot, a Valley-ticking grip, a tin snuffer bell seated mouth-down on the very
+tip (coaxial with the shaft, on an iron ferrule: no bracket arm), a small open iron J-hook below
+it (its shank strapped along the back of the shaft, one curl of about 200 degrees rolling back
+and down, open toward the ground and never a closed ring), a wick clamp with an unlit cream wick
+and one bent nail carrying a 0.20 tether rope (a prop of its own, so the game can swing it as a
+pendulum).
 
 The pole is sculpted where it sits stowed in the bind pose: its foot in the belt-back loop, the
 shaft 18 degrees back from vertical and 9 degrees toward his right, the tip at about
@@ -62,7 +65,7 @@ def _centre(s):
     return np.stack([dx, s, dz], -1)
 
 
-_S = np.arange(S0 - 0.01, 0.765, 0.003)
+_S = np.arange(S0 - 0.01, 0.692, 0.003)     # the wood ends inside the iron ferrule under the bell
 _C = _centre(_S)
 _RAD = 0.02 * (1 - 0.1 * smoothstep(0.2, 0.75, _S)) * (1 + 0.04 * np.sin(_S * 23))
 _SHAFT = sweep(_C, V(1, 0, 0), _RAD, _RAD)
@@ -81,7 +84,8 @@ def shaft_local(q):
     d = _SHAFT(q)
     # grain grooves along the wood and a knot
     d = d + 0.0009 * np.abs(np.sin(th * 5 + 9 * q[:, 1] + 0.6 * noise3(q, 30, 2))) - 0.0006
-    d = smin(d, sphere(q, V(-0.017, 0.28, 0.006), 0.009), 0.006)
+    kc = _centre(np.array([0.28]))[0]                                     # a knot on the bent wood's side
+    d = smin(d, sphere(q, kc + V(-0.017, 0.0, 0.006), 0.009), 0.006)
     # under the grip the wood is carved down, so only the wrap's surface shows there (no z-fight)
     under = np.hypot(q[:, 0] - bends(q[:, 1])[0], q[:, 2] - bends(q[:, 1])[1]) - 0.0175
     d = smax(d, -smax(-under, np.abs(q[:, 1]) - 0.117, 0.003), 0.002)
@@ -115,52 +119,120 @@ def wood_colour(pos, nrm):
 
 
 # ---- iron and tin fittings ------------------------------------------------------------------
-BELL_A = V(0, 0.79, 0.046)               # the bell's crown, hung from a bracket at the top of the shaft
-BELL_D = normalize(V(0, -1.0, 0.3))       # it hangs mouth-down like a real snuffer (the hook curls the other way)
-TOP = V(0, 0.792, 0)                      # the very tip: the shaft's capped end
+# The snuffer bell sits on the very tip, coaxial with the shaft and mouth-down over an iron
+# ferrule that caps the wood (no bracket arm: the top must never read as a gallows). It is cocked
+# 4 degrees toward the front, hand-made.
+FERRULE = (0.672, 0.706)                  # the iron sleeve over the wood's end (s range)
+_FC = _centre(np.array([0.68]))[0]        # the shaft's centre there
+BELL_D = normalize(V(0, -1.0, -0.07))    # the bell's axis, crown to mouth (mouth-down, its crown leaning forward)
+BELL_T = _FC + V(0, 0.103, 0.0)          # the top of the bell's rounded crown
+BELL_L = 0.08                             # crown top to mouth
+BELL_RD = 0.0165                          # the crown's dome radius
+BELL_M = BELL_T + BELL_D * BELL_L         # the mouth's centre (6 cm across)
+BELL_A = BELL_T + BELL_D * BELL_RD        # the dome's centre
+TOP = BELL_T - BELL_D * 0.01              # the very tip: the button on the crown
+
+
+def _bell_r(a):
+    """The bell's profile: a rounded crown, a narrow waist, then a flared skirt (never a cone)."""
+    t = np.clip((a - BELL_RD) / (BELL_L - BELL_RD), 0, 1)
+    return BELL_RD + 0.0145 * t ** 2.2
 
 
 def bell_local(q):
-    o = q - BELL_A
+    o = q - BELL_T
     a = o @ BELL_D
     rho = np.linalg.norm(o - a[:, None] * BELL_D, axis=1)
-    t = np.clip(a / 0.08, 0, 1)
-    r = 0.012 + 0.018 * t ** 1.4
-    wall = np.abs(rho - r) * 0.85 - 0.0022
-    d = smax(wall, smax(-a, a - 0.08, 0.002), 0.002)
-    d = smin(d, sphere(q, BELL_A + BELL_D * 0.006, 0.0135), 0.006)              # the bell's rounded crown
-    lip = torus(q, BELL_A + BELL_D * 0.079, 0.0302, 0.0032, axis=BELL_D)
+    wall = np.abs(rho - _bell_r(a)) * 0.85 - 0.0022
+    d = smax(wall, smax(BELL_RD - a, a - BELL_L, 0.002), 0.002)
+    d = smin(d, sphere(q, BELL_A, BELL_RD + 0.0006), 0.004)                     # the solid rounded crown
+    d = smin(d, capsule(q, BELL_T - BELL_D * 0.004, BELL_T + BELL_D * 0.002, 0.0062), 0.004)   # a squat button on top
+    lip = torus(q, BELL_M - BELL_D * 0.0015, 0.0305, 0.0034, axis=BELL_D)
     d = smin(d, lip, 0.003)
-    d = smin(d, capsule(q, V(0, 0.735, -0.016), TOP - V(0, 0.008, 0.012), 0.0145), 0.006)   # the iron ferrule capping the shaft
-    d = smin(d, sphere(q, TOP - V(0, 0, 0.012), 0.009), 0.004)
-    d = smin(d, capsule(q, TOP - V(0, 0.004, 0.008), BELL_A + V(0, 0.004, 0), 0.0042), 0.003)       # the bracket the bell hangs from
+    # the iron ferrule capping the wood, and the neck rod it carries up into the crown
+    f0, f1 = _centre(np.array(FERRULE))
+    d = smin(d, capsule(q, f0, f1, 0.0205), 0.003)
+    d = smin(d, torus(q, f1 - V(0, 0.002, 0), 0.0205, 0.0028), 0.002)             # a bead round its top
+    d = smin(d, capsule(q, f1, BELL_A, 0.0075), 0.006)
     return d
 
 
-def _hook_path():
-    c, r = V(0, 0.615, -0.078), 0.05
-    a = np.radians(np.linspace(90, -138, 40))
-    arc = np.stack([np.zeros_like(a), c[1] + r * np.sin(a), c[2] - r * np.cos(a)], 1)
-    lead = np.array([V(0, 0.66, -0.012), V(0, 0.665, -0.04)])
-    P, _ = spline(np.vstack([lead, arc[1:]]), 0.003)
-    return P
+def bell_inside(p):
+    """The bell's hollow (its walls go dark): inside the skirt, below the crown."""
+    q = to_local(p)
+    o = q - BELL_T
+    a = o @ BELL_D
+    rho = np.linalg.norm(o - a[:, None] * BELL_D, axis=1)
+    # scaled so the inner wall (2.6 mm inside r) reads as deep in the cavity and the outer wall not at all
+    return np.maximum((rho - _bell_r(a) + 0.001) * 15, np.maximum((BELL_RD + 0.006 - a) * 3, (a - BELL_L + 0.004) * 3))
 
 
-_HOOK_P = _hook_path()
-_HOOK = sweep(_HOOK_P, V(1, 0, 0), np.linspace(0.0062, 0.0045, len(_HOOK_P)), np.linspace(0.0062, 0.0045, len(_HOOK_P)))
+# The J-hook: its shank lies along the back of the shaft (strapped to it), then one curl of about
+# 200 degrees rises off the pole and rolls backward and down, so it opens downward and away from
+# the shaft (a gap of 8-9 cm, never a ring), ending in a blunt knob pointing down and back.
+HOOK_S = (0.530, 0.610)                   # the shank's ends (s)
+HOOK_R = 0.041                            # the curl's centreline radius (about 5 cm to its outside)
+HOOK_BAR = 0.0066
+
+
+def _hook_points():
+    s1 = HOOK_S[1]
+    c1 = _centre(np.array([s1]))[0]
+    zb = -(0.0195 + HOOK_BAR - 0.001)                       # the shank's offset behind the shaft's centre
+    shank = [_centre(np.array([s]))[0] + V(0, 0, zb) for s in np.linspace(HOOK_S[0], s1, 4)]
+    C = c1 + V(0, 0, zb - HOOK_R)
+    th = np.radians(np.linspace(0, 198, 21))[1:]
+    lean = np.linspace(0, 0.006, len(th))                     # hand-forged: the curl drifts a little sideways
+    curl = [C + V(l, HOOK_R * np.sin(t), HOOK_R * np.cos(t)) for t, l in zip(th, lean)]
+    end = curl[-1]
+    tail = [end + normalize(V(0, -1, -0.32)) * k for k in (0.008, 0.015)]
+    return np.array(shank + curl + tail)
+
+
+def hook_mesh():
+    P = _hook_points()
+    n = len(P)
+    r = np.full(n, HOOK_BAR)
+    r[4:] = np.linspace(HOOK_BAR, 0.0058, n - 4)
+    r[-1] = 0.0068                                             # a blunt knob at the tip
+    P = np.vstack([P, P[-1] + normalize(P[-1] - P[-2]) * 0.006])
+    r = np.append(r, 0.0035)
+    P0 = np.vstack([P[0] - normalize(P[1] - P[0]) * 0.004, P])     # a rounded foot on the shank
+    r = np.append(0.0035, r)
+    return tube_mesh(to_world(P0), r, seg=6)
+
+
+def hook_seat():
+    """Where a hung thing rests: the inside of the curl's crown (prop frame)."""
+    c1 = _centre(np.array([HOOK_S[1]]))[0]
+    zb = -(0.0195 + HOOK_BAR - 0.001)
+    return c1 + V(0, HOOK_R - HOOK_BAR, zb - HOOK_R)
 
 
 def hook_local(q):
-    d = _HOOK(q)
-    d = smin(d, torus(q, V(*_centre(np.array([0.655]))[0]), 0.0195, 0.005), 0.003)   # the collar it is forged onto (round the shaft)
+    """The two straps holding the hook's shank to the shaft, each with a rivet head."""
+    d = np.full(len(q), 1e9)
+    for s in (HOOK_S[0] + 0.014, HOOK_S[1] - 0.018):
+        c = _centre(np.array([s]))[0]
+        d = np.minimum(d, torus(q, c + V(0, 0, -0.003), 0.0232, 0.0034))
+        d = smin(d, sphere(q, c + V(0, 0, -(0.0195 + 2 * HOOK_BAR) + 0.002), 0.0048), 0.002)
     return d
 
 
+def _bend_at(s):
+    """The bends' offset of the shaft's centreline at height s, so fittings sit on the bent wood."""
+    c = _centre(np.array([s]))[0]
+    return V(c[0], 0.0, c[2])
+
+
+_CO = _bend_at(0.50)                      # the clamp's ring sits 2.5 cm behind the straight axis there
+
+
 def clamp_local(q):
-    d = torus(q, V(*_centre(np.array([0.50]))[0]), 0.0185, 0.0048)
-    d = smin(d, box(q, V(0.0, 0.505, 0.024), [0.008, 0.012, 0.006], r=0.002), 0.003)
-    d = smin(d, capsule(q, V(0, 0.508, 0.027), V(0, 0.532, 0.036), 0.0062), 0.003)   # the wick holder
-    d = smin(d, capsule(q, V(0.006, 0.497, 0.03), V(0.014, 0.497, 0.03), 0.003), 0.002)  # the clamp's screw
+    d = torus(q, _CO + V(0, 0.50, 0), 0.0185, 0.0048)
+    d = smin(d, box(q, _CO + V(0.0, 0.505, 0.024), [0.008, 0.012, 0.006], r=0.002), 0.003)
+    d = smin(d, capsule(q, _CO + V(0, 0.508, 0.027), _CO + V(0, 0.532, 0.036), 0.0062), 0.003)   # the wick holder
+    d = smin(d, capsule(q, _CO + V(0.006, 0.497, 0.03), _CO + V(0.014, 0.497, 0.03), 0.003), 0.002)  # the clamp's screw
     return d
 
 
@@ -171,7 +243,7 @@ def metal_colour(pos, nrm):
 
 
 def wick_mesh():
-    P = to_world(np.array([V(0, 0.528, 0.034), V(0, 0.545, 0.04), V(0, 0.562, 0.045)]))
+    P = to_world(_CO + np.array([V(0, 0.528, 0.034), V(0, 0.545, 0.04), V(0, 0.562, 0.045)]))
     return tube_mesh(P, [0.0036, 0.0034, 0.0028], seg=6)
 
 
@@ -180,12 +252,13 @@ def wick_colour(pos, nrm):
     return mix(WICK, CHAR, smoothstep(0.553, 0.562, q[:, 1])[:, None])
 
 
-NAIL = V(0.04, 0.401, 0.002)               # where the tether is tied (prop frame)
+_NO = _bend_at(0.40)
+NAIL = _NO + V(0.04, 0.401, 0.002)         # where the tether is tied (prop frame), on the bent shaft
 
 
 def nail_mesh():
-    shank = to_world(np.array([V(0.012, 0.40, 0.0), V(0.03, 0.401, 0.0), V(0.043, 0.405, 0.0), V(0.047, 0.418, 0.0)]))
-    head = to_world(np.array([V(0.046, 0.418, 0.0), V(0.048, 0.424, 0.0)]))
+    shank = to_world(_NO + np.array([V(0.012, 0.40, 0.0), V(0.03, 0.401, 0.0), V(0.043, 0.405, 0.0), V(0.047, 0.418, 0.0)]))
+    head = to_world(_NO + np.array([V(0.046, 0.418, 0.0), V(0.048, 0.424, 0.0)]))
     return join_meshes([tube_mesh(shank, [0.003, 0.003, 0.0028, 0.0028], seg=5), tube_mesh(head, [0.0055, 0.0055], seg=7)])
 
 
@@ -239,11 +312,13 @@ def add_pole(ch, rig, channel):
     ch.region("grip", base="ticking", stripe="#4E5A74", scale=0.6, fade=0.0)
     ch.add("pole_grip", local(grip_local), np.minimum(glo, ghi) - 0.035, np.maximum(glo, ghi) + 0.035, 0.0022, TICK_GROUND, "Hips",
            prop="pole", pattern="grip", puv=lambda pos: planar_u(pos, O + AXIS * 0.02, AXIS), tris=200)
-    tlo, thi = to_world(V(0, 0.54, 0)), to_world(V(0, 0.83, 0))
-    ch.add("pole_bell", local(bell_local), np.minimum(tlo, thi) - 0.13, np.maximum(tlo, thi) + 0.13, 0.0018, metal_colour, "Hips",
-           prop="pole", mat="metal", tris=180)
-    ch.add("pole_hook", local(hook_local), np.minimum(tlo, thi) - 0.09, np.maximum(tlo, thi) + 0.09, 0.0018, metal_colour, "Hips",
-           prop="pole", mat="metal", tris=110)
+    tlo, thi = to_world(V(0, 0.65, 0)), to_world(V(0, 0.82, 0))
+    ch.add("pole_bell", local(bell_local), np.minimum(tlo, thi) - 0.05, np.maximum(tlo, thi) + 0.05, 0.0017, metal_colour, "Hips",
+           prop="pole", mat="metal", tris=230, inside=bell_inside)
+    ch.add_mesh("pole_hook", hook_mesh(), metal_colour, "Hips", prop="pole", mat="metal")
+    slo, shi = to_world(V(0, HOOK_S[0] - 0.02, 0)), to_world(V(0, HOOK_S[1] + 0.02, 0))
+    ch.add("pole_hookstrap", local(hook_local), np.minimum(slo, shi) - 0.05, np.maximum(slo, shi) + 0.05, 0.0015, metal_colour, "Hips",
+           prop="pole", mat="metal", tris=90)
     clo, chi = to_world(V(0, 0.46, 0)), to_world(V(0, 0.56, 0))
     ch.add("pole_clamp", local(clamp_local), np.minimum(clo, chi) - 0.05, np.maximum(clo, chi) + 0.05, 0.0016, metal_colour, "Hips",
            prop="pole", mat="metal", tris=70)
@@ -261,8 +336,8 @@ def info(rig, channel):
     g = grip_centre()
     r = lambda v: [round(float(x), 4) for x in np.asarray(v, float) - g]  # noqa: E731
     return {
-        "pole": {"length": round(LENGTH, 3), "foot": r(V(0, S0, 0)), "tip": r(TOP), "bell": r(BELL_A + BELL_D * 0.08), "hook": r(V(0, 0.615, -0.128)),
-                 "wick": r(V(0, 0.562, 0.045)), "nail": r(NAIL), "grip": [-0.12, 0.12], "frame": "origin at the grip on the shaft, y toward the tip, z its front",
+        "pole": {"length": round(LENGTH, 3), "foot": r(V(0, S0, 0)), "tip": r(TOP), "bell": r(BELL_M), "hook": r(hook_seat()),
+                 "wick": r(_CO + V(0, 0.562, 0.045)), "nail": r(NAIL), "grip": [-0.12, 0.12], "frame": "origin at the grip on the shaft, y toward the tip, z its front",
                  "stowed": {"back_deg": 18, "right_deg": 9, "spring_deg": 10},
                  "sockets": {"stowed": "stowed", "held": "held"}, "planted": "foot on the ground, the shaft along +y"},
         "tether": {"parent": "pole", "at": r(NAIL), "length": 0.2, "pendulum": True,

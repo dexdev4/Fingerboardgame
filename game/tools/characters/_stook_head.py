@@ -178,25 +178,41 @@ def skull_colour(pos, nrm):
     # soot: under the brow ledge, round the nose
     under_brow = smoothstep(0.01, 0.0, np.abs(pos[:, 1] - 1.622)) * (pos[:, 2] > 0.14) * (nrm[:, 1] < 0.3)
     round_nose = smoothstep(0.016, 0.0, nose(pos))
-    c = mix(c, SMOKE, np.clip(0.75 * under_brow + 0.8 * round_nose, 0, 0.85))
+    c = mix(c, SMOKE, np.clip(0.75 * under_brow + 0.8 * round_nose + 0.9 * cavity_dark(pos, soot=True), 0, 0.9))
     c = mix(c, HOLE, cavity_dark(pos))
     c = mix(c, HOLE, palate_dark(pos).astype(float))
     crack = smoothstep(0.008, 0.002, _CRACK_F(pos))
     return mix(c, SMOKE * 0.6, crack)
 
 
-def cavity_dark(pos):
+def socket_outline(s, p, big):
+    """The socket's outline seen down its axis (in-plane signed distance, no narrowing and no
+    rim cut): what reads as the hole from the front."""
+    su, sv, _ = s.local(p)
+    if big:
+        return np.hypot(su, sv) - 0.037
+    tip = V(np.cos(np.radians(-48)), np.sin(np.radians(-48))) * 0.041
+    q = np.stack([su, sv, np.zeros_like(su)], 1)
+    return sd_round_cone(q, V(0, 0, 0), V(tip[0], tip[1], 0), 0.025, 0.0028)
+
+
+def cavity_dark(pos, soot=False):
     """How dark the cavity lining is: by depth below each socket's rim plane and behind the nose's
-    opening, only on the cavity walls, so the dark stops at the rim instead of bleeding past it
-    across big triangles."""
+    opening, only on the cavity walls and only inside each socket's own outline, so the dark stops
+    at the rim instead of smudging past it (a panda look). The walls of the outer rim's cut-back
+    notch, outside the outline, get soot instead (soot=True returns that amount)."""
     out = np.zeros(len(pos))
+    sm = np.zeros(len(pos))
     for s, big in ((R_SOCK, True), (L_SOCK, False)):
-        near = smoothstep(0.004, 0.0015, socket_cavity(s, pos, big))
+        near = smoothstep(0.003, 0.001, socket_cavity(s, pos, big))
         _, _, sw = s.local(pos)
-        out = np.maximum(out, near * smoothstep(0.0005, 0.0065, -sw))
-    near = smoothstep(0.004, 0.0015, nose(pos)) * smoothstep(0.0, 0.002, septum(pos))
-    out = np.maximum(out, near * smoothstep(0.2045, 0.1985, pos[:, 2] + 0.24 * np.abs(pos[:, 0])))
-    return out
+        depth = smoothstep(0.0015, 0.0075, -sw)
+        core = smoothstep(0.0015, -0.0035, socket_outline(s, pos, big))
+        out = np.maximum(out, near * depth * core)
+        sm = np.maximum(sm, near * smoothstep(0.0, 0.004, -sw) * (1 - core))
+    near = smoothstep(0.003, 0.001, nose(pos)) * smoothstep(0.0, 0.002, septum(pos))
+    out = np.maximum(out, near * smoothstep(0.2035, 0.1975, pos[:, 2] + 0.24 * np.abs(pos[:, 0])))
+    return sm if soot else out
 
 
 def onto(f, pts, iters=8, e=0.0005):
@@ -375,21 +391,25 @@ def pip_colour(bottom, h):
 def throat_f(p):
     """The dark back of the mouth: a curtain behind the jaw's floor, bowed forward at its sides,
     seen only when the jaw drops (dark on both faces, so no angle shows a pale card)."""
-    q = p.copy()
-    q[:, 2] = p[:, 2] - 0.25 * p[:, 0] ** 2
-    return box(q, V(0, 1.478, 0.118), [0.048, 0.019, 0.004], r=0.003)
+    x, y, z = p[:, 0], p[:, 1] - 1.478, p[:, 2] - 0.118 - 0.25 * p[:, 0] ** 2
+    a, b = 0.05, 0.021                                  # an oval, not a box: from behind it reads as shadow
+    k0 = np.hypot(x / a, y / b)
+    k1 = np.hypot(x / a ** 2, y / b ** 2)
+    d2 = k0 * (k0 - 1) / np.maximum(k1, 1e-9)
+    dz = np.abs(z) - 0.0025
+    return np.hypot(np.maximum(d2, 0), np.maximum(dz, 0)) + np.minimum(np.maximum(d2, dz), 0) - 0.0015
 
 
 def add_head(ch, rig):
     lo, hi = V(-0.135, 1.44, -0.1), V(0.135, 1.785, 0.24)
     ch.add("skull", skull_f, lo, hi, 0.0022, skull_colour, "Head", tris=2950, inside=lambda p: np.minimum(sockets(p), nose(p)))
     ch.add_mesh("skullstitch", crack_stitches(skull_f), HEMP, "Head", pattern="rope")
-    ch.add("teethup", teeth_f(UPPER), V(-0.08, 1.46, 0.1), V(0.08, 1.51, 0.225), 0.0012, upper_teeth_colour, "Head", tris=500)
+    ch.add("teethup", teeth_f(UPPER), V(-0.08, 1.46, 0.1), V(0.08, 1.51, 0.225), 0.0012, upper_teeth_colour, "Head", tris=420)
     jaw = jaw_rest(JAW_CLOSED)
-    ch.add("jaw", jaw, V(-0.11, 1.41, 0.06), V(0.11, 1.6, 0.225), 0.0022, jaw_colour, "Jaw", tris=800)
+    ch.add("jaw", jaw, V(-0.11, 1.41, 0.06), V(0.11, 1.6, 0.225), 0.0022, jaw_colour, "Jaw", tris=720)
     lower = jaw_rest(teeth_f(LOWER))
     ch.add("teethlow", lower, V(-0.09, 1.43, 0.1), V(0.09, 1.5, 0.23), 0.0012,
-           lambda pos, nrm: BONE * (1.02 + 0.03 * noise3(pos, 90, 8))[:, None], "Jaw", tris=400)
+           lambda pos, nrm: BONE * (1.02 + 0.03 * noise3(pos, 90, 8))[:, None], "Jaw", tris=340)
     ch.add_mesh("jawties", jaw_ties(), HEMP, "Jaw", pattern="rope")
     # the dark back of the mouth: a curtain behind the jaw's floor, seen only when the jaw drops
     ch.add("throat", throat_f, V(-0.07, 1.44, 0.09), V(0.07, 1.51, 0.14), 0.003, HOLE * 1.4, "Head", tris=60, ao=0)

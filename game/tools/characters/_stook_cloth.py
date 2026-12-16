@@ -164,20 +164,60 @@ def coat_colour(coat):
 
 
 # ---- the pieces on top of the coat -----------------------------------------------------------------
-def collar_right(p):
-    """The coat's collar turned up on the right only: a soft wool band tucked under the sack's
-    roll, standing round the right and back of the neck, its top edge flared out and rolled back
-    (about 20 degrees), dropping low at the front so the jaw shows in profile."""
+COLLAR_BASE = 1.386
+
+
+def _collar_frame(p):
     q = p - V(0, 0, -0.004)
     rho = np.hypot(q[:, 0], q[:, 2])
-    th = np.degrees(np.arctan2(q[:, 0], q[:, 2]))
+    th = np.degrees(np.arctan2(q[:, 0], q[:, 2]))          # 0 at the front, -90 his right, -180 the back
+    front = smoothstep(-72, -30, th)                         # 1 toward the collar's front point
+    top = 1.49 - 0.046 * front - 0.007 * smoothstep(-125, -172, th) + 0.005 * np.sin(np.radians(th) * 3 - 0.31) \
+        + 0.004 * noise3(p * V(1, 0, 1), 40, 3)
+    h = np.clip((p[:, 1] - COLLAR_BASE) / (top - COLLAR_BASE), 0, 1)
+    return rho, th, front, top, h
+
+
+def _collar_r(th, front, h, p):
+    """The collar's radius: hugging the neck where it leaves the sack's roll, flaring out about
+    18 degrees as it rises (the front point turns out further), with soft wool flutes."""
+    flute = 0.0042 * np.sin(np.radians(th) * 7 + 0.8) * h
+    return 0.071 + 0.021 * h ** 1.5 + 0.011 * front * h ** 1.3 + flute + 0.0025 * noise3(p, 30, 5)
+
+
+def collar_right(p):
+    """The coat's collar turned up on his right only: soft wool standing out of the sack's roll
+    round the right side and back of the neck, flaring out as it rises, fluted, its top edge
+    rolled back into a soft bead, and its front point turned out and low (about 1.44) so the
+    dropped jaw stays clear in profile."""
+    rho, th, front, top, h = _collar_frame(p)
     y = p[:, 1]
-    r = 0.074 + 0.2 * np.clip(y - 1.39, 0, None) + 3.2 * np.clip(y - 1.43, 0, None) ** 2 + 0.004 * noise3(p, 30, 5)
-    d = np.abs(rho - r) - 0.0034
-    top = 1.477 - 0.034 * smoothstep(-80, -32, th) + 0.005 * noise3(p, 40, 3) - 0.006 * smoothstep(-120, -170, th)
-    d = smax(d, smax(1.392 - y, y - top, 0.004), 0.004)
-    span = np.maximum(th + 22, -172 - th)       # from the right front (-22 deg) round to the back (-172 deg)
-    return smax(d, np.radians(span) * rho, 0.004)
+    r = _collar_r(th, front, h, p)
+    d = np.abs(rho - r) - 0.0033
+    d = smax(d, smax(COLLAR_BASE - y, y - top, 0.003), 0.003)
+    # the top edge rolled back: a soft bead just outside and below the rim
+    rt = _collar_r(th, front, np.ones_like(h), p)
+    bead = np.hypot(rho - (rt + 0.0035), y - (top - 0.0035)) - 0.0058
+    d = smin(d, bead, 0.004)
+    # from the right front round to the back; the front edge leans forward as it rises
+    th_front = -22 - 9 * (1 - h)
+    span = np.maximum(th - th_front, -173 - th)
+    return smax(d, np.radians(span) * rho, 0.003)
+
+
+def collar_colour(pos, nrm):
+    rho, th, front, top, h = _collar_frame(pos)
+    radial = normalize(np.stack([pos[:, 0], np.zeros(len(pos)), pos[:, 2] + 0.004], 1))
+    out = np.sum(nrm * radial, 1) > 0
+    c = COAT_UP * (1 + 0.05 * noise3(pos, 25, 4))[:, None]
+    c = mix(c * 0.8, c, smoothstep(0.0, 0.45, h)[:, None])                # shaded where it leaves the roll
+    c = mix(c, hexcol("#7C8A84"), (0.55 * smoothstep(0.82, 1.0, h))[:, None])   # the rolled edge, worn pale
+    return np.where(out[:, None], c, LINING)
+
+
+def collar_region(pos, nrm):
+    radial = normalize(np.stack([pos[:, 0], np.zeros(len(pos)), pos[:, 2] + 0.004], 1))
+    return np.where(np.sum(nrm * radial, 1) > 0, "coat", "lining")
 
 
 def sack_field(coat):
@@ -219,7 +259,7 @@ def painted_eye(f):
     n = surface_normal(f, c[None])[0]
     up = normalize(V(0, 1, 0) - n * n[1])
     rt = np.cross(up, n)
-    nr, na = 4, 16
+    nr, na = 4, 13
     r = np.linspace(0.002, 0.03, nr)
     a = np.linspace(0, 2 * np.pi, na)
     R, A = np.meshgrid(r, a, indexing="ij")
@@ -228,7 +268,7 @@ def painted_eye(f):
     disc = sheet_mesh(G, 0.002)
     ring = [onto(f, [c + n * 0.008 + 0.026 * (np.cos(t) * rt + np.sin(t) * up)])[0] + n * 0.005 for t in np.linspace(0, 2 * np.pi, 15)]
     spiral = [onto(f, [c + n * 0.008 + (0.003 + 0.016 * t / (4 * np.pi)) * (np.cos(t) * rt + np.sin(t) * up)])[0] + n * 0.0055
-              for t in np.linspace(0, 4 * np.pi, 22)]
+              for t in np.linspace(0, 4 * np.pi, 17)]
     lines = join_meshes([tube_mesh(ring, 0.0032, seg=3), tube_mesh(spiral, 0.0026, seg=3)])
     return disc, lines
 
@@ -341,6 +381,10 @@ def breeches_colour(pos, nrm):
     shadow = smoothstep(0.035, 0.0, pos[:, 1] - breeches_hem(pos))
     out = np.sum(nrm * normalize(np.stack([pos[:, 0] - np.sign(pos[:, 0]) * 0.09, np.zeros(len(pos)), pos[:, 2]], 1)), 1) > -0.2
     c = c * (1 - 0.45 * shadow)[:, None]
+    # the seat's underside and the fold under the bag face the ground: shade them, so a crouch
+    # shows shadowed sacking there rather than a pale stretched band
+    under = smoothstep(-0.05, -0.6, nrm[:, 1]) * smoothstep(0.9, 0.82, pos[:, 1])
+    c = c * (1 - 0.4 * under)[:, None]
     return np.where(out[:, None], c, c * 0.45)
 
 
@@ -380,7 +424,7 @@ def knee_stitches():
     ms = []
     u0, u1 = KNEE_U
     y0, y1 = KNEE_Y
-    dashes = [((u - 0.085, y1 - 0.01), (u + 0.085, y1 - 0.008)) for u in np.linspace(u0 + 0.16, u1 - 0.16, 4)]
+    dashes = [((u - 0.085, y1 - 0.01), (u + 0.085, y1 - 0.008)) for u in np.linspace(u0 + 0.2, u1 - 0.2, 3)]
     dashes += [((uu, y - 0.01), (uu + 0.012, y + 0.01)) for uu in (u0 + 0.07, u1 - 0.07) for y in np.linspace(y0 + 0.025, y1 - 0.035, 3)]
     for (ua, ya), (ub, yb) in dashes:
         A, B = _knee_point(ua, ya, 0.0058), _knee_point(ub, yb, 0.0058)
@@ -458,14 +502,14 @@ def add_cloth(ch, rig):
     ch.region("lining", base="wool")
     coat_region = lambda pos, nrm: np.where(coat.outside(pos, nrm), "coat", "lining")  # noqa: E731
     ch.add("coat", coat.field, V(-0.6, 0.92, -0.2), V(0.6, 1.47, 0.21), 0.0042, coat_colour(coat), coat.skin,
-           pattern=coat_region, alpha=lambda pos, nrm: 0.6 * coat.outside(pos, nrm), tris=2550)
-    ch.add("collar", collar_right, V(-0.13, 1.37, -0.13), V(0.06, 1.5, 0.11), 0.0032,
-           lambda pos, nrm: np.where((np.sum(nrm * normalize(pos * V(1, 0, 1)), 1) > 0)[:, None], COAT_UP, LINING), "Spine2",
-           pattern=lambda pos, nrm: np.where(np.sum(nrm * normalize(pos * V(1, 0, 1)), 1) > 0, "coat", "lining"), tris=260)
+           pattern=coat_region, alpha=lambda pos, nrm: 0.6 * coat.outside(pos, nrm), tris=2250)
+    # no patch falls on the small collar (alpha 0): a mustard cell used to cover all of it
+    ch.add("collar", collar_right, V(-0.14, 1.375, -0.14), V(0.07, 1.51, 0.12), 0.0024, collar_colour, "Spine2",
+           pattern=collar_region, alpha=0.0, tris=300)
     sack = sack_field(coat)
     ch.region("sack", base="burlap")
     ch.add("sack", sack, V(-0.3, 1.28, -0.18), V(0.25, 1.47, 0.19), 0.0034,
-           lambda pos, nrm: SACK * (1 + 0.08 * noise3(pos, 25, 6))[:, None], coat.skin, pattern="sack", tris=650)
+           lambda pos, nrm: SACK * (1 + 0.08 * noise3(pos, 25, 6))[:, None], coat.skin, pattern="sack", tris=570)
     disc, lines = painted_eye(sack)
     ch.add_mesh("kindeye", disc, lambda pos, nrm, side: TICK_GROUND * (0.85 + 0.15 * (noise3(pos, 300, 3) > -0.3))[:, None],
                 coat.skin)
@@ -483,7 +527,7 @@ def add_cloth(ch, rig):
     # breeches and their knee patch
     ch.region("breeches", base="burlap")
     ch.add("breeches", breeches_f, V(-0.22, 0.42, -0.16), V(0.22, 1.01, 0.16), 0.004, breeches_colour, breeches_skin(rig),
-           pattern="breeches", tris=1000)
+           pattern="breeches", tris=900)
     ch.region("ticking", base="ticking", stripe="#4E5A74", fade=0.25)
     patch = knee_patch()
     ch.add_mesh("kneepatch", patch, TICK_GROUND, breeches_skin(rig), pattern="ticking",
