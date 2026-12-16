@@ -47,7 +47,7 @@ game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not 
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, vendor.mjs, serve.mjs
 game/tests/unit/*.test.js      node --test (npm run game:test)
 game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test:browser)
-game/android/                  WebView shell + build.sh (npm run game:apk → build/hollow-harvest.apk)
+game/android/                  WebView shell + build.sh (npm run game:apk → build/unlit-fallows.apk)
 ```
 
 ## Conventions
@@ -94,10 +94,13 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   (the animator test checks this). Number boxing by the JS engine is tolerated.
 - **Android**: `window.game = { onBack(): boolean, onPause(), onResume() }`. `onBack` returns
   false on the title screen so the app closes. `window.AndroidBridge?.vibrate(ms)` is optional.
-  The shell compiles against API 23 with Java 8 (no lambdas, no AndroidX). Where the WebView
-  reports no `env(safe-area-inset-*)`, the shell sets the display cut-out on the root element as
-  CSS pixels: `--cut-t`, `--cut-r`, `--cut-b`, `--cut-l` (game.css keeps controls clear of them).
-  It should also ask for 60 Hz (`preferredRefreshRate`/`setFrameRate`) on faster panels.
+  The shell (package `app.unlitfallows`) compiles against API 23 with Java 8 (no lambdas, no
+  AndroidX). Because the WebView often reports no `env(safe-area-inset-*)`, the shell reads the
+  display cut-out's safe insets (API 28, by reflection) whenever the window insets change and
+  sets them on the root element as CSS pixels: `--cut-t`, `--cut-r`, `--cut-b`, `--cut-l`
+  (game.css keeps controls clear of them). On 90/120 Hz panels it asks for the 60 Hz display
+  mode at the same resolution, else a multiple of 60 (`preferredDisplayModeId`, API 23), so the
+  60 fps cap lands on whole refreshes.
 - **Screens**: a screen change (`go(name)` in main.js) is queued while the curtain closes; the
   latest request wins. The outgoing screen is `inert` from the moment it is asked to leave, and
   `keys.flush()` runs on every change, so no tap or key meant for one screen acts on the next.

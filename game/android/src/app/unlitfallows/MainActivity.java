@@ -1,4 +1,4 @@
-package app.hollowharvest;
+package app.unlitfallows;
 
 import android.app.Activity;
 import android.content.Context;
@@ -7,8 +7,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Vibrator;
 import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
@@ -29,11 +31,13 @@ import java.util.Map;
  * The game is a web app (assets/web, three.js) running full screen in a WebView. This activity
  *  - serves assets/web on a secure https origin (modules, fetch and WebGL all work, no network);
  *  - keeps the game full screen in landscape with the system bars hidden (immersive);
+ *  - asks for a 60 Hz display mode (the game caps itself at 60 fps, which judders on a 90 Hz panel);
+ *  - passes the camera cut-out's safe insets to the page as the CSS variables --cut-t/r/b/l (px);
  *  - sends the back button and pause/resume to the game (window.game.onBack / onPause / onResume);
  *  - exposes AndroidBridge.vibrate(ms) and AndroidBridge.quit().
  */
 public class MainActivity extends Activity {
-    private static final String TAG = "HollowHarvest";
+    private static final String TAG = "UnlitFallows";
     static final String ORIGIN = "https://appassets.androidplatform.net";
 
     private static final Map<String, String> TYPES = new HashMap<String, String>();
@@ -55,6 +59,9 @@ public class MainActivity extends Activity {
     }
 
     private WebView web;
+    /** The display cut-out's safe insets in CSS px (top, right, bottom, left); pushed to the page whenever they change. */
+    private final float[] cut = new float[4];
+    private boolean pageReady;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -62,6 +69,7 @@ public class MainActivity extends Activity {
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         drawUnderCutout(w);
+        prefer60Hz(w, getWindowManager().getDefaultDisplay());
 
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
@@ -89,6 +97,12 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return !url.startsWith(ORIGIN); // the game never leaves its own pages
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                pushCutout();
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -99,6 +113,13 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
         setContentView(web);
+        w.getDecorView().setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                readCutout(in);
+                return v.onApplyWindowInsets(in);
+            }
+        });
         hideSystemBars();
         web.loadUrl(ORIGIN + "/index.html");
     }
@@ -110,6 +131,56 @@ public class MainActivity extends Activity {
             WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode").setInt(lp, 1 /* SHORT_EDGES */);
             w.setAttributes(lp);
         } catch (Exception ignored) { }
+    }
+
+    /**
+     * On a 90/120 Hz panel, ask for the 60 Hz mode at the same resolution, else a mode whose rate is a
+     * multiple of 60 (each game frame then lasts a whole number of refreshes). Display.Mode and
+     * preferredDisplayModeId are API 23. With no such mode, the system's choice stands.
+     */
+    private static void prefer60Hz(Window w, Display d) {
+        try {
+            Display.Mode now = d.getMode(), best = null;
+            for (Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+                float r = m.getRefreshRate(), k = Math.round(r / 60f);
+                if (k < 1 || Math.abs(r - 60f * k) > 1.5f) continue; // 60, 120, 180, 240 Hz (59.94 included)
+                if (best == null || r < best.getRefreshRate()) best = m;
+            }
+            if (best == null || best.getModeId() == now.getModeId()) return;
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.preferredDisplayModeId = best.getModeId();
+            w.setAttributes(lp);
+            Log.i(TAG, "display mode " + now.getRefreshRate() + " Hz -> " + best.getRefreshRate() + " Hz");
+        } catch (Exception e) {
+            Log.w(TAG, "could not choose a display mode", e);
+        }
+    }
+
+    /** Reads WindowInsets.getDisplayCutout() (API 28, by reflection) into cut[] as CSS px. */
+    private void readCutout(WindowInsets in) {
+        float[] next = new float[4];
+        try {
+            Object dc = WindowInsets.class.getMethod("getDisplayCutout").invoke(in);
+            if (dc != null) {
+                String[] sides = { "getSafeInsetTop", "getSafeInsetRight", "getSafeInsetBottom", "getSafeInsetLeft" };
+                float density = getResources().getDisplayMetrics().density;
+                for (int i = 0; i < 4; i++) next[i] = ((Integer) dc.getClass().getMethod(sides[i]).invoke(dc)) / density;
+            }
+        } catch (Exception ignored) { } // before API 28 there is no cut-out to keep clear of
+        boolean changed = false;
+        for (int i = 0; i < 4; i++) if (Math.abs(next[i] - cut[i]) > 0.5f) { cut[i] = next[i]; changed = true; }
+        if (changed) pushCutout();
+    }
+
+    /** Sets --cut-t/r/b/l on the page's root element (game.css folds them into its safe edges). */
+    private void pushCutout() {
+        if (!pageReady || web == null) return;
+        String[] names = { "t", "r", "b", "l" };
+        StringBuilder js = new StringBuilder("(function(s){");
+        for (int i = 0; i < 4; i++) js.append("s.setProperty('--cut-").append(names[i]).append("','").append(Math.round(cut[i])).append("px');");
+        js.append("})(document.documentElement.style)");
+        call(js.toString());
     }
 
     private void hideSystemBars() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/hollow-harvest.apk: the game (game/web, with game/web/vendor) packed into a small
+# Builds build/unlit-fallows.apk: the game (game/web, with game/web/vendor) packed into a small
 # Java WebView shell. Same classic command-line tools as the PocketMocap build:
 #   apt-get install -y openjdk-17-jdk-headless aapt dalvik-exchange zipalign apksigner android-sdk-platform-23
 # Signing: $KEYSTORE (default ~/.android/debug.keystore, created if missing), $KS_PASS, $KS_ALIAS.
@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$ROOT/game/android"
 OUT="$ROOT/build/game-android"
-APK="$ROOT/build/hollow-harvest.apk"
+APK="$ROOT/build/unlit-fallows.apk"
 ANDROID_JAR="${ANDROID_JAR:-$(ls /usr/lib/android-sdk/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)}"
 DX="${DX:-$(command -v dalvik-exchange || command -v dx)}"
 KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
