@@ -205,3 +205,41 @@ export function predictTrack(track, fps, amount, opts = {}) {
   }
   return { track: out, rejected };
 }
+
+/**
+ * A smooth series that stays close to `target` (a discrete smoothing spline): minimises
+ * Σ w·(x − target)² + mu·Σ (Δ²x)², so it bends as little as the data allows. `w` per frame
+ * (0 = no data there: the curve just carries on smoothly). Half the change survives at a period of
+ * about 2π·mu^¼ frames (see `splineMu`). Solved exactly in O(n) (banded LDLᵀ).
+ */
+export function smoothFit(target, w, mu) {
+  const n = target.length;
+  if (n < 3 || !(mu > 0)) return target.slice();
+  const a0 = new Float64Array(n), a1 = new Float64Array(n), a2 = new Float64Array(n), b = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    a0[i] = w[i] + 1e-9;
+    b[i] = w[i] * target[i];
+  }
+  for (let i = 1; i < n - 1; i++) {
+    // second difference [1, −2, 1] at i−1, i, i+1: add mu·c·cᵀ
+    a0[i - 1] += mu;
+    a0[i] += 4 * mu;
+    a0[i + 1] += mu;
+    a1[i - 1] -= 2 * mu;
+    a1[i] -= 2 * mu;
+    a2[i - 1] += mu;
+  }
+  const d = new Float64Array(n), l1 = new Float64Array(n), l2 = new Float64Array(n), y = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    if (i >= 2) l2[i] = a2[i - 2] / d[i - 2];
+    if (i >= 1) l1[i] = (a1[i - 1] - (i >= 2 ? l2[i] * d[i - 2] * l1[i - 1] : 0)) / d[i - 1];
+    d[i] = a0[i] - (i >= 1 ? l1[i] * l1[i] * d[i - 1] : 0) - (i >= 2 ? l2[i] * l2[i] * d[i - 2] : 0);
+    y[i] = b[i] - (i >= 1 ? l1[i] * y[i - 1] : 0) - (i >= 2 ? l2[i] * y[i - 2] : 0);
+  }
+  const x = new Array(n);
+  for (let i = n - 1; i >= 0; i--) x[i] = y[i] / d[i] - (i + 1 < n ? l1[i + 1] * x[i + 1] : 0) - (i + 2 < n ? l2[i + 2] * x[i + 2] : 0);
+  return x;
+}
+
+/** smoothFit's mu for unit weights so that changes faster than `seconds` (a period) are smoothed away. */
+export const splineMu = (fps, seconds) => ((fps * seconds) / (2 * Math.PI)) ** 4;

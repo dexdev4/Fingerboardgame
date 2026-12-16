@@ -9,8 +9,8 @@
 //  - Spine: from the hips' orientation to the chest's (shoulder line), spread over 3 bones.
 //  - Neck/Head: head orientation from the ears (side) and nose (forward).
 //  - Arms/legs: the upper bone points at the middle joint; its TWIST comes from the plane the
-//    elbow/knee bends in (they're hinges), blended out when the limb is nearly straight (no
-//    reliable plane). The lower bone then bends about that hinge to point at the end joint.
+//    elbow/knee bends in (they're hinges), remembered from frame to frame while the limb is nearly
+//    straight (no reliable plane). The lower bone then bends to point at the end joint.
 //  - Hands: wrist→knuckles direction and the index→pinky line; half the twist goes to the forearm.
 //  - Feet: heel→toe and heel→ankle.
 //
@@ -23,7 +23,7 @@ import {
   add, angle, cross, dot, length, mid, normalize, qangle, qconj, qfromAxes, qfromAxisAngle,
   qfromUnitVectors, qmul, qnormalize, qpow, qrotate, qslerp, qtwist, scale, sub,
 } from "./math.js";
-import { fillGaps, predictTrack, smoothTrack } from "./filters.js";
+import { fillGaps, predictTrack, smoothFit, smoothTrack, splineMu } from "./filters.js";
 import { liftDepth } from "./depth.js";
 import { limitFrames } from "./limits.js";
 import { BONE_INDEX, BONE_NAMES, BONES, OFFSETS, PARENT_INDEX, REST_HIPS_HEIGHT, REST_POSITIONS, endSitePosition, forwardKinematics } from "./skeleton.js";
@@ -65,22 +65,70 @@ function mapFrame(restPrimary, restHint, primary, hint) {
   return qmul(to, qconj(from));
 }
 
+/** How much of the hinge seen this frame is taken, by how bent the limb is (rad): almost nothing
+ *  when nearly straight (its plane is noise), all of it from 25°. */
+const hingeTrust = (bend) => smoothstep(3 * DEGREE, 25 * DEGREE, bend);
+/** Each frame the remembered hinge turns this share of the way back toward the natural one (no
+ *  information for a long time: back to the natural default). */
+const HINGE_RELAX = 0.01;
+/** How fast the hinge may turn (rad/s): about the fastest a real thigh or upper arm twists. */
+const HINGE_SPEED = 720 * (Math.PI / 180);
+
+/** The signed angle from a to b about `axis` (both perpendicular to it). */
+const angleAbout = (a, b, axis) => Math.atan2(dot(cross(a, b), axis), dot(a, b));
+
 /**
  * Solve a two-bone limb (upper arm + forearm, or thigh + shin).
  * `parentW` world rotation of the parent bone; `restDir` the limb's rest direction; `restHinge`
  * the hinge axis in rest (cross of the rest direction and the rest bend direction).
+ *
+ * The upper bone's twist comes from the hinge: the axis the elbow or knee bends about. A nearly
+ * straight limb has no reliable plane, so the hinge is remembered from frame to frame (`mem`,
+ * carried along as the limb swings) and turns toward what is seen only as far as the bend makes
+ * it trustworthy. `natural` is the hinge a relaxed limb pointing this way would have (the knee
+ * bending backward, the elbow forward), weighted by `naturalWeight`: a bend the other way is read
+ * as the joint past straight, not as the limb turned half a turn (the memory breaks the tie when
+ * the bend is sideways). So the thigh or upper arm no longer spins whenever the knee or elbow
+ * straightens and bends again.
  */
-function solveLimb(parentW, restDir, restHinge, a, b, c) {
+function solveLimb(parentW, restDir, restHinge, a, b, c, mem = null, natural = null, naturalWeight = 1, maxTurn = Infinity) {
   const dA = normalize(sub(b, a));
   const dB = normalize(sub(c, b));
   const swing = qmul(qfromUnitVectors(normalize(qrotate(parentW, restDir)), dA), parentW);
   const bend = angle(dA, dB);
-  let upper = swing;
-  const h = cross(dA, dB);
-  if (length(h) > 1e-6) {
-    const hinge = mapFrame(restDir, restHinge, dA, normalize(h));
-    upper = qslerp(swing, hinge, smoothstep(0.17, 0.44, bend)); // 10°..25°: trust the bend plane
+  const ortho = (v) => {
+    const p = sub(v, scale(dA, dot(v, dA)));
+    const l = length(p);
+    return l > 1e-6 ? scale(p, 1 / l) : null;
+  };
+  const nat = (natural && ortho(natural)) || qrotate(swing, restHinge);
+  // What the hinge was, carried along with the limb's swing since the last frame, and eased back
+  // toward the natural hinge a little.
+  let hinge = mem?.h ? ortho(qrotate(qfromUnitVectors(mem.dA, dA), mem.h)) : null;
+  const first = !hinge;
+  if (first) hinge = nat;
+  else hinge = qrotate(qfromAxisAngle(dA, HINGE_RELAX * naturalWeight * angleAbout(hinge, nat, dA)), hinge);
+  const seen = cross(dA, dB);
+  if (length(seen) > 1e-6) {
+    let h = normalize(seen);
+    // A small bend the unnatural way is the joint past straight (the joint limits deal with it),
+    // not the limb turned half a turn; the memory breaks the tie for a sideways bend. A big bend's
+    // plane is believed as it is.
+    const natural = naturalWeight * (1 - smoothstep(30 * DEGREE, 60 * DEGREE, bend));
+    if (bend < 60 * DEGREE && natural * dot(h, nat) + 0.7 * dot(h, hinge) < 0) h = scale(h, -1);
+    // While the bend is small, no bone twists faster than HINGE_SPEED: a change of reading turns
+    // it over a few frames. A big bend's plane is followed at once (lagging behind it would leave
+    // the elbow or knee looking bent backward).
+    let turn = hingeTrust(bend) * angleAbout(hinge, h, dA);
+    const cap = maxTurn + Math.PI * smoothstep(40 * DEGREE, 70 * DEGREE, bend);
+    if (!first) turn = Math.max(-cap, Math.min(cap, turn));
+    hinge = qrotate(qfromAxisAngle(dA, turn), hinge);
   }
+  if (mem) {
+    mem.h = hinge;
+    mem.dA = dA;
+  }
+  const upper = mapFrame(restDir, restHinge, dA, hinge);
   const lower = qmul(qfromUnitVectors(normalize(qrotate(upper, restDir)), dB), upper);
   return [upper, lower];
 }
@@ -132,8 +180,18 @@ export function solveFrame(P, state = null) {
     set(`${side}Shoulder`, chest);
     // Arm: rest along ±X; the elbow bends forward (+Z) → hinge = restDir × +Z.
     const armDir = [s, 0, 0];
+    const hinges = state ? (state.hinge ||= {}) : null;
+    const maxTurn = HINGE_SPEED / (state?.fps || 30);
+    // The elbow's natural hinge: hanging, it bends forward; pointing elsewhere, as a hanging arm
+    // swung there (the forearm folds up from an arm held out in front). Overhead that says little.
+    const shoulderPt = i(LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER), elbowPt = i(LM.LEFT_ELBOW, LM.RIGHT_ELBOW);
+    const upperDir = normalize(sub(elbowPt, shoulderPt));
+    const down = qrotate(chest, [0, -1, 0]);
+    const elbowNatural = qrotate(qfromUnitVectors(down, upperDir), qrotate(chest, [-1, 0, 0]));
+    const raised = Math.asin(Math.max(-1, Math.min(1, -dot(upperDir, down))));
     const [upperArm, foreArm] = solveLimb(chest, armDir, cross(armDir, [0, 0, 1]),
-      i(LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER), i(LM.LEFT_ELBOW, LM.RIGHT_ELBOW), i(LM.LEFT_WRIST, LM.RIGHT_WRIST));
+      shoulderPt, elbowPt, i(LM.LEFT_WRIST, LM.RIGHT_WRIST),
+      hinges ? (hinges[`${side}Arm`] ||= {}) : null, elbowNatural, 1 - smoothstep(50 * DEGREE, 80 * DEGREE, raised), maxTurn);
     // Hand: points at the knuckles; thumb side (index→pinky reversed) faces +Z in the T-pose.
     const wrist = i(LM.LEFT_WRIST, LM.RIGHT_WRIST);
     const knuckles = mid(i(LM.LEFT_INDEX, LM.RIGHT_INDEX), i(LM.LEFT_PINKY, LM.RIGHT_PINKY));
@@ -159,7 +217,8 @@ export function solveFrame(P, state = null) {
     // Leg: rest straight down; the knee bends backward (−Z) → hinge = (−Y) × (−Z) = +X.
     const legDir = [0, -1, 0];
     const [thigh, shin] = solveLimb(hips, legDir, cross(legDir, [0, 0, -1]),
-      i(LM.LEFT_HIP, LM.RIGHT_HIP), i(LM.LEFT_KNEE, LM.RIGHT_KNEE), i(LM.LEFT_ANKLE, LM.RIGHT_ANKLE));
+      i(LM.LEFT_HIP, LM.RIGHT_HIP), i(LM.LEFT_KNEE, LM.RIGHT_KNEE), i(LM.LEFT_ANKLE, LM.RIGHT_ANKLE),
+      hinges ? (hinges[`${side}Leg`] ||= {}) : null, null, 1, maxTurn);
     set(`${side}UpLeg`, thigh);
     set(`${side}Leg`, shin);
     const heel = i(LM.LEFT_HEEL, LM.RIGHT_HEEL);
@@ -257,7 +316,19 @@ export function smoothEnds(local, fps, smoothing) {
   }
   // Hands and feet: their local rotations as rotation vectors (relative to the first frame; past
   // 180° the vector is continued the long way round, so it never jumps).
-  for (const b of [B.LeftHand, B.RightHand, B.LeftFoot, B.RightFoot, B.LeftToeBase, B.RightToeBase]) {
+  smoothRotations(local, fps, amount, [B.LeftHand, B.RightHand, B.LeftFoot, B.RightFoot, B.LeftToeBase, B.RightToeBase], 0.02);
+}
+
+/** The bones smoothBody smooths: the torso, more strongly, and the rest but the hands, feet and toes
+ *  (smoothEnds does those). */
+const TORSO_BONES = ["Hips", "Spine", "Spine1", "Spine2"].map((n) => BONE_INDEX[n]);
+const LIMB_BONES = ["Neck", "Head", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm",
+  "LeftForeArm", "RightForeArm", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"].map((n) => BONE_INDEX[n]);
+
+/** Each listed bone's local rotation smoothed through the clip (predictTrack on its rotation
+ *  vector relative to the first frame, continued the long way round past 180° so it never jumps). */
+export function smoothRotations(local, fps, amount, bones, sigma = 0.02) {
+  for (const b of bones) {
     const ref = local[0][b];
     let prev = [0, 0, 0];
     const rv = local.map((q) => {
@@ -273,7 +344,7 @@ export function smoothEnds(local, fps, smoothing) {
       prev = v;
       return v;
     });
-    const sm = predictTrack(rv, fps, amount, { sigma: 0.02 }).track;
+    const sm = predictTrack(rv, fps, amount, { sigma }).track;
     local.forEach((q, f) => {
       const v = sm[f];
       const a = Math.hypot(v[0], v[1], v[2]);
@@ -417,7 +488,7 @@ export function solveTake(take, opts = {}) {
 
   // 2. Solve every frame; keep quaternions in a consistent hemisphere frame to frame.
   const local = [];
-  const state = {}; // carried frame to frame (continuous wrist twist)
+  const state = { fps: take.fps }; // carried frame to frame (continuous wrist twist, remembered hinges)
   for (let f = 0; f < n; f++) {
     const P = tracks.map((t) => t[f]);
     let q = null;
@@ -439,7 +510,6 @@ export function solveTake(take, opts = {}) {
 
   // Rotation glitches the position filter can't see (e.g. a hand flipping for a frame).
   const despiked = opts.predictor !== false ? despikeRotations(local) : 0;
-  if (opts.predictor !== false && opts.smoothEnds !== false) smoothEnds(local, take.fps, smoothing);
 
   // 3. Parts out of view hold a neutral pose (blended in and out over a few frames).
   const parts = partVisibility(frames, take.fps);
@@ -450,8 +520,23 @@ export function solveTake(take, opts = {}) {
   // final pose.
   const limited = opts.humanLimits ? limitFrames(local) : 0;
 
+  // Last, the rotations themselves are smoothed once more: what the limits and the visibility
+  // blends changed, and what the remembered hinges turned, can leave small kinks the landmark
+  // filter never saw (smoothBody: the limbs at about 2 Hz at the default smoothing; the pelvis and
+  // spine, which never move fast but rock with depth noise, at about 0.8 Hz; then smoothEnds on
+  // the hands and feet). Measured in tools/accuracy_bench.mjs: steadier and no less accurate.
+  if (opts.predictor !== false && opts.smoothBody !== false) {
+    smoothRotations(local, take.fps, Math.min(1, smoothing + 0.2), TORSO_BONES, 0.02);
+    smoothRotations(local, take.fps, Math.max(0, smoothing - 0.2), LIMB_BONES, 0.02);
+  }
+  if (opts.predictor !== false && opts.smoothEnds !== false) smoothEnds(local, take.fps, smoothing);
+
   // 4. Root (Hips) position.
-  const soles = local.map((q) => lowestSole(forwardKinematics(q, [0, REST_HIPS_HEIGHT, 0])));
+  // The lowest point of the feet switches from one foot to the other at every step, a sharp corner
+  // that jolted the hips up or down: smoothed lightly (a 0.2 s spline), so the feet still meet the
+  // floor within a few millimetres.
+  const rawSoles = local.map((q) => lowestSole(forwardKinematics(q, [0, REST_HIPS_HEIGHT, 0])));
+  const soles = opts.predictor !== false ? smoothFit(rawSoles, rawSoles.map(() => 1), splineMu(take.fps, 0.2)) : rawSoles;
   const root = [];
   let place = null; // where the person stands in the camera's view (several people: their scene)
   if (rootMode === "track" || opts.place) {
@@ -532,8 +617,11 @@ export function solveTake(take, opts = {}) {
       const hipsUp = rise(anchorImg.map((a) => (a ? a[1] : null)));
       for (let f = 0; f < n; f++) {
         const j = Math.min(feetUp[f], hipsUp[f]);
-        jump[f] = j > 0.06 ? j - 0.03 : 0;
+        jump[f] = Math.max(0, j - 0.03) * smoothstep(0.04, 0.07, j); // eased in: no step where it starts
       }
+      // Smoothed (the rises are read from single frames): a one-frame blip while walking becomes
+      // a few millimetres, a real jump keeps its arc.
+      jump.splice(0, n, ...smoothFit(jump, jump.map(() => 1), splineMu(take.fps, 0.15)).map((v) => Math.max(0, v)));
     }
     if (rootMode === "track") for (let f = 0; f < n; f++) root.push([worldX[f] - worldX[0], REST_HIPS_HEIGHT - soles[f] + jump[f], -(dist[f] - dist[0])]);
     if (opts.place) place = { x: worldX, z: dist.map((d) => -d) };
@@ -845,7 +933,7 @@ const SUMMARY = [["head", "head"], ["torso", "chest"], ["hips", "hips"], ["leftA
 export function partVisibility(frames, fps) {
   const n = frames.length;
   const maxGap = Math.max(1, Math.round(0.4 * fps));
-  const ease = Math.max(1, Math.round(0.12 * fps));
+  const ease = Math.max(1, Math.round(0.2 * fps)); // changes take about 0.4 s
   const out = {};
   for (const [name, part] of Object.entries(PARTS)) {
     const state = frames.map((f) => (f.world ? part.need(f) : null));
@@ -868,6 +956,15 @@ export function partVisibility(frames, fps) {
       let j = i;
       while (j < n && !seen[j]) j++;
       if (j - i <= maxGap && (i > 0 || j < n)) for (let k = i; k < j; k++) seen[k] = true;
+      i = j;
+    }
+    // ...and so are short glimpses: a knee showing at the picture's edge for a few frames would
+    // swing the leg out of its neutral pose and straight back.
+    for (let i = 0; i < n;) {
+      if (!seen[i]) { i++; continue; }
+      let j = i;
+      while (j < n && seen[j]) j++;
+      if (j - i < maxGap && (i > 0 || j < n)) for (let k = i; k < j; k++) seen[k] = false;
       i = j;
     }
     // Ease in/out: average over a short window.

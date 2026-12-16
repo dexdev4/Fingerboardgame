@@ -207,7 +207,8 @@ test("solving: humanLimits stops a misread knee bending backward; on by default 
   const off = solveTake(take, { depth: false });
   const on = solveTake(take, { depth: false, humanLimits: true });
   assert.ok(kneeBack(off, 10) > 0.04, `without limits the knee points backward (${(kneeBack(off, 10) * 100).toFixed(0)} cm behind)`);
-  assert.ok(kneeBack(on, 10) < 0.01, `with limits it doesn't (${(kneeBack(on, 10) * 100).toFixed(0)} cm)`);
+  // (A knee may go 5° past straight: at most about 2 cm behind the line.)
+  assert.ok(kneeBack(on, 10) < 0.02, `with limits it doesn't (${(kneeBack(on, 10) * 100).toFixed(1)} cm)`);
   assert.ok(on.stats.limited >= 18);
   assert.equal(DEFAULT_SETTINGS.humanLimits, true);
 });

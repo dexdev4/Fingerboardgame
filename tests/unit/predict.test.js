@@ -87,7 +87,7 @@ function twistTake(n, noise = 0) {
     frames: Array.from({ length: n }, (_, f) => {
       const q = BONES.map(() => [0, 0, 0, 1]);
       q[B.LeftArm] = qfromAxisAngle([0, 0, 1], -0.5 + 0.3 * Math.sin(f / 6));
-      q[B.LeftForeArm] = qfromAxisAngle([0, 1, 0], 0.6);
+      q[B.LeftForeArm] = qfromAxisAngle([0, 1, 0], -0.6); // elbow bent forward
       q[B.LeftHand] = qfromAxisAngle([1, 0, 0], 2.0 + f * 0.06); // twists past 180°
       const { P } = poseLandmarks(q, [0, 0.95, 0]);
       const Pn = P.map((p) => p.map((v) => v + (rand() - 0.5) * noise));

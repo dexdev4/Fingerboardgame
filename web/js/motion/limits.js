@@ -178,14 +178,49 @@ function limitAngle(a, lo, hi, st, key) {
 }
 
 /**
+ * A twist reading kept continuous all the way round: within reach it is unchanged (the soft limit
+ * comes after), and the arc no joint can reach is folded back, so a reading past the end turns
+ * back toward the middle and meets the other end's reading at the far side. Unlike clamping to
+ * the nearer end, a reading that keeps turning (noisy hand landmarks spin it) never makes the
+ * result jump from one end to the other: it just turns back.
+ */
+function foldAngle(a, lo, hi) {
+  if (hi - lo >= 2 * Math.PI - 1e-6) return a;
+  const c = (lo + hi) / 2;
+  const h = (hi - lo) / 2;
+  // Where it turns back: a little past the end (for a range nearly all the way round, the two
+  // ends are almost the same rotation, so the fold shrinks away and the reading is kept).
+  const P = Math.max(90 * D, h + (10 * D * (Math.PI - h)) / (80 * D));
+  const u = wrap(a - c);
+  const m = Math.abs(u);
+  return c + (m > P ? (Math.sign(u) * P * (Math.PI - m)) / (Math.PI - P) : u);
+}
+
+/**
+ * A twist reading ready to be limited. Within a range up to half a turn (forearm, hip, knee,
+ * ankle) it is folded back: the two ends are far apart as rotations, so jumping between them would
+ * be a big flip. The shoulder's wider range (it opens right up as the arm rises) has ends that come
+ * close together as rotations, where a fold would swing the bone through the middle: there the
+ * reading is taken nearest the last frame's result (while it moves under 90° a frame), as
+ * limitAngle does.
+ */
+function twistIn(a, [lo, hi], st, key) {
+  if (hi - lo >= 2 * Math.PI - 1e-6) return a;
+  if (hi - lo <= Math.PI + 1e-6) return foldAngle(a, lo, hi);
+  return unwrapAngle(a, (lo + hi) / 2, st, key);
+}
+
+/**
  * A hinge's bend after the bone above it was turned back by `cut` (rad) about its own axis: the
  * lower bone points as close as it can to where it pointed, so a bend aimed the wrong way (a
  * forearm bending backward from a hanging arm) straightens instead of swinging round to the
- * other side. Bends of 90° and more stay (folded right up, the plane of the bend is unreliable).
+ * other side. Bends of 90° and more stay (folded right up, the plane of the bend is unreliable);
+ * the change fades out from 50° so there is no step at 90°.
  */
 function bendAfterCut(bend, cut) {
   if (!cut || bend <= 0 || bend >= Math.PI / 2) return bend;
-  return Math.atan2(Math.sin(bend) * Math.max(0, Math.cos(cut)), Math.cos(bend));
+  const kept = Math.atan2(Math.sin(bend) * Math.max(0, Math.cos(cut)), Math.cos(bend));
+  return kept + (bend - kept) * smoothstep(50 * D, 85 * D, bend); // eased out toward 90°: no step there
 }
 
 /**
@@ -252,22 +287,24 @@ function limitArm(U, F, H, L, st, k) {
   const sRange = S.twist.map((v) => (v + (Math.sign(v) * 180 - v) * up) * D);
   const fRange = L.forearmTwist.map((v) => v * D);
   const raw = [armTwist(U, ud0), f.twist + h.twist];
+  const ranges = [sRange, fRange];
+  const wrapped = raw.map((a, i) => (ranges[i][1] - ranges[i][0] >= 2 * Math.PI - 1e-6 ? a : wrap(a)));
   const keys = [k + "twist", k + "forearm"];
-  const inp = raw.map((a, i) => unwrapAngle(a, 0, st, keys[i]));
-  const straight = 1 - smoothstep(10 * D, 35 * D, Math.max(0, bend));
-  const [shoulderTwist, kept] = shareTwist(inp, [sRange, fRange], [straight]);
+  const inp = wrapped.map((a, i) => twistIn(a, ranges[i], st, keys[i]));
+  const straight = 1 - smoothstep(3 * D, 20 * D, Math.max(0, bend));
+  const [shoulderTwist, kept] = shareTwist(inp, ranges, [straight]);
   remember(st, keys[0], raw[0], shoulderTwist);
   remember(st, keys[1], raw[1], kept);
   // What the shoulder couldn't turn, the elbow makes up by straightening (see bendAfterCut).
-  bend = bendAfterCut(bend, inp[0] - shoulderTwist);
+  bend = bendAfterCut(bend, wrapped[0] - shoulderTwist);
   const fd = [Math.cos(side) * Math.cos(bend), Math.sin(side), Math.cos(side) * Math.sin(bend)];
-  // Forearm and hand share the change, as the solver shares the twist; a whole turn picked up by
-  // reading the twist near the last frame's goes to the hand, where it changes nothing.
-  const fix = (kept - inp[1]) / 2;
+  // Forearm and hand each take half of the twist they keep, as the solver shares it (plus however
+  // much more one had than the other).
+  const diff = wrap(f.twist - h.twist) / 2;
   // Wrist: bend within its range (its twist is the hand's share of the forearm twist).
   const hv = toRV(qfromUnitVectors(X, h.d));
   const hd = qrotate(fromRV([0, softClamp(hv[1], L.wrist.y[0] * D, L.wrist.y[1] * D), softClamp(hv[2], L.wrist.z[0] * D, L.wrist.z[1] * D)]), X);
-  return [armFrom(ud, shoulderTwist), fromSwingTwist(X, fd, f.twist + fix), fromSwingTwist(X, hd, h.twist + fix + inp[1] - raw[1])];
+  return [armFrom(ud, shoulderTwist), fromSwingTwist(X, fd, kept / 2 + diff), fromSwingTwist(X, hd, kept / 2 - diff)];
 }
 
 /**
@@ -297,14 +334,11 @@ function limitLeg(T, S, F, L, st, k) {
   // Twist shared along the leg: knee and ankle always turn about the shin's line; the hip joins
   // in when the knee is straight.
   const straight = 1 - smoothstep(15 * D, 40 * D, Math.max(0, bend));
-  const keys = ["hipTwist", "kneeTwist", "footTurn"].map((n) => k + n);
   const ranges = [L.hip.twist, L.knee.twist, L.ankle.y].map((r) => r.map((v) => v * D));
-  const raw = [thighTwist, s.twist, footTurn];
-  const inp = raw.map((v, i) => unwrapAngle(v, (ranges[i][0] + ranges[i][1]) / 2, st, keys[i]));
-  const out = shareTwist(inp, ranges, [straight, 1]);
-  out.forEach((v, i) => remember(st, keys[i], raw[i], v));
-  const [tw, kt, ft] = out;
-  const cut = inp[0] - tw; // the thigh's turn it couldn't keep (the knee straightens for it)
+  const raw = [thighTwist, s.twist, footTurn]; // each within ±180°
+  const inp = raw.map((v, i) => foldAngle(v, ...ranges[i]));
+  const [tw, kt, ft] = shareTwist(inp, ranges, [straight, 1]);
+  const cut = raw[0] - tw; // the thigh's turn it couldn't keep (the knee straightens for it)
   // Hip: forward/back and out/in.
   a = limitAngle(a, L.hip.forward[0] * D, L.hip.forward[1] * D, st, k + "hip");
   b = softClamp(b, L.hip.out[0] * D, L.hip.out[1] * D);

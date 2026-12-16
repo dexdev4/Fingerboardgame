@@ -23,8 +23,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   levelHips: false, levelShoulders: false, levelHead: false, footLock: true, humanLimits: true,
 });
 
-/** Last step: joints within human limits (settings.humanLimits), as tweaks can push past them. */
-const finish = (clip, s) => (s.humanLimits ? limitClip(clip) : clip);
+/** Last step: joints within human limits (settings.humanLimits), as tweaks or a blend can push past
+ *  them. A captured clip without either was already limited when it was solved (limiting twice
+ *  would squeeze the joints near their limits a little more), and stock clips stay within them. */
+const finish = (clip, s, changed) => (s.humanLimits && changed ? limitClip(clip) : clip);
 
 /** A new take from detection results (others: more people's frames, see above). */
 export function createTake({ name, fps, width, height, duration, frames, others }) {
@@ -124,7 +126,7 @@ export function solveWithSettings(take) {
     const start = Math.max(0, Math.min(s.start || 0, full.frameCount - 1));
     const end = Math.max(start + 1, Math.min(s.end ?? full.frameCount, full.frameCount));
     const clip = { ...full, frameCount: end - start, local: full.local.slice(start, end), root: full.root.slice(start, end).map((r) => [r[0] - full.root[start][0], r[1], r[2] - full.root[start][2]]) };
-    return finish(applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []), s);
+    return finish(applyEdits(applyCleanup(clip, { ...s, footLock: false }), s.edits || []), s, !!s.edits?.length);
   }
   const n = peopleCount(take);
   const opts = { smoothing: s.smoothing, root: s.root, start: s.start, end: s.end ?? take.frames.length, visibleOnly: s.visibleOnly, humanLimits: s.humanLimits, place: n > 1 };
@@ -152,9 +154,9 @@ function finishPerson(clip, s, i, multi) {
       const o = clip.root[0];
       blended = { ...blended, root: blended.root.map((r) => [r[0] + o[0], r[1], r[2] + o[2]]) };
     }
-    return finish(applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), edits), s);
+    return finish(applyEdits(applyCleanup(blended, { ...s, footLock: stockRoot ? false : s.footLock }), edits), s, true);
   }
-  return finish(applyEdits(applyCleanup(clip, s), edits), s);
+  return finish(applyEdits(applyCleanup(clip, s), edits), s, edits.length > 0);
 }
 
 /**

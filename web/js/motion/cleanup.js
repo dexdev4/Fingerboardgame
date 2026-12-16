@@ -9,6 +9,8 @@
 //   footLock        with follow-movement root motion, a foot that is on the floor stays put: no
 //                   sliding or sinking while it carries the weight. The overall path still
 //                   follows the video (the foot is pinned to its average spot over each contact).
+//                   The root then goes through a smoothing spline (planted frames weigh 20x),
+//                   so the body glides from step to step instead of jerking at each contact.
 //
 // Level locks work on world rotations: the chosen bones get new world rotations and every other
 // bone keeps its world rotation, so the change doesn't spread down the body. The feet are kept on
@@ -17,6 +19,7 @@
 import { cross, normalize, qconj, qfromAxisAngle, qfromBasis, qmul, qnormalize, qrotate, qslerp } from "./math.js";
 import { BONE_INDEX as B, PARENT_INDEX, REST_HIPS_HEIGHT, forwardKinematics } from "./skeleton.js";
 import { lowestSole } from "./solver.js";
+import { smoothFit, splineMu } from "./filters.js";
 
 const ID = [0, 0, 0, 1];
 const UP = [0, 1, 0];
@@ -161,35 +164,21 @@ export function lockFeet(clip, opts = {}) {
     const a = val(prevI), b = val(nextI);
     return [a[0] + (b[0] - a[0]) * st, a[1] + (b[1] - a[1]) * st];
   });
-  // Ease the offset a little where contacts start or end (a short centred average) so the body
-  // doesn't jerk; inside a contact it is exact so the foot doesn't move at all.
-  const pattern = (f) => (contact[0][f] ? 1 : 0) + (contact[1][f] ? 2 : 0);
-  const eased = off.map((o, f) => {
-    if (f > 0 && f < n - 1 && pattern(f) && pattern(f - 1) === pattern(f) && pattern(f + 1) === pattern(f)) return o;
-    let x = 0, z = 0, w = 0;
-    for (let i = Math.max(0, f - 1); i <= Math.min(n - 1, f + 1); i++) {
-      x += off[i][0];
-      z += off[i][1];
-      w++;
-    }
-    return [x / w, z / w];
-  });
   // Planted feet also stay on the floor (no sinking or floating while they carry the weight).
-  const root = clip.root.map((rt, f) => {
+  const target = clip.root.map((rt, f) => {
     const planted = [0, 1].filter((k) => contact[k][f]);
     const dy = planted.length ? Math.min(...planted.map((k) => pts[f][k][1])) - floor : 0;
-    return [rt[0] + eased[f][0], rt[1] - dy, rt[2] + eased[f][1]];
+    return [rt[0] + off[f][0], rt[1] - dy, rt[2] + off[f][1]];
   });
-  // Smooth the vertical correction too.
-  const ys = root.map((rt) => rt[1]);
-  root.forEach((rt, f) => {
-    let y = 0, w = 0;
-    for (let i = Math.max(0, f - 1); i <= Math.min(n - 1, f + 1); i++) {
-      y += ys[i];
-      w++;
-    }
-    rt[1] = y / w;
-  });
+  // The body itself moves smoothly: the root follows those targets as closely as a smooth path
+  // can (a smoothing spline, weighted to the planted frames). The targets jump where one foot
+  // takes over from the other; followed exactly, that jerked the whole body at every step.
+  const wPlanted = target.map((_, f) => (contact[0][f] || contact[1][f] ? 1 : 0.05));
+  const muXZ = splineMu(fps, opts.smooth ?? 0.4), muY = splineMu(fps, 0.15);
+  const xs = smoothFit(target.map((t) => t[0]), wPlanted, muXZ);
+  const zs = smoothFit(target.map((t) => t[2]), wPlanted, muXZ);
+  const ys = smoothFit(target.map((t) => t[1]), target.map(() => 1), muY);
+  const root = target.map((_, f) => [xs[f], ys[f], zs[f]]);
   const planted = contact.map((on) => on.filter(Boolean).length / n);
   return { ...clip, root, stats: { ...clip.stats, footContact: planted } };
 }
