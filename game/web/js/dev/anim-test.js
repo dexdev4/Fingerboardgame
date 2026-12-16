@@ -106,6 +106,11 @@ if (clay) {
 }
 const height = figure.info.height || 1.7;
 let anim = createAnimator(figure, PROFILES[profileKey] || PROFILES.dummy);
+/** The animator, then what the dress does each frame (the tether swinging on the pole). */
+function tick(dt) {
+  anim.update(dt);
+  figure.dress?.update?.(dt);
+}
 
 // Skeleton overlay: a line per bone to its parent, and the sole of each foot.
 const overlay = new THREE.Group();
@@ -216,7 +221,7 @@ function strip() {
       t += dt;
       dist += speed * dt;
       place(dist);
-      anim.update(dt / playSpeed);
+      tick(dt / playSpeed);
     }
   };
   place(0);
@@ -224,13 +229,13 @@ function strip() {
     anim.play(clipName, { fade: 0, speed: playSpeed, restart: true });
     t = -info.duration * 2;
     dist = t * speed;
-    anim.update(0);
+    tick(0);
     advance(0);
   } else {
     anim.play("idle", { fade: 0, restart: true });
-    for (let i = 0; i < 60; i++) anim.update(1 / 60);
+    for (let i = 0; i < 60; i++) tick(1 / 60);
     anim.play(clipName, { fade: 0, speed: playSpeed, restart: true, once: true });
-    anim.update(0);
+    tick(0);
   }
   const W = renderer.domElement.width, H = renderer.domElement.height;
   if (onion) {
@@ -279,7 +284,7 @@ function sequence() {
   const total = steps.reduce((sum, st) => sum + st.secs, 0), fade = Number(q.get("fade") ?? 0.2);
   place(0);
   anim.play("idle", { fade: 0, restart: true });
-  for (let i = 0; i < 60; i++) anim.update(1 / 60);
+  for (let i = 0; i < 60; i++) tick(1 / 60);
   let t = 0, dist = 0, v = 0, k = -1, next = 0;
   const advance = (to) => {
     while (t < to - 1e-9) {
@@ -294,7 +299,7 @@ function sequence() {
       v += (anim.speedOf(anim.current) * anim.speed - v) * Math.min(1, dt / Math.max(fade, 1e-3));
       dist += v * dt;
       place(dist);
-      anim.update(dt);
+      tick(dt);
     }
   };
   const W = renderer.domElement.width, H = renderer.domElement.height;
@@ -367,7 +372,7 @@ function runLive() {
     }
     place(view === "side" ? dist : 0);
     if (view !== "side") floor.position.x = 0;
-    anim.update(dt);
+    tick(dt);
     // Draw above the button panel so the feet are never hidden behind it.
     const W = renderer.domElement.width, H = renderer.domElement.height;
     const below = Math.min(H * 0.5, Math.round(panel.offsetHeight * renderer.getPixelRatio()));

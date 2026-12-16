@@ -11,6 +11,7 @@
 //     only when this changes (everything that casts a shadow here stands still)
 //   stage.spots.lineup / .hero, stage.walk: where the cast stands and walks (y = 0 there)
 //   stage.frame(camera, "front" | "side" | "wide", x): the three composed views
+//   stage.keyLight            the direction toward the moon (unit Vector3): planar shadows follow it
 //
 // Layout (metres; the camera always looks from +Z): the lane is z in -1.3..1.3 and dead flat;
 // in front of it a rough dark verge with low props (z 1.6..4, kept under the stroll camera's
@@ -56,7 +57,7 @@ const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow 
  *   walk: { minX: number, maxX: number, z: number, halfDepth: number }, dispose(): void, quality: string,
  *   lights: { moon: THREE.DirectionalLight, fill: THREE.HemisphereLight, lamps: THREE.PointLight[] },
  *   frame(camera: THREE.PerspectiveCamera, view: string, x?: number): void, heightAt(x: number, z: number): number,
- *   stats: { triangles: number, meshes: number }, readonly shadowMoves: number }}
+ *   stats: { triangles: number, meshes: number }, keyLight: THREE.Vector3, readonly shadowMoves: number }}
  */
 export function createStage({ quality = "high" } = {}) {
   const low = quality === "low";
@@ -205,6 +206,7 @@ export function createStage({ quality = "high" } = {}) {
     frame,
     heightAt,
     stats: { triangles: Math.round(triangles), meshes: owned.length },
+    keyLight: MOON_LIGHT.clone(),
     get shadowMoves() {
       return shadowMoves;
     },

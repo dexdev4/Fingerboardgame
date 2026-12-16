@@ -98,21 +98,61 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
   };
 }
 
-/** A pose: `q[i]` = local rotation of BONES[i], `hips` = the hips' position, `jaw` = 0 shut..1 open. */
+/**
+ * Acting channels: what a clip says beyond the bones' rotations, each a number blended with the
+ * pose like the jaw (0..1 unless noted). chars/acting.js turns them into the extra bones'
+ * motion, glows and props, from what each model's info says the character has (a character
+ * without a hat simply has nothing for `startle` to lift):
+ *   hurt     being hurt: pips to coals, the flame gutters, the collar claps, ears pin, tail tucks
+ *   startle  a surprise: the hat lifts, pips grow, ears prick, brows go up
+ *   air      off the ground: the hat floats, the coat hem flips, the cape flares, the skirt balloons
+ *   impact   a landing's squash: the hat slams, the belly squashes, every bell clashes
+ *   squat    crouched: the skirt shortens
+ *   joy      cheering
+ *   charge   a signature building up (Stook's blue bead swelling)
+ *   burst    a signature's release (the flame flares, the coat flies open, light floods out)
+ *   dark     lights out (pips to coals, the flame pinched to a bead)
+ *   gape     the jaw wide open, up to the info's `open`, once the head is back far enough
+ *   rise     Full Height (the belly sucked in, the collar erect)
+ *   hunger   thirst or hunger (pupils and gem to red, eyes to the hungry colour)
+ *   glare    brows rolled flat
+ *   hush     the bells held still (a mitt over the bell)
+ *   hitch    the skirt's front hitched up in a mitt
+ *   lull     Woolgather's Lull (brow to slits, pale eyes, tail straight out)
+ *   fuss     a small fussing gesture: each rise flicks or pats something (collar scroll, bells)
+ *   hold     a held prop gripped the way the info says (Pomp's ladle upright)
+ *   draw     the drawable prop: 0 home, 1 in the hand, 2 planted (Stook's pole, Pomp's napkin)
+ *   look     −1..1: one pip slides over to look
+ */
+export const ACT = ["hurt", "startle", "air", "impact", "squat", "joy", "charge", "burst", "dark", "gape", "rise", "hunger", "glare", "hush", "hitch", "lull", "fuss", "hold", "draw", "look"];
+/** Acting channel name → index into pose.act. */
+export const A = Object.fromEntries(ACT.map((n, i) => [n, i]));
+
+/**
+ * A pose: `q[i]` = local rotation of BONES[i], `hips` = the hips' position, `jaw` = 0 shut..1
+ * open, `act` = the acting channels (ACT), `grow` = how much longer the leg bones are than at
+ * rest (a fraction of their length: Pomp's Full Height), `headUp` = the head joint raised (m).
+ */
 export function makePose() {
-  return { q: BONES.map(() => [0, 0, 0, 1]), hips: [0, 0, 0], jaw: 0 };
+  return { q: BONES.map(() => [0, 0, 0, 1]), hips: [0, 0, 0], jaw: 0, act: new Float64Array(ACT.length), grow: 0, headUp: 0 };
 }
 export function copyPose(out, a) {
   for (let i = 0; i < BONES.length; i++) qcopy(out.q[i], a.q[i]);
   vcopy(out.hips, a.hips);
   out.jaw = a.jaw;
+  out.act.set(a.act);
+  out.grow = a.grow;
+  out.headUp = a.headUp;
   return out;
 }
-/** out = a blended toward b by t (0..1): slerp per bone, lerp for the hips and the jaw. */
+/** out = a blended toward b by t (0..1): slerp per bone, lerp for the hips, the jaw and the rest. */
 export function blendPose(out, a, b, t) {
   for (let i = 0; i < BONES.length; i++) qslerp(out.q[i], a.q[i], b.q[i], t);
   for (let k = 0; k < 3; k++) out.hips[k] = a.hips[k] + (b.hips[k] - a.hips[k]) * t;
   out.jaw = a.jaw + (b.jaw - a.jaw) * t;
+  for (let k = 0; k < ACT.length; k++) out.act[k] = a.act[k] + (b.act[k] - a.act[k]) * t;
+  out.grow = a.grow + (b.grow - a.grow) * t;
+  out.headUp = a.headUp + (b.headUp - a.headUp) * t;
   return out;
 }
 
@@ -120,16 +160,25 @@ export function blendPose(out, a, b, t) {
 export function makeFK() {
   return { pos: BONES.map(() => [0, 0, 0]), rot: BONES.map(() => [0, 0, 0, 1]) };
 }
-const _fkv = [0, 0, 0];
-/** Fill `fk` from a pose (positions relative to the figure's root, i.e. the floor under it). */
+const _fkv = [0, 0, 0], _fko = [0, 0, 0];
+const GROWN = [B.LeftLeg, B.LeftFoot, B.RightLeg, B.RightFoot];
+/**
+ * Fill `fk` from a pose (positions relative to the figure's root, i.e. the floor under it). The
+ * leg bones are lengthened by pose.grow and the head joint raised by pose.headUp, as the
+ * animator writes them.
+ */
 export function poseFK(rig, pose, fk) {
+  const g = pose.grow || 0, up = pose.headUp || 0;
   for (let i = 0; i < BONES.length; i++) {
     const p = PARENT[i];
     if (p < 0) {
       vcopy(fk.pos[i], pose.hips);
       qcopy(fk.rot[i], pose.q[i]);
     } else {
-      qrot(_fkv, fk.rot[p], rig.off[i]);
+      let o = rig.off[i];
+      if (g !== 0 && (i === GROWN[0] || i === GROWN[1] || i === GROWN[2] || i === GROWN[3])) o = vset(_fko, o[0] * (1 + g), o[1] * (1 + g), o[2] * (1 + g));
+      else if (up !== 0 && i === B.Head) o = vset(_fko, o[0], o[1] + up, o[2]);
+      qrot(_fkv, fk.rot[p], o);
       vset(fk.pos[i], fk.pos[p][0] + _fkv[0], fk.pos[p][1] + _fkv[1], fk.pos[p][2] + _fkv[2]);
       qmul(fk.rot[i], fk.rot[p], pose.q[i]);
     }
@@ -169,6 +218,8 @@ const REACH = 0.996;
 
 function makePuppet(rig, P) {
   const L = rig.leg, pos = P.posture;
+  // Acting channels held in the posture itself (Pomp's ladle gripped upright: { hold: 1 }).
+  const restAct = Object.entries(pos.act || {}).filter(([k]) => k in A).map(([k, v]) => [A[k], v]);
   /**
    * The puppet state a clip fills in. Angles in degrees, lengths in metres.
    *   px, pz: hips offset sideways and forward; drop: hips below standing height (negative =
@@ -186,6 +237,8 @@ function makePuppet(rig, P) {
    *   curl (1 = toes stay flat while the heel rises, 0 = pointed), plant (1 = the hips must
    *   stay within reach of this foot)
    *   kneeOut[0|1]: knees turned out beyond the toes;  jaw: 0..1
+   *   act: the acting channels (ACT, by index A.name); grow: the leg bones lengthened by this
+   *   part of their length (Full Height); headUp: the head joint raised (m)
    */
   const st = {
     px: 0, pz: 0, drop: 0,
@@ -194,6 +247,9 @@ function makePuppet(rig, P) {
     foot: [footSpec(), footSpec()],
     kneeOut: [0, 0],
     jaw: 0,
+    act: new Float64Array(ACT.length),
+    grow: 0,
+    headUp: 0,
   };
 
   /** Stand in the profile's posture: every clip starts from here and adds to it. */
@@ -216,6 +272,10 @@ function makePuppet(rig, P) {
       st.kneeOut[i] = pos.kneeOut;
     }
     st.jaw = 0;
+    st.act.fill(0);
+    for (let k = 0; k < restAct.length; k++) st.act[restAct[k][0]] = restAct[k][1];
+    st.grow = 0;
+    st.headUp = 0;
     return st;
   }
 
@@ -262,7 +322,7 @@ function makePuppet(rig, P) {
   /** Two-bone IK for one leg: thigh, shin (a pure hinge about X), foot and toes. */
   function solveLeg(i, q) {
     const s = i ? -1 : 1, up = i ? B.RightUpLeg : B.LeftUpLeg;
-    const l1 = rig.thigh, l2 = rig.shin;
+    const l1 = rig.thigh * (1 + st.grow), l2 = rig.shin * (1 + st.grow);
     // Hip joint → ankle.
     qrot(v0, Qh, rig.off[up]);
     vset(v0, hipsPos[0] + v0[0], hipsPos[1] + v0[1], hipsPos[2] + v0[2]);
@@ -427,7 +487,7 @@ function makePuppet(rig, P) {
     placeFoot(0);
     placeFoot(1);
     // Hips: as high as asked, but within reach of every planted foot (smoothly, so nothing snaps).
-    const R = L * REACH;
+    const grow = Math.max(0, st.grow), R = L * (1 + grow) * REACH;
     let lim = 0;
     for (let i = 0; i < 2; i++) {
       qrot(v0, Qh, rig.off[i ? B.RightUpLeg : B.LeftUpLeg]);
@@ -436,7 +496,7 @@ function makePuppet(rig, P) {
       const top = footPos[i][1] + Math.sqrt(Math.max(R * R - dx * dx - dz * dz, R * R * 0.04)) - v0[1] + slack * slack * L * 2;
       lim = i ? smin(lim, top, L * 0.012) : top;
     }
-    const y = smin(rig.standY - st.drop, lim, L * 0.012);
+    const y = smin(rig.standY + L * grow - st.drop, lim, L * 0.012);
     vset(hipsPos, st.px, y, st.pz);
     vcopy(pose.hips, hipsPos);
     qcopy(q[B.Hips], Qh);
@@ -464,6 +524,9 @@ function makePuppet(rig, P) {
     solveArm(0, q);
     solveArm(1, q);
     pose.jaw = clamp01(st.jaw);
+    for (let k = 0; k < ACT.length; k++) pose.act[k] = k === A.look || k === A.draw ? st.act[k] : clamp01(st.act[k]);
+    pose.grow = grow;
+    pose.headUp = st.headUp;
     return pose;
   }
 
@@ -481,12 +544,22 @@ function compileGait(rig, P, w) {
   const stride = Math.min(2 * w.step * L, ((0.72 * L * REACH - Math.abs(back)) * 2) / duty);
   const period = Math.max(0.2, w.period);
   const st = -w.strike, off = w.toeOff, sp = w.swingPitch;
+  // A hand held somewhere through the whole gait (Stook's on his hat, Woolgather's hitching his
+  // frock): `at` in crown units in the head's frame (head: true), else in the chest's frame in
+  // shoulder half-widths across and forward and torso lengths up.
+  const h = w.hold;
+  const hold = h ? {
+    arm: h.arm | 0, head: h.head ? 1 : 0, out: h.out ?? 30, fwd: h.fwd ?? 40, elbow: h.elbow ?? 90, in: h.in ?? 40, hang: h.hang ?? 0.6, hand: h.hand || [0, 0, 0], bob: h.bob || 0,
+    at: h.head ? h.at.map((v) => v * rig.crown) : [h.at[0] * rig.shoulderHalf, h.at[1] * rig.torso, h.at[2] * rig.shoulderHalf],
+  } : null;
+  // Acting channels the gait holds (e.g. { hitch: 1 }), as [index, value] pairs.
+  const act = Object.entries(w.act || {}).filter(([k]) => k in A).map(([k, v]) => [A[k], v]);
   // Foot pitch over one cycle of that foot (0 = it touches down): [phase, degrees, ...].
   const pitch = w.strike >= 0
     ? [0, st, 0.17 * duty, 0, 0.5 * duty, 0, duty, off, duty + 0.3 * swing, sp, duty + 0.74 * swing, st * 0.8, 1, st]
     : [0, st, 0.5 * duty, st * 0.12, 0.62 * duty, st * 0.12, duty, off, duty + 0.4 * swing, sp, 1, st];
   return {
-    w, period, stride, duty, swing, back, pitch,
+    w, period, stride, duty, swing, back, pitch, hold, act,
     speed: stride / period,
     halfW: w.stance * rig.hipX,
     lift: w.lift * L,
@@ -595,11 +668,64 @@ function gaitState(rig, P, G, p, st) {
     a.hand[2] = (g.hand ?? pos.hand[2]) - g.flop * c3;
   }
   st.jaw = 0;
+  holdAndAct(G, st, Bo);
+}
+
+/** A gait's held hand and acting channels (compileGait). */
+function holdAndAct(G, st, bob) {
+  const h = G.hold;
+  if (h) {
+    const a = st.arm[h.arm];
+    a.out = h.out; a.fwd = h.fwd; a.elbow = h.elbow; a.in = h.in; a.hang = h.hang;
+    a.hand[0] = h.hand[0]; a.hand[1] = h.hand[1]; a.hand[2] = h.hand[2];
+    a.atW = 1;
+    a.atHead = h.head;
+    vset(a.at, h.at[0], h.at[1] + h.bob * bob, h.at[2]);
+  }
+  for (let k = 0; k < G.act.length; k++) st.act[G.act[k][0]] = G.act[k][1];
+}
+
+/**
+ * A glide instead of a run (profile gait `glide`: Pomp's suit carries him): bolt upright and
+ * level, the feet dangling toes-down `hover` (×leg) off the ground, a slow bob, the arms a little
+ * out; nothing touches the ground, so the clip's `speed` is the gait's `speed` (m/s) as given.
+ */
+function glideState(rig, P, G, p, st) {
+  const L = rig.leg, w = G.w, pos = P.posture, th = TAU * p;
+  const bob = Math.sin(th), bob2 = Math.sin(th - 0.8);
+  const hover = (w.hover ?? 0.2) * L;
+  st.drop = -hover - 0.006 * L * bob;
+  st.pz = 0;
+  st.px = 0.004 * L * Math.sin(th + 0.3);
+  st.pelvis[0] = pos.pelvis + w.lean * 0.4 + 1.5 * bob2;
+  st.spine[0] = pos.spine + w.lean * 0.6 - 1 * bob2;
+  st.head[0] = pos.head + 1.5 * bob2;
+  st.pelvis[2] = 1.5 * Math.sin(th);
+  for (let i = 0; i < 2; i++) {
+    const s = i ? -1 : 1, f = st.foot[i], a = st.arm[i];
+    const sw = Math.sin(th + i * 1.9);
+    f.x = s * G.halfW;
+    f.z = 0.03 * L * sw - G.back;
+    f.lift = hover * (1 + 0.05 * sw);
+    f.pitch = w.swingPitch + 6 * sw; // toes dangling down
+    f.yaw = w.toeOut;
+    f.curl = 0;
+    f.plant = 0;
+    st.kneeOut[i] = w.kneeOut;
+    a.out = pos.arms.out + w.arms.out + 4 * bob2;
+    a.fwd = pos.arms.fwd + w.arms.swing * 0.2 * sw;
+    a.elbow = pos.arms.elbow + w.arms.elbow;
+    a.hand[2] = pos.hand[2] - w.arms.flop * 0.3 * bob2;
+  }
+  st.jaw = 0;
+  holdAndAct(G, st, bob);
 }
 
 // ---- The clips --------------------------------------------------------------------------------
 
 const seg = (t, a, b) => clamp01((t - a) / (b - a));
+/** When Woolgather counts his bells in the idle loop (parts of the loop), twice. */
+const COUNTS = [[0.2, 0.36], [0.58, 0.74]];
 /** A square-ish wave from a sine: dwells near ±1 and crosses over smoothly. */
 const dwell = (x, e) => {
   const s = Math.sin(x);
@@ -649,6 +775,14 @@ export function makeClips(rig, P) {
     return G;
   }
   for (const name of ["walk", "run", "sneak"]) {
+    if (P[name].glide) {
+      const G = compileGait(rig, P, P[name]);
+      add(name, true, G.period, (t) => {
+        rest();
+        glideState(rig, P, G, frac(t / G.period), st);
+      }, { speed: P[name].glide, gait: true, glide: true, stride: P[name].glide * G.period });
+      continue;
+    }
     const G = planGait(compileGait(rig, P, P[name]));
     add(name, true, G.period, (t) => {
       rest();
@@ -664,7 +798,81 @@ export function makeClips(rig, P) {
   // -- Idle: breathing, shifting weight from leg to leg, glancing about; never still --
   const I = P.idle;
   const halfStance = pos.stance * rig.hipX;
+  const sh = rig.shoulderHalf, chestFront = (P.body.depth + Math.max(0, P.body.forward)) * sh + rig.armRadius + 0.05 * rig.upperArm;
+  /** Reach one arm (0 left, 1 right) toward a point (metres) in the chest's frame (hang 0) or the head's (head 1), by w. */
+  const reachTo = (i, w, x, y, z, head = 0, hang = 0) => {
+    const a = st.arm[i];
+    a.atW = w;
+    a.atHead = head;
+    a.hang = lerp(a.hang, hang, w);
+    vset(a.at, x, y, z);
+  };
   const accent = {
+    // The scarecrow remembers his post: the arms float up into the crossbar, one pip slides over
+    // to look, the arms come down, and a hand smooths the collar.
+    crossbar(u, t) {
+      const up = pulse(u, 0.42, 0.54, 0.68, 0.79), upLate = pulse(u, 0.44, 0.57, 0.7, 0.81);
+      if (up <= 0 && u < 0.79) return;
+      const lookAt = pulse(u, 0.56, 0.59, 0.65, 0.68);
+      for (let i = 0; i < 2; i++) {
+        const a = st.arm[i], e = i ? upLate : up;
+        a.out = lerp(a.out, 86, e); a.fwd = lerp(a.fwd, 2, e); a.elbow = lerp(a.elbow, 10, e); a.in = lerp(a.in, 0, e);
+        a.hand[2] = lerp(a.hand[2], -38, e); a.shrug += 3 * e;
+      }
+      st.act[A.look] = lookAt;
+      st.head[1] += 5 * lookAt; st.head[2] -= 4 * up;
+      // Smoothing the collar: the right hand up to the coat's collar, two strokes.
+      const c = pulse(u, 0.82, 0.86, 0.92, 0.97), stroke = Math.sin(TAU * 2.2 * t);
+      if (c > 0) {
+        const a = st.arm[1];
+        a.out = lerp(a.out, 24 + 6 * stroke, c); a.fwd = lerp(a.fwd, 62, c); a.elbow = lerp(a.elbow, 138 + 6 * stroke, c); a.in = lerp(a.in, 75, c);
+        a.hand[2] = lerp(a.hand[2], 10, c);
+        st.head[2] += 6 * c; st.neck[0] += 4 * c;
+      }
+    },
+    // The napkin from the pocket: dab, dab; a glance at the pink fingertips; the wilted collar
+    // scroll flicked upright (it flops again).
+    dab(u, t) {
+      const hand = pulse(u, 0.36, 0.42, 0.6, 0.66);
+      const mouth = pulse(u, 0.43, 0.47, 0.55, 0.59);
+      const glance = pulse(u, 0.68, 0.71, 0.76, 0.79);
+      const flick = pulse(u, 0.84, 0.86, 0.88, 0.92);
+      st.act[A.draw] = smooth(seg(u, 0.4, 0.43)) * (1 - smooth(seg(u, 0.6, 0.63)));
+      st.act[A.fuss] = pulse(u, 0.855, 0.865, 0.87, 0.88);
+      if (hand > 0) {
+        const dab = mouth * Math.sin(TAU * 4 * t);
+        // The pocket on the right breast, across the body; then up to the mouth.
+        reachTo(0, hand, lerp(-0.6 * sh, 0.1 * rig.crown, mouth), lerp(-0.25 * rig.torso, 0.8 * rig.crown + 0.15 * rig.crown * dab, mouth), lerp(chestFront, 2.3 * rig.crown, mouth), mouth);
+        const a = st.arm[0];
+        a.elbow = lerp(a.elbow, 125, hand); a.in = lerp(a.in, 80, hand); a.out = lerp(a.out, 20, hand); a.fwd = lerp(a.fwd, 30, hand);
+        st.head[0] -= 6 * mouth; st.neck[0] -= 3 * mouth;
+        st.head[2] += 4 * dab;
+      }
+      if (glance > 0) {
+        reachTo(0, glance, 0.2 * sh, 0.15 * rig.torso, chestFront + 0.3 * sh);
+        st.arm[0].hand[0] += 70 * glance;
+        st.head[0] += 14 * glance; st.head[1] += 8 * glance;
+      }
+      if (flick > 0) {
+        // The left hand up across to the wilted scroll on the right of the collar.
+        const a = st.arm[0];
+        a.out = lerp(a.out, 30, flick); a.fwd = lerp(a.fwd, 75, flick); a.elbow = lerp(a.elbow, 145, flick); a.in = lerp(a.in, 95, flick);
+        a.hand[2] = lerp(a.hand[2], 20, flick);
+        st.head[1] -= 10 * flick; st.head[2] -= 5 * flick;
+      }
+    },
+    // Counting the bells: the lips moving, an ear flicking to each bell, a small nod for each.
+    count(u, t) {
+      for (let n = 0; n < COUNTS.length; n++) {
+        const a = COUNTS[n][0], b = COUNTS[n][1], c = pulse(u, a, a + 0.03, b - 0.03, b);
+        if (c <= 0) continue;
+        const beat = Math.sin(TAU * 2.4 * t), tick = Math.max(0, beat) ** 6;
+        st.jaw = Math.max(st.jaw, c * (0.08 + 0.06 * (0.5 + 0.5 * Math.sin(TAU * 5 * t))));
+        st.act[A.fuss] = Math.max(st.act[A.fuss], c * tick);
+        st.head[0] += 4 * c + 2 * c * tick;
+        st.head[1] += 14 * c * (2 * seg(u, a, b) - 1);
+      }
+    },
     // Bones rattle in a quick shiver.
     rattle(u, t) {
       const e = pulse(u, 0.6, 0.625, 0.67, 0.76);
@@ -750,6 +958,16 @@ export function makeClips(rig, P) {
       f.pitch = 7 * free;
       st.kneeOut[i] += 4 * free;
     }
+    if (I.clasp) {
+      // Mitts clasped on the belly shelf (Woolgather keeping his bell quiet), breathing with him.
+      for (let i = 0; i < 2; i++) {
+        const s = i ? -1 : 1, a = st.arm[i];
+        reachTo(i, 1, s * I.clasp[0] * sh, I.clasp[1] * rig.torso - 0.004 * L * b, I.clasp[2] * sh);
+        a.elbow = 95; a.in = 70; a.out = 22; a.fwd = 22;
+        a.hand[2] = -10; a.hand[0] = 20;
+      }
+      st.act[A.hush] = 0.6;
+    }
     accent[I.accent]?.(u, t);
   });
 
@@ -793,6 +1011,8 @@ export function makeClips(rig, P) {
       a.hand[2] -= 22 * armsUp * (1 - air);
       a.hand[0] += 40 * armsUp; // palms turned up and out
     }
+    st.act[A.squat] = k;
+    st.act[A.air] = Math.max(air, 0.6 * e);
   }, { marks: { takeoff: jWind + jPush } });
 
   // -- Fall: dropping through the air. The arms windmill out at shoulder height (one reaching
@@ -850,6 +1070,7 @@ export function makeClips(rig, P) {
       }
     }
     st.jaw = 0.3;
+    st.act[A.air] = 1;
   }, { air: true });
 
   // -- Land: squash on impact, the head and arms arriving late, up again with a small overshoot --
@@ -884,6 +1105,9 @@ export function makeClips(rig, P) {
       a.hand[2] -= 30 * hands;
     }
     st.jaw = 0.8 * bump(u, 0.1, 0.1);
+    st.act[A.air] = pre * 0.5;
+    st.act[A.impact] = Math.max(0, sq);
+    st.act[A.squat] = Math.max(0, sq);
   }, { marks: { settled: lTime * 0.8 } });
 
   // -- Hurt: struck from the front left: the chest goes back, the head whips after it, arms fly;
@@ -926,6 +1150,39 @@ export function makeClips(rig, P) {
       st.kneeOut[i] -= 5 * hit;
     }
     st.jaw = clamp01(1.1 * bump(u, 0.12, 0.12) + pulse(u, 0.22, 0.28, 0.42, 0.6) * (0.5 + 0.5 * Math.sin(TAU * 14 * t)) * 0.7);
+    st.act[A.hurt] = pulse(u, 0, 0.05, 0.62, 0.95);
+    st.act[A.startle] = pulse(u, 0, 0.04, 0.12, 0.3);
+    // The character's own way of being hurt (profile hurt: pop, spin, sink, rock, cover).
+    if (Hu.pop) {
+      // The skull pops off the neck and spins once under the hat, then drops back on.
+      st.headUp += Hu.pop * pulse(u, 0.03, 0.1, 0.46, 0.6);
+      st.head[1] += (Hu.spin || 0) * smooth(seg(u, 0.1, 0.44));
+    }
+    if (Hu.sink) {
+      // The turtle: the head sinks into the collar.
+      st.headUp -= Hu.sink * pulse(u, 0.02, 0.09, 0.66, 0.92);
+    }
+    if (Hu.rock) {
+      // Rocks back on the heels and wobbles upright in damped swings.
+      const tt = Math.max(0, t - 0.06 * hTime), wob = Math.exp(-3.2 * tt / hTime) * Math.cos(TAU * 3 * tt / hTime) * smooth(u / 0.06) * (1 - smooth((u - 0.85) / 0.15));
+      st.pelvis[0] -= Hu.rock * 0.6 * wob;
+      st.spine[0] -= Hu.rock * 0.4 * wob;
+      for (let i = 0; i < 2; i++) st.foot[i].pitch = -Hu.rock * 0.7 * Math.max(0, wob);
+    }
+    if (Hu.cover) {
+      // Both mitts clapped over the bell on his chest.
+      const c = pulse(u, 0.04, 0.14, 0.75, 0.95);
+      for (let i = 0; i < 2; i++) {
+        const s = i ? -1 : 1, a = st.arm[i];
+        a.atW = c;
+        a.atHead = 0;
+        vset(a.at, s * 0.12 * rig.shoulderHalf, Hu.cover[0] * rig.torso, Hu.cover[1] * rig.shoulderHalf);
+        a.hang = lerp(a.hang, 0, c);
+        a.elbow = lerp(a.elbow, 100, c); a.in = lerp(a.in, 50, c); a.out = lerp(a.out, 25, c); a.fwd = lerp(a.fwd, 30, c);
+        a.hand[2] = lerp(a.hand[2], 10, c);
+      }
+      st.act[A.hush] = c;
+    }
   });
 
   // -- Cheer: three ways, by the profile's cheer.style --
@@ -967,7 +1224,6 @@ export function makeClips(rig, P) {
   };
   // Where the hands meet in front of the chest (chest frame, from the chest joint): just clear
   // of the profile's chest and belly, a little below the arm joints.
-  const sh = rig.shoulderHalf, chestFront = (P.body.depth + Math.max(0, P.body.forward)) * sh + rig.armRadius + 0.05 * rig.upperArm;
   const cheerClap = (t, u) => {
     const hands = pulse(u, 0.02, 0.12, 0.84, 0.95);                       // hands up together
     const clap = pulse(u, 0.1, 0.14, 0.5, 0.56);                          // the claps
@@ -990,6 +1246,7 @@ export function makeClips(rig, P) {
       a.elbow = lerp(a.elbow, 90, hands); a.in = lerp(a.in, 35, hands); a.out = lerp(a.out, 20, hands); a.fwd = lerp(a.fwd, 25, hands);
       a.hand[2] = lerp(a.hand[2], -6, hands); a.hand[0] += 70 * hands;    // palms facing
     }
+    // The ladle stays upright in the right fist; the left palm pats the fist under it.
     st.jaw = 0.35 * clap * (0.5 + 0.5 * Math.cos(beat * 0.5));
   };
   const cheerShake = (t, u) => {
@@ -1018,6 +1275,7 @@ export function makeClips(rig, P) {
   add("cheer", false, cTime, (t) => {
     rest();
     cheerFill(t, t / cTime);
+    st.act[A.joy] = pulse(t / cTime, 0, 0.1, 0.8, 1);
   });
 
   // -- Signature moves --
@@ -1176,6 +1434,206 @@ export function makeClips(rig, P) {
         }
         st.jaw = clamp01(up * 1.1 - 0.1 + 0.08 * vib);
       },
+    },
+  };
+  /**
+   * Stand Post into Strike a Light (Stook). Draws the pole from his back over the right shoulder
+   * and plants it behind him (act.draw 0 → 1 → 2), hangs on it and snaps into the scarecrow's
+   * cross with the head lolled while the lights go out (dark) and a blue bead swells (charge);
+   * on release the head snaps up and back, the jaw drops onto a black mouth (gape, which the
+   * acting layer only opens once the head is back) and white light bursts from the chest
+   * (burst). Then the heel of his left hand pushes the jaw shut, the pips relight (dark falls)
+   * and the pole goes back over his shoulder.
+   */
+  signatures.strike = {
+    time: 5.0,
+    peak: 0.52,
+    fill(t, D) {
+      const u = t / D;
+      const reach = pulse(u, 0.0, 0.08, 0.13, 0.2);                       // up over the shoulder to the pole
+      const lower = pulse(u, 0.13, 0.2, 0.25, 0.31);                      // the pole lowered behind him and planted
+      const cross = pulse(u, 0.27, 0.34, 0.66, 0.74), crossLate = pulse(u, 0.29, 0.37, 0.68, 0.77);
+      const loll = pulse(u, 0.3, 0.36, 0.46, 0.49);
+      const snap = pulse(u, 0.465, 0.5, 0.64, 0.7);                       // the head up and back
+      const hold = seg(u, 0.36, 0.47);
+      const shut = pulse(u, 0.64, 0.68, 0.72, 0.76);                      // the heel of the hand under the jaw
+      const fetch = pulse(u, 0.76, 0.81, 0.85, 0.89), stow = pulse(u, 0.85, 0.9, 0.95, 0.99);
+      const a = st.arm[1], b = st.arm[0];
+      st.act[A.draw] = smooth(seg(u, 0.1, 0.15)) + smooth(seg(u, 0.22, 0.27)) - smooth(seg(u, 0.8, 0.85)) - smooth(seg(u, 0.9, 0.96));
+      st.act[A.dark] = smooth(seg(u, 0.28, 0.36)) * (1 - smooth(seg(u, 0.74, 0.86)));
+      st.act[A.charge] = smooth(seg(u, 0.33, 0.48)) * (1 - smooth(seg(u, 0.5, 0.53)));
+      st.act[A.burst] = smooth(seg(u, 0.49, 0.52)) * (1 - smooth(seg(u, 0.6, 0.7)));
+      st.act[A.gape] = smooth(seg(u, 0.5, 0.53)) * (1 - smooth(seg(u, 0.67, 0.72)));
+      // Right hand: over the shoulder to the pole, then down behind the back to plant it.
+      reachTo(1, reach, -0.45 * sh, 1.25 * rig.torso, -1.15 * sh);
+      a.out = lerp(a.out, 140, reach); a.fwd = lerp(a.fwd, -10, reach); a.elbow = lerp(a.elbow, 135, reach); a.in = lerp(a.in, 20, reach);
+      if (lower > 0) {
+        reachTo(1, lower, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh);
+        a.out = lerp(a.out, 30, lower); a.fwd = lerp(a.fwd, -55, lower); a.elbow = lerp(a.elbow, 40, lower); a.in = lerp(a.in, 0, lower);
+      }
+      st.head[1] -= 14 * reach; st.spine[1] -= 8 * reach; st.head[2] -= 6 * reach;
+      // The cross: arms out level, wrists hanging, the weight back on the post, the head lolled.
+      for (let i = 0; i < 2; i++) {
+        const c = st.arm[i], e = i ? cross : crossLate;
+        c.out = lerp(c.out, 88, e); c.fwd = lerp(c.fwd, 0, e); c.elbow = lerp(c.elbow, 6, e); c.in = lerp(c.in, 0, e); c.hang = lerp(c.hang, 1, e);
+        c.hand[2] = lerp(c.hand[2], -40 + 14 * snap, e); c.shrug += 4 * e - 6 * snap;
+        st.foot[i].pitch = 4 * cross * (1 - snap);
+      }
+      st.drop += 0.03 * L * cross;
+      st.pz -= 0.03 * L * cross;
+      st.pelvis[0] -= 6 * cross;
+      st.spine[0] -= (pos.spine * 0.5 + 4) * cross;
+      st.chest[0] -= 8 * cross + 10 * snap;
+      st.neck[0] += 16 * loll - (pos.neck + 4) * snap;
+      st.head[0] += 14 * loll - (pos.head + 36 + 3 * Math.sin(TAU * 3 * t) * snap) * snap;
+      st.head[2] += 18 * loll; st.neck[2] += 8 * loll;
+      // A tremble while the charge builds.
+      const tr = hold * (1 - snap) * Math.sin(TAU * 9 * t);
+      st.spine[2] += 0.8 * tr; st.head[1] += 1.2 * tr;
+      // The heel of the left hand pushes the jaw shut.
+      if (shut > 0) {
+        reachTo(0, shut, 0.01 * rig.crown, -0.45 * rig.crown, 0.75 * rig.crown, 1, 0);
+        b.out = lerp(b.out, 30, shut); b.fwd = lerp(b.fwd, 60, shut); b.elbow = lerp(b.elbow, 130, shut); b.in = lerp(b.in, 70, shut);
+        b.hand[2] = lerp(b.hand[2], 40, shut);
+        st.head[0] += 6 * shut;
+      }
+      // Fetching the pole from behind and stowing it over the shoulder.
+      if (fetch > 0) {
+        reachTo(1, fetch, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh);
+        a.out = lerp(a.out, 30, fetch); a.fwd = lerp(a.fwd, -55, fetch); a.elbow = lerp(a.elbow, 40, fetch); a.in = lerp(a.in, 0, fetch);
+      }
+      if (stow > 0) {
+        reachTo(1, stow, -0.45 * sh, 1.25 * rig.torso, -1.15 * sh);
+        a.out = lerp(a.out, 140, stow); a.fwd = lerp(a.fwd, -10, stow); a.elbow = lerp(a.elbow, 135, stow); a.in = lerp(a.in, 20, stow);
+        st.head[1] -= 10 * stow;
+      }
+      st.jaw = 0;
+    },
+  };
+  /**
+   * Full Height (Pomp). Tings the seal with the ladle and the pupils and gem slide to red
+   * (hunger); the suit lifts him (the leg bones grow), the belly sucks in, a neck slides out, the
+   * collar snaps erect and the brows roll to a glare (rise, glare); one held beat as a dark column;
+   * the head tips back like a tureen lid, the jaw drops (gape) and he lunges; then he drops with
+   * a tok, hiccups and looks at his clogs.
+   */
+  signatures.fullHeight = {
+    time: 4.4,
+    peak: 0.44,
+    fill(t, D) {
+      const u = t / D;
+      const ting = pulse(u, 0.0, 0.05, 0.09, 0.13), tap = bump(u, 0.075, 0.02);
+      const up = smooth(seg(u, 0.14, 0.34)) * (1 - smooth(seg(u, 0.72, 0.8)));
+      const lid = pulse(u, 0.48, 0.54, 0.66, 0.72);                       // the head tipped back
+      const lunge = pulse(u, 0.57, 0.61, 0.66, 0.72);
+      const drop = bump(u, 0.79, 0.025);                                  // the tok
+      const hic = bump(u, 0.86, 0.012);
+      const clogs = pulse(u, 0.88, 0.93, 0.98, 1.0);
+      const a = st.arm[1], b = st.arm[0];
+      st.act[A.hunger] = smooth(seg(u, 0.07, 0.17)) * (1 - smooth(seg(u, 0.8, 0.95)));
+      st.act[A.rise] = up;
+      st.act[A.glare] = smooth(seg(u, 0.24, 0.32)) * (1 - smooth(seg(u, 0.72, 0.78)));
+      st.act[A.gape] = smooth(seg(u, 0.53, 0.57)) * (1 - smooth(seg(u, 0.68, 0.73)));
+      st.act[A.impact] = drop;
+      st.grow = 1.9 * up;
+      st.headUp = 0.12 * smooth(seg(u, 0.24, 0.38)) * (1 - smooth(seg(u, 0.72, 0.79))) - 0.02 * drop;
+      // The ting: the ladle's bowl brought in to the seal on the belly.
+      reachTo(1, ting, -0.35 * sh, -0.55 * rig.torso + 0.03 * L * tap, chestFront + 0.15 * sh);
+      a.elbow = lerp(a.elbow, 100, ting); a.in = lerp(a.in, 70, ting);
+      st.act[A.hold] *= 1 - ting;
+      st.head[0] += 8 * ting;
+      // Upright as a column: the lean undone, arms down by the sides.
+      st.pelvis[0] -= pos.pelvis * up;
+      st.spine[0] -= (pos.spine - 2) * up;
+      st.chest[0] -= pos.chest * up;
+      st.neck[0] -= (pos.neck + 2) * up - 4 * lid;
+      st.head[0] -= (pos.head + 4) * up + 50 * lid + 30 * lunge;
+      for (let i = 0; i < 2; i++) {
+        const c = st.arm[i];
+        c.out = lerp(c.out, 12, up); c.fwd = lerp(c.fwd, 4, up); c.elbow = lerp(c.elbow, 18, up); c.in = lerp(c.in, 20, up); c.hang = lerp(c.hang, 1, up);
+        c.fwd += 70 * lunge; c.out += 10 * lunge; c.elbow -= 10 * lunge;
+        c.hand[2] -= 20 * lunge;
+        st.foot[i].pitch = 18 * lunge;
+      }
+      st.pelvis[0] += 22 * lunge; st.spine[0] += 10 * lunge;
+      st.pz += 0.12 * L * lunge;
+      st.drop += 0.06 * L * drop;
+      // The hiccup, then a look down at his clogs.
+      st.chest[0] -= 6 * hic; st.head[0] -= 8 * hic;
+      st.jaw = Math.max(st.jaw, 0.5 * hic);
+      for (let i = 0; i < 2; i++) st.arm[i].shrug += 12 * hic;
+      st.neck[0] += 10 * clogs; st.head[0] += 22 * clogs;
+      b.atW = 0;
+    },
+  };
+  /**
+   * The Lull (Woolgather). Gathers the hem in his left fist and closes the right mitt over
+   * Old Agnes (hitch, hush: every bell stops); the brow drops to pale slits (lull); he rises onto
+   * his toes, the spine unrolls, the head lifts, and only then does the mouth split (gape); he
+   * launches on all fours (in place); shrinks back into the stoop, pats the bells awake (fuss)
+   * and counts them, twice.
+   */
+  signatures.lull = {
+    time: 3.8,
+    peak: 0.44,
+    fill(t, D) {
+      const u = t / D;
+      const gather = pulse(u, 0.0, 0.08, 0.46, 0.52);
+      const rise = pulse(u, 0.2, 0.36, 0.46, 0.52), riseLate = pulse(u, 0.24, 0.4, 0.47, 0.53);
+      const pounce = pulse(u, 0.49, 0.55, 0.64, 0.72), leap = bump(u, 0.585, 0.03);
+      const pat = pulse(u, 0.74, 0.77, 0.84, 0.87), patBeat = Math.max(0, Math.sin(TAU * 3.2 * t)) ** 4;
+      const count = pulse(u, 0.84, 0.87, 0.96, 1.0);
+      const a = st.arm[1], b = st.arm[0];
+      st.act[A.hitch] = gather;
+      st.act[A.hush] = gather;
+      st.act[A.lull] = smooth(seg(u, 0.1, 0.2)) * (1 - smooth(seg(u, 0.68, 0.78)));
+      st.act[A.hunger] = 0.6 * smooth(seg(u, 0.08, 0.2)) * (1 - smooth(seg(u, 0.66, 0.76)));
+      st.act[A.gape] = smooth(seg(u, 0.4, 0.44)) * (1 - smooth(seg(u, 0.6, 0.66)));
+      st.act[A.air] = pounce * 0.6;
+      st.act[A.impact] = bump(u, 0.63, 0.02);
+      st.act[A.fuss] = pat * patBeat + count * Math.max(0, Math.sin(TAU * 2.4 * t)) ** 6;
+      // Left fist gathers the hem at the front; right mitt over the bell.
+      reachTo(0, gather, 0.45 * sh, -1.05 * rig.torso, chestFront + 0.1 * sh);
+      b.elbow = lerp(b.elbow, 70, gather); b.in = lerp(b.in, 60, gather); b.hand[2] = lerp(b.hand[2], -50, gather);
+      reachTo(1, gather, -0.08 * sh, 0.12 * rig.torso, 0.78 * rig.torso);
+      a.elbow = lerp(a.elbow, 110, gather); a.in = lerp(a.in, 70, gather); a.hand[2] = lerp(a.hand[2], 10, gather);
+      // Up on the toes, the spine unrolled, the head lifted.
+      st.drop -= 0.09 * L * rise;
+      st.pelvis[0] -= (pos.pelvis + 4) * rise;
+      st.spine[0] -= (pos.spine + 6) * rise;
+      st.chest[0] -= (pos.chest + 6) * riseLate;
+      st.neck[0] -= (pos.neck + 20) * riseLate;
+      st.head[0] -= (pos.head + 34) * riseLate;
+      for (let i = 0; i < 2; i++) {
+        st.foot[i].pitch = 34 * rise;
+        st.arm[i].shrug += 6 * rise;
+      }
+      // On all fours (in place): down and forward, the mitts reaching for the ground ahead.
+      st.drop += 0.42 * L * pounce;
+      st.pz -= 0.12 * L * pounce;
+      st.pelvis[0] += 30 * pounce; st.spine[0] += 32 * pounce; st.chest[0] += 6 * pounce;
+      st.neck[0] -= 18 * pounce; st.head[0] -= 22 * pounce;
+      for (let i = 0; i < 2; i++) {
+        const c = st.arm[i];
+        c.atW *= 1 - pounce;
+        c.out = lerp(c.out, 18, pounce); c.fwd = lerp(c.fwd, 62 + 8 * leap, pounce); c.elbow = lerp(c.elbow, 12, pounce); c.in = lerp(c.in, 0, pounce); c.hang = lerp(c.hang, 1, pounce);
+        c.hand[2] = lerp(c.hand[2], 30, pounce);
+        st.foot[i].pitch += 20 * leap;
+        st.kneeOut[i] += 10 * pounce;
+      }
+      st.drop -= 0.06 * L * leap;
+      // Patting the bells awake (right mitt down the front), then counting them, nodding.
+      if (pat > 0) {
+        reachTo(1, pat, -0.1 * sh, (-0.3 - 0.5 * seg(u, 0.77, 0.84)) * rig.torso + 0.04 * L * patBeat, chestFront + 0.2 * sh);
+        a.elbow = lerp(a.elbow, 90, pat); a.in = lerp(a.in, 60, pat);
+        st.head[0] += 12 * pat; st.neck[0] += 6 * pat;
+      }
+      if (count > 0) {
+        const beat = Math.sin(TAU * 2.4 * t);
+        st.jaw = count * (0.1 + 0.06 * (0.5 + 0.5 * Math.sin(TAU * 5 * t)));
+        st.head[0] += 10 * count + 2 * count * Math.max(0, beat);
+        st.head[1] += 16 * count * (2 * seg(u, 0.87, 0.99) - 1);
+      }
     },
   };
   const sig = signatures[P.signature] || signatures.wave;

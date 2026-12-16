@@ -25,7 +25,8 @@ Look at every sheet you render (Read the PNG). Useful variations of `shot.mjs`:
 - `--zoom head|upper|lower` close-ups. `--size 1600x1000` (default) sets the image size.
 - `--tiles front:bind,q:t,side:stride,back:down --cols 4` picks view:pose per tile.
   Views: `front q qL side sideL back backq top` (`side` faces right, the way the game shows them).
-  Poses: `bind` (the sculpting pose), `t`, `down`, `stride`, `reach`, `crouch`, `twist`, and
+  Poses: `bind` (the sculpting pose), `t`, `down`, `rest` (`down` with the character's own
+  `ch.info["posture"]` layered on: see `chars/testposes.js` restPose for its keys), `stride`, `reach`, `crouch`, `twist`, and
   `extras` / `extras2` (arms down with every extra bone turned 30°: shows what each one moves).
 - `a,b,c --tiles front:down,side:down` puts several characters side by side at true scale.
 - `ONLY=head,hat DRAFT=1 python3 game/tools/bake_characters.py <key>` bakes only the pieces
@@ -212,6 +213,14 @@ when the game attaches it there (`dress.attach("pole", "held")`). Choose the fra
 the same thing in every socket (origin at the grip, y along the shaft). Props shade and stand
 apart from the body (their own ambient occlusion, not counted for the floor).
 
+A prop can hang from another prop: `ch.info["tether"] = {"parent": "pole", "at": nail,
+"pendulum": True, "length": 0.2}` puts it in the parent prop's frame at `at` (turned as the two
+were sculpted) and, with `pendulum`, lets it swing there (`dress.update`). A prop held in a hand
+by default can give the grip: `{"hand": "RightHand", "uprightHand": [x, y, z, w]}` (the hand's
+rotation relative to the figure), which the `rest` test pose uses. A glow channel that does not
+rest at its baked colour says so with an info entry `{"channel": "gem", "rest": "#rrggbb"}`
+(anywhere in the info); `dress.rest()` sets it.
+
 `ch.anchor(name, bone, point)` marks a point the game needs (an effect's origin, a carry point,
 where a flame sits). `ch.bounce(point, radius=0.3, colour="#F2DFB0")` is a light inside the
 character (a candle in the ribs): everything within `radius` of the point is tinted toward the
@@ -222,6 +231,10 @@ colour; the game sets its strength (`dress.setBounce`).
 `mat="shadow"` pieces are never drawn; they only cast the character's shadow, and when there is
 one the body casts none. Use it for a shadow that differs from the body (a wolf's shadow under a
 man in a robe). A character that casts no shadow at all sets `ch.info["castShadow"] = False`.
+In the game the figures never cast into the shadow map: a body gets a soft blob, and a proxy
+(the bake writes `info["shadow"] = "proxy"` when there are `mat="shadow"` pieces) is projected
+flat onto the ground along the moon (one draw, see
+`planarShadowMaterial`), so keep it a closed, low-triangle silhouette.
 
 Thin spiky things (straw, claws, fangs, stitches, whiskers, fur tufts) are far cheaper as direct
 meshes: `ch.add_mesh(name, join_meshes([tube_mesh(points, radii, seg=5), ...]), colour, bones, ...)`.

@@ -1,7 +1,9 @@
 // The cast: who they are, and loading their sculpted models (game/tools/bake_characters.py →
-// assets/characters/*.glb). Every model is skinned to the same 22-bone humanoid rig as
-// PocketMocap (so moves recorded there can drive them) plus a few extra bones of its own
-// (jaw, cape, tail, crow). Posing every rig bone to the identity gives the T-pose.
+// assets/characters/<key>.glb). Every model is skinned to the same 22-bone humanoid rig as
+// PocketMocap (so moves recorded there can drive them) plus up to 12 extra bones of its own
+// (jaw, hat, coat flaps, cape, train, ears, tail, bell...). Posing every rig bone to the identity
+// gives the T-pose. chars/dress.js gives a loaded model its look: materials, glows and the light
+// inside at rest, props on their sockets, and its kind of shadow.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -12,12 +14,23 @@ import { dressFigure } from "./dress.js";
  * The three playable characters, in order: the hero, then the two who follow him. Names, roles,
  * stories, abilities and heights follow game/docs/character-bible.md (section 3).
  *   key       model file assets/characters/<key>.glb and the name the rest of the code uses
- *             (profiles.js maps it to an animation profile); kept from before the bible
+ *             (profiles.js profileFor maps it to an animation profile)
  *   name, role, blurb, abilities[3]   what the cast gallery shows; `card` is the blurb in at
  *             most 190 characters (the same joke, fewer words) for short phone screens
- *   innerLight  how strongly the light inside them glows (the hero's hearth flame; 0 = none)
+ *   innerLight  how strongly the light inside them glows at rest (the hero's hearth flame lights
+ *             his ribs; 0 = none): dress.setBounce's strength
+ *   glow      rest settings for glow channels that the model's info does not give (dress.js
+ *             restGlows): { channel: {colour, mix, gain} }. Woolgather's mood table did not
+ *             survive his bake (the kit writes the channel ids over info.glow), so his calm eyes
+ *             (#AEBB58 at 0.9) and the halo ring off (it is baked visible) are given here
+ *   info      fields added to the model's info where the bake lost them (figureFromModel merges
+ *             them in; the model's own fields win). Woolgather's `moods` (the eye colour per
+ *             mood and when the halo shows) drive his eyes and halo in chars/acting.js
  *   profile   the animation personality (chars/profiles.js PROFILES key)
  *   rim       the moonlit rim light on the silhouette (0xRRGGBB)
+ *   rimPower  its strength (default 0.55). Pomp's is lower: he is a ball, so much of him is at
+ *             a grazing angle and a full-strength pink rim washed his dough-pale face and
+ *             cream waistcoat pink (the bible: his cheeks are not rosy)
  *   standIn   used only while the sculpted model is missing and the test puppet stands in:
  *             the designed height (m, the bible's top of the figure) it is scaled to and a
  *             tint, so the line-up still reads as three different people (tints stay off the
@@ -25,7 +38,7 @@ import { dressFigure } from "./dress.js";
  */
 export const CAST = [
   {
-    key: "rattlecrow",
+    key: "stook",
     name: "Stook",
     role: "Scarecrow lamplighter · the hero",
     profile: "hero",
@@ -38,7 +51,7 @@ export const CAST = [
     standIn: { height: 1.82, tint: 0xfff0d2 },
   },
   {
-    key: "count",
+    key: "pomp",
     name: "Pomp",
     role: "Acting Count Dwindle · support",
     profile: "vampire",
@@ -47,10 +60,11 @@ export const CAST = [
     card: "The castle cook, bitten by a dying Count in a hurry, now drowning in a Dracula suit he has yet to grow into. Manners of a head waiter. He cooks beetroot soup for everyone and eats nothing.",
     abilities: ["Ladle and soup", "The suit carries him", "Full Height"],
     rim: 0xff6b8a,
+    rimPower: 0.3,
     standIn: { height: 1.08, tint: 0xe8b8b0 },
   },
   {
-    key: "bramble",
+    key: "woolgather",
     name: "Old Woolgather",
     role: "Shepherd and wolf · support",
     profile: "werewolf",
@@ -58,7 +72,14 @@ export const CAST = [
       "A shepherd who woke up as the wolf and hung his lost flock's eleven bells on himself, so that nothing would ever again fail to hear him coming. Gentle, fastidious, forever apologising and forever hungry. He is still looking for Thistle, the twelfth ewe.",
     card: "A shepherd who woke up as the wolf and hung his lost flock's eleven bells on himself. Gentle, forever apologising, forever hungry, and still looking for Thistle, the twelfth ewe.",
     abilities: ["The Toll", "Beast of burden", "The Lull"],
-    rim: 0x9fd0ff,
+    rim: 0xb8c4d8,
+    glow: { eyes: { colour: "#AEBB58", mix: 1, gain: 0.9 }, halo: { gain: 0 } },
+    info: {
+      moods: {
+        eyes: { calm: ["#AEBB58", 0.9], hungry: ["#D9E86E", 1.0], ashamed: ["#8C9548", 0.9], lull: ["#F2FFB0", 1.2] },
+        halo: { calm: 0, stress: 1, lull: 1, colour: "#F2FFB0" },
+      },
+    },
     standIn: { height: 2.06, tint: 0xe6cfb4 },
   },
 ];
@@ -106,10 +127,13 @@ export function shareSkeleton(root) {
 /**
  * A posable figure: { key, root, bones: {name: Bone}, rest: {name: Vector3}, meshes, props, dress,
  * info, fallback }. `dress` drives its look (glow channels, inner light, earned patches, ground,
- * overlap dim, props between sockets: see chars/dress.js); `props` are rigid meshes on sockets.
- * It starts in the T-pose (every bone rotation the identity). Each call makes its own copy, with
- * one Skeleton for all its skinned meshes. Options: `castShadow` (default true; the game passes
- * false and draws blob shadows), `rim`, `base`, `draft`.
+ * overlap dim, props between sockets, its shadow: see chars/dress.js); `props` are rigid meshes
+ * on sockets or hanging from another prop. It starts in the T-pose (every bone rotation the
+ * identity) with everything at rest (dress.rest(): glows and the light inside). Each call makes
+ * its own copy, with one Skeleton for all its skinned meshes. Options: `castShadow` (default
+ * true: shadow mode "map"; the game passes false and gives each figure the shadow its info asks
+ * for: ui/troupe.js), `rim`, `rimPower`, `innerLight`, `glow` (default: the CAST entry's), `base`,
+ * `draft`.
  * If the character's model file cannot be loaded, the test puppet (FALLBACK_MODEL) stands in
  * with a console warning, and `fallback` is true (`key` stays the character's own).
  */
@@ -123,12 +147,22 @@ export async function makeFigure(key, opts = {}) {
     model = await loadModel(FALLBACK_MODEL, { base: opts.base });
     fallback = true;
   }
-  const { gltf, info } = model;
+  return figureFromModel(key, model, opts, fallback);
+}
+
+/**
+ * makeFigure's second half, for a model already loaded or parsed ({ gltf, info }: what
+ * loadModel resolves to; the unit tests parse the GLB files in node and come in here).
+ */
+export function figureFromModel(key, model, opts = {}, fallback = false) {
+  const { gltf } = model;
+  const entry = castEntry(key);
+  // What the bake lost, from the cast entry (only for the character's own model, never a stand-in).
+  const info = !fallback && entry?.info ? { ...entry.info, ...model.info } : model.info;
   const root = cloneSkinned(gltf.scene);
   shareSkeleton(root);
   const bones = {};
   const rest = {};
-  const rim = opts.rim ?? castEntry(key)?.rim ?? 0x8fa3ff;
   root.traverse((o) => {
     if (o.isBone) {
       bones[o.name] = o;
@@ -136,7 +170,13 @@ export async function makeFigure(key, opts = {}) {
       o.quaternion.identity();
     }
   });
-  // Materials (one shared uniform set), props on their sockets, shadow mode: chars/dress.js.
-  const dress = dressFigure(root, info, bones, { rim, castShadow: opts.castShadow ?? true });
+  // Materials (one shared uniform set), the look at rest, props on their sockets, shadow mode: chars/dress.js.
+  const dress = dressFigure(root, info, bones, {
+    rim: opts.rim ?? entry?.rim ?? 0x8fa3ff,
+    rimPower: opts.rimPower ?? entry?.rimPower,
+    castShadow: opts.castShadow ?? true,
+    innerLight: opts.innerLight ?? entry?.innerLight,
+    glow: opts.glow ?? entry?.glow,
+  });
   return { key, root, bones, rest, meshes: dress.meshes, props: dress.props, dress, info, fallback };
 }

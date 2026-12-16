@@ -15,14 +15,21 @@
 // smooth. Each new pose gets a tiny "boil" (a fraction of a degree in the chest and the head),
 // as a handled puppet never lands on exactly the same pose twice.
 //
-// This file imports nothing from three.js: it only calls `.set(...)` on the bones' `quaternion`
-// and `position` and reads `figure.root`'s transform, so a plain object of the same shape works
-// (that is how the unit tests run it). update() creates no arrays, objects or closures: every
-// pose, vector and spring state is made once here and reused (the unit test checks this with
-// V8's sampling heap profiler).
+// The acting layer (acting.js) runs inside the same step, between the pose and the springs: it
+// reads the model's info (jaw, eyes, flame, coat, hat, lids, thirst, belly, collar, cape, train,
+// ears, tail, skirt, bell, brow, ...) and the clips' acting channels (pose.act) and turns them
+// into what the extra bones, glows, the light inside and the props do. A figure whose info says
+// none of that (the test puppet) just gets springs, as before.
+//
+// This file imports nothing from three.js: it only calls `.set(...)` on the bones' `quaternion`,
+// `position` and `scale` and reads `figure.root`'s transform, so a plain object of the same shape
+// works (that is how the unit tests run it). update() creates no arrays, objects or closures:
+// every pose, vector and spring state is made once here and reused (the unit test checks this
+// with V8's sampling heap profiler).
 
+import { createActing } from "./acting.js";
 import { B, BONES, blendPose, copyPose, makeClips, makeFK, makePose, makeRig, poseFK } from "./clips.js";
-import { DEG, clamp, qarc, qcopy, qmul, qrot, qrotInv, qset, qypr, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
+import { DEG, clamp, qarc, qaxis, qcopy, qmul, qrot, qrotInv, qset, qypr, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
 
 /** Longest spring sub-step (s) and the most simulated time one update may cover (a pause). */
 const SPRING_STEP = 1 / 90, SPRING_MAX_DT = 0.1, SPRING_MAX_SPEED = 25;
@@ -50,10 +57,12 @@ export function makeSpring(cfg, off, dir, len) {
     cfg, off: [off[0], off[1], off[2]], dir: vnorm([0, 0, 0], dir), len,
     p: [0, 0, 0], v: [0, 0, 0], target: [0, 0, 0], joint: [0, 0, 0],
     rot: [0, 0, 0, 1], world: [0, 0, 0, 1], live: false,
+    /** World height the tip may not go below (a train lying on the ground); −Infinity = none. */
+    floor: -Infinity,
   };
 }
 
-const _j = [0, 0, 0], _d = [0, 0, 0], _t = [0, 0, 0], _o = [0, 0, 0];
+const _j = [0, 0, 0], _d = [0, 0, 0], _t = [0, 0, 0], _o = [0, 0, 0], _pr = [0, 0, 0, 1];
 function clampSpeed(v, max) {
   const sp = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   if (sp > max) {
@@ -65,12 +74,15 @@ function clampSpeed(v, max) {
  * Advance a spring by dt given its parent's world position, rotation and scale, and leave the
  * bone's local rotation in `s.rot` (and its world rotation in `s.world`, for a chain's next
  * link). Stable for any dt: long steps are cut into sub-steps, a pause simulates at most
- * SPRING_MAX_DT, and the tip can never leave its cone.
+ * SPRING_MAX_DT, and the tip can never leave its cone. `pre` (optional, a local rotation) turns
+ * the rest the spring is pulled toward and its cone (a cape swung out to show its lining, a tail
+ * lifted): the bone's rotation is then `pre` followed by the spring's own.
  */
-export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
+export function stepSpring(s, dt, parentPos, parentRot, scale = 1, pre = null) {
   const c = s.cfg, len = s.len * scale;
   qrot(_o, parentRot, s.off);
   vset(_j, parentPos[0] + _o[0] * scale, parentPos[1] + _o[1] * scale, parentPos[2] + _o[2] * scale);
+  if (pre) parentRot = qmul(_pr, parentRot, pre);
   qrot(_d, parentRot, s.dir);
   vset(_t, _j[0] + _d[0] * len, _j[1] + _d[1] * len, _j[2] + _d[2] * len);
   const jx = _t[0] - s.target[0], jy = _t[1] - s.target[1], jz = _t[2] - s.target[2];
@@ -125,6 +137,14 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
           dx = _d[0] * cosLimit + ex * sinLimit; dy = _d[1] * cosLimit + ey * sinLimit; dz = _d[2] * cosLimit + ez * sinLimit;
         }
       }
+      // Not through the floor: the tip slides along it instead (a train dragging behind).
+      if (jy + dy * len < s.floor) {
+        dy = clamp((s.floor - jy) / len, -1, 1);
+        const hl = Math.sqrt(dx * dx + dz * dz), want = Math.sqrt(1 - dy * dy);
+        if (hl > 1e-6) {
+          dx *= want / hl; dz *= want / hl;
+        } else dx = want;
+      }
       p[0] = jx + dx * len; p[1] = jy + dy * len; p[2] = jz + dz * len;
       // What the constraint took away is gone from the speed too (no energy is stored up).
       v[0] = (p[0] - px) / h; v[1] = (p[1] - py) / h; v[2] = (p[2] - pz) / h;
@@ -139,7 +159,83 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
   qrotInv(_o, parentRot, _o);
   qarc(s.rot, s.dir, _o);
   qmul(s.world, parentRot, s.rot);
+  if (pre) {
+    qmul(s.rot, pre, s.rot);
+    // (s.world = parentRot·pre·arc is already right: parentRot was turned by pre above.)
+  }
   return s;
+}
+
+/**
+ * A hinge: a bone that turns about one axis only (a coat panel on its side seam, a bell on its
+ * rope, a collar on its base), as a damped spring on that one angle toward `target` (radians),
+ * pushed by gravity and by the parent's acceleration through its tip, inside [lo, hi] where it
+ * bounces (restitution) and counts the knock (`hits`, `hitSpeed`: a bell's clonk).
+ *   cfg: { stiffness (rad/s), damping (ratio), gravity (1 = real: a pendulum), inertia (1 = real),
+ *          lo, hi (degrees), bounce (0..1) }
+ *   axis: the hinge axis in the parent's frame (unit); tip: rest direction from the joint to
+ *   its centre of mass in the parent's frame; len: joint to that centre (m).
+ */
+export function makeHinge(cfg, off, axis, tip, len) {
+  return {
+    cfg, off: [off[0], off[1], off[2]], axis: vnorm([0, 0, 0], axis), tip: vnorm([0, 0, 0], tip), len,
+    angle: 0, speed: 0, target: 0, lo: (cfg.lo ?? -45) * DEG, hi: (cfg.hi ?? 45) * DEG,
+    joint: [0, 0, 0], jv: [0, 0, 0], live: false, hits: 0, hitSpeed: 0,
+    rot: [0, 0, 0, 1], world: [0, 0, 0, 1],
+  };
+}
+const _ha = [0, 0, 0], _ht = [0, 0, 0], _hd = [0, 0, 0], _hq = [0, 0, 0, 1];
+const GRAVITY = 9.81;
+/** Advance a hinge by dt (see makeHinge) and leave its local rotation in h.rot. Allocates nothing. */
+export function stepHinge(h, dt, parentPos, parentRot, scale = 1) {
+  const c = h.cfg, len = Math.max(0.01, h.len * scale);
+  qrot(_o, parentRot, h.off);
+  vset(_j, parentPos[0] + _o[0] * scale, parentPos[1] + _o[1] * scale, parentPos[2] + _o[2] * scale);
+  const jump = Math.sqrt((_j[0] - h.joint[0]) ** 2 + (_j[1] - h.joint[1]) ** 2 + (_j[2] - h.joint[2]) ** 2);
+  if (!h.live || jump > 2 || !(dt > 0)) {
+    // First frame, a teleport, or a still pose (no time passed): at its target.
+    h.angle = clamp(h.target, h.lo, h.hi);
+    h.speed = 0;
+    vset(h.jv, 0, 0, 0);
+    h.live = true;
+  } else {
+    const sim = Math.min(dt, SPRING_MAX_DT);
+    // The joint's acceleration (world), from its last two speeds.
+    const vx = (_j[0] - h.joint[0]) / dt, vy = (_j[1] - h.joint[1]) / dt, vz = (_j[2] - h.joint[2]) / dt;
+    let ax = (vx - h.jv[0]) / dt, ay = (vy - h.jv[1]) / dt, az = (vz - h.jv[2]) / dt;
+    const am = Math.sqrt(ax * ax + ay * ay + az * az), amMax = 60;
+    if (am > amMax) {
+      ax *= amMax / am; ay *= amMax / am; az *= amMax / am;
+    }
+    vset(h.jv, vx, vy, vz);
+    qrot(_ha, parentRot, h.axis);
+    const n = Math.max(1, Math.ceil(sim / SPRING_STEP)), dh = sim / n;
+    const w = c.stiffness, k = w * w, damp = 2 * c.damping * w, g = (c.gravity ?? 0) * GRAVITY, inert = c.inertia ?? 1;
+    for (let i = 0; i < n; i++) {
+      // The tip's direction now and which way it moves as the angle grows.
+      qaxis(_hq, h.axis[0], h.axis[1], h.axis[2], h.angle);
+      qrot(_hd, _hq, h.tip);
+      qrot(_hd, parentRot, _hd);
+      vset(_ht, _ha[1] * _hd[2] - _ha[2] * _hd[1], _ha[2] * _hd[0] - _ha[0] * _hd[2], _ha[0] * _hd[1] - _ha[1] * _hd[0]);
+      const push = (-g * _ht[1] - inert * (ax * _ht[0] + ay * _ht[1] + az * _ht[2])) / len;
+      h.speed += (-k * (h.angle - h.target) - damp * h.speed + push) * dh;
+      h.speed = clamp(h.speed, -60, 60);
+      h.angle += h.speed * dh;
+      if (h.angle < h.lo || h.angle > h.hi) {
+        const sp = Math.abs(h.speed);
+        if (sp > 0.6) {
+          h.hits++;
+          h.hitSpeed = sp;
+        }
+        h.angle = clamp(h.angle, h.lo, h.hi);
+        h.speed = -h.speed * (c.bounce ?? 0.3);
+      }
+    }
+  }
+  vcopy(h.joint, _j);
+  qaxis(h.rot, h.axis[0], h.axis[1], h.axis[2], h.angle);
+  qmul(h.world, parentRot, h.rot);
+  return h;
 }
 
 const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 }, IDENT_SCALE = { x: 1, y: 1, z: 1 };
@@ -167,6 +263,8 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
  *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else)
  *   anim.twos                      read/write: hold each pose for TWOS_STEP (see the top of the file)
+ *   anim.acting                    the acting layer (acting.js: health, lookAt, ground, events), or null
+ *                                  when the figure's info gives it nothing to drive
  *
  * @param {object} figure
  * @param {object} profile
@@ -200,14 +298,24 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
         const off = Array.isArray(r) ? r : [r.x, r.y, r.z];
         index.set(name, extras.length);
         // joint/world: where the bone is and how it is turned this frame (for bones hanging off it).
-        extras.push({ name, bone, parent, rule, off, spring: null, joint: [0, 0, 0], world: [0, 0, 0, 1] });
+        // mode: "spring" (a cone spring, turned first by `pre`), "hinge" (one axis), "drive" (the
+        // acting layer sets `q`), "jaw" (opened by the clips' jaw channel); pos/scl: an offset from
+        // the rest position and a scale the acting layer sets (written when `moved`).
+        extras.push({
+          name, bone, parent, rule, off, spring: null, hinge: null, mode: "spring", pre: null,
+          q: [0, 0, 0, 1], pos: [0, 0, 0], scl: [1, 1, 1], moved: false,
+          joint: [0, 0, 0], world: [0, 0, 0, 1],
+        });
         progress = true;
       }
       left = later;
     }
     // A bone points at its child, else where the model or its rule says, else straight on from its parent.
     for (const e of extras) {
-      if (e.rule.jaw !== undefined) continue;
+      if (e.rule.jaw !== undefined) {
+        e.mode = "jaw";
+        continue;
+      }
       const child = extras.find((c) => c.parent < 0 && extras[-1 - c.parent] === e);
       const tip = figure.info?.tips?.[e.name] || (child ? child.off : null) || e.rule.dir || (vlen(e.off) > 1e-4 ? e.off : [0, 1, 0]);
       const len = figure.info?.tips?.[e.name] || child ? vlen(tip) : Math.max(0.06, vlen(e.off));
@@ -218,6 +326,13 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
   const fk = makeFK();
   const poseOut = makePose(), poseA = makePose(), poseB = makePose(), poseHeld = makePose();
   const rootPos = [0, 0, 0], rootRot = [0, 0, 0, 1], wPos = [0, 0, 0], wRot = [0, 0, 0, 1], jawRot = [0, 0, 0, 1];
+  // The acting layer, from the figure's info (null when it has nothing to drive), and what it is
+  // told each step: the pose, the joints, the root, and how much of a gait, a run or a glide is playing.
+  const acting = createActing({ figure, rig, extras, clips: set, profile });
+  const ctx = { dt: 0, pose: poseOut, fk, rootPos, rootRot, scale: 1, gait: 0, run: 0, glide: 0, phase: 0 };
+  // The leg bones and the head whose positions follow pose.grow and pose.headUp (Full Height, a popped skull).
+  const STRETCH = [B.LeftLeg, B.LeftFoot, B.RightLeg, B.RightFoot, B.Head];
+  let stretched = false;
 
   // What is playing, and what it is fading in from (a live clip, or a held pose when a fade was cut short).
   const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false };
@@ -286,14 +401,30 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       if (b) b.quaternion.set(q[0], q[1], q[2], q[3]);
     }
     if (bones[0]) bones[0].position.set(pose.hips[0], pose.hips[1], pose.hips[2]);
+    // Longer legs and a raised head (only written while they differ from rest, and once after).
+    if (pose.grow !== 0 || pose.headUp !== 0 || stretched) {
+      stretched = pose.grow !== 0 || pose.headUp !== 0;
+      for (let k = 0; k < STRETCH.length; k++) {
+        const i = STRETCH[k], b = bones[i], o = rig.off[i];
+        if (!b?.position) continue;
+        if (i === B.Head) b.position.set(o[0], o[1] + pose.headUp, o[2]);
+        else b.position.set(o[0] * (1 + pose.grow), o[1] * (1 + pose.grow), o[2] * (1 + pose.grow));
+      }
+    }
   }
 
   function runExtras(pose, dt) {
-    if (!extras.length) return;
+    if (!extras.length && !acting) return;
     poseFK(rig, pose, fk);
     const p = root.position || IDENT_POS, r = root.quaternion || IDENT_QUAT, scale = (root.scale || IDENT_SCALE).x;
     vset(rootPos, p.x, p.y, p.z);
     qset(rootRot, r.x, r.y, r.z, r.w);
+    if (acting) {
+      ctx.dt = dt;
+      ctx.pose = pose;
+      ctx.scale = scale;
+      acting.update(ctx);
+    }
     for (let i = 0; i < extras.length; i++) {
       const e = extras[i];
       // The parent's place in the world: a rig bone (from the pose) or an extra done before this one.
@@ -306,21 +437,48 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
         vcopy(wPos, pe.joint);
         qcopy(wRot, pe.world);
       }
-      if (!e.spring) {
-        // The jaw: opened by the clip (a positive turn about X drops the chin).
-        const half = (pose.jaw * e.rule.jaw * DEG) / 2;
-        qset(jawRot, Math.sin(half), 0, 0, Math.cos(half));
-        e.bone.quaternion.set(jawRot[0], jawRot[1], jawRot[2], jawRot[3]);
-        qrot(e.joint, wRot, e.off);
+      if (e.mode === "jaw" || e.mode === "drive") {
+        // The jaw: opened by the clip (a positive turn about X drops the chin); or set by the acting layer.
+        if (e.mode === "jaw") {
+          const half = (pose.jaw * e.rule.jaw * DEG) / 2;
+          qset(e.q, Math.sin(half), 0, 0, Math.cos(half));
+        }
+        e.bone.quaternion.set(e.q[0], e.q[1], e.q[2], e.q[3]);
+        vset(jawRot, e.off[0] + e.pos[0], e.off[1] + e.pos[1], e.off[2] + e.pos[2]);
+        qrot(e.joint, wRot, jawRot);
         vset(e.joint, wPos[0] + e.joint[0] * scale, wPos[1] + e.joint[1] * scale, wPos[2] + e.joint[2] * scale);
-        qmul(e.world, wRot, jawRot);
-        continue;
+        qmul(e.world, wRot, e.q);
+      } else if (e.mode === "hinge") {
+        const h = stepHinge(e.hinge, dt, wPos, wRot, scale);
+        e.bone.quaternion.set(h.rot[0], h.rot[1], h.rot[2], h.rot[3]);
+        vcopy(e.joint, h.joint);
+        qcopy(e.world, h.world);
+      } else {
+        const s = stepSpring(e.spring, dt, wPos, wRot, scale, e.pre);
+        e.bone.quaternion.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
+        vcopy(e.joint, s.joint);
+        qcopy(e.world, s.world);
       }
-      const s = stepSpring(e.spring, dt, wPos, wRot, scale);
-      e.bone.quaternion.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
-      vcopy(e.joint, s.joint);
-      qcopy(e.world, s.world);
+      if (e.moved) {
+        e.bone.position?.set(e.off[0] + e.pos[0], e.off[1] + e.pos[1], e.off[2] + e.pos[2]);
+        e.bone.scale?.set(e.scl[0], e.scl[1], e.scl[2]);
+      }
     }
+    if (acting) acting.after(ctx);
+  }
+
+  /** How much of the blend is each kind of gait (for the acting layer). */
+  function addGait(clip, k) {
+    if (!clip?.gait) return;
+    ctx.gait += k;
+    if (clip.name === "run") ctx.run += k;
+    if (clip.glide) ctx.glide += k;
+  }
+  function gaitWeights(w) {
+    ctx.gait = ctx.run = ctx.glide = 0;
+    addGait(cur.clip, w);
+    if (w < 1 && !from.held) addGait(from.clip, 1 - w);
+    ctx.phase = cur.clip?.gait ? cur.time / cur.clip.duration : 0;
   }
 
   function update(dt) {
@@ -375,6 +533,7 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
     if (api.twos) boil(poseOut);
     posed = true;
     writeBones(poseOut);
+    if (acting) gaitWeights(w);
     runExtras(poseOut, springDt);
     springDt = 0;
   }
@@ -413,16 +572,27 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       set.sample(name, t, poseOut);
       posed = true;
       writeBones(poseOut);
+      if (acting) {
+        const c = set.get(name);
+        ctx.gait = c.gait ? 1 : 0; ctx.run = name === "run" ? 1 : 0; ctx.glide = c.glide ? 1 : 0;
+        ctx.phase = c.gait ? (t / c.duration) % 1 : 0;
+      }
       runExtras(poseOut, dt);
       return poseOut;
     },
     /** Settle every spring at rest where the figure stands now. */
     reset() {
-      for (const e of extras) if (e.spring) e.spring.live = false;
+      for (const e of extras) {
+        if (e.spring) e.spring.live = false;
+        if (e.hinge) e.hinge.live = false;
+      }
+      acting?.reset();
       held = TWOS_STEP; // the next update draws a pose at once
     },
     /** The spring-driven bones (name, rule and state), for debugging and tests. */
     extras,
+    /** The acting layer (acting.js), or null. */
+    acting,
   };
   play("idle", { fade: 0 });
   return api;

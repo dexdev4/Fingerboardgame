@@ -5,8 +5,10 @@
 // instead of stuttering (the rules are in engine/resolution.js).
 //
 // The shadow map is not redrawn every frame: everything that casts a shadow stands still (the
-// cast have blob shadows), so it is drawn only when asked (view.updateShadows(), e.g. when the
-// stage moves its shadow box) and after a lost context comes back.
+// cast have blob shadows, or a planar shadow projected from a proxy), so it is drawn only when
+// asked (view.updateShadows(), e.g. when the stage moves its shadow box) and after a lost context
+// comes back. The drawing buffer has a stencil (cleared every frame): a planar shadow uses it to
+// darken each pixel once where its triangles overlap on the ground.
 //
 //   const view = createRenderer(canvas, { quality, exposure });   // quality: "high" | "low" | "auto"
 //   view.tier                       "high" | "low" (the quick guess below, unless quality forces it)
@@ -52,7 +54,7 @@ export function guessTier(gl) {
  * @param {{ quality?: "high" | "low" | "auto", exposure?: number, maxPixelRatio?: number }} [options]
  */
 export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixelRatio = 2 } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, stencil: false, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, stencil: true, powerPreference: "high-performance" });
   const guess = guessTier(renderer.getContext());
   const tier = quality === "high" || quality === "low" ? quality : guess.tier;
 

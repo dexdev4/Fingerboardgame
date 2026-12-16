@@ -9,13 +9,20 @@
 //     again does not wait for the land clip to end), plays one-shot moves (cheer, signature)
 //     and in-place loops for the gallery (showClip);
 //   - dims into the shadows (the gallery's back row) and, while the test puppet stands in for a
-//     missing model, takes the character's designed height and a tint (CAST[i].standIn).
-// The troupe also owns the soft blob shadows under their feet (one instanced draw call): the
-// figures cast no shadow-map shadow on any tier (the shadow map is drawn only when the stage
-// moves its shadow box, so it holds only things that stand still).
+//     missing model, takes the character's designed height and a tint (CAST[i].standIn);
+//   - keeps its look at rest (chars/dress.js: glows, the light inside, dimmed with it) and lets
+//     its hanging props swing (dress.update).
+// The troupe also owns the figures' shadows. None of them casts into the shadow map on any tier
+// (it is drawn only when the stage moves its shadow box, so it holds only things that stand
+// still). Instead each gets the shadow its model asks for (figure.dress.shadow):
+//   "blob"   a soft round blob under the feet (all blobs are one instanced draw call);
+//   "proxy"  its shadow proxy projected onto the ground along the key light (dress.setShadow
+//            "planar": one draw call; Woolgather's upright wolf), or a blob without a light;
+//   "none"   nothing at all (Pomp casts no shadow).
 //
-//   const troupe = createTroupe(stage.scene, figures, CAST, { tier, twos });   twos: animate on twos
-//   troupe.actors[i]: { cast, figure, anim, x, y, z, yaw, speed, mode, ... }  (see Actor)
+//   const troupe = createTroupe(stage.scene, figures, CAST, { tier, twos, light });
+//       twos: animate on twos; light: the direction toward the key light (stage.keyLight)
+//   troupe.actors[i]: { cast, figure, anim, x, y, z, yaw, speed, mode, shadow, ... }  (see Actor)
 //   troupe.update(dt)    after the screens have steered the actors, before drawing
 
 import * as THREE from "three";
@@ -49,6 +56,8 @@ export class Actor {
     this.root.scale.setScalar(this.scale);
     this.height = modelHeight * this.scale;
     this.anim = createAnimator(figure, PROFILES[cast.profile] || PROFILES.dummy, { twos });
+    /** The shadow it shows: "blob" | "planar" | "none" (createTroupe settles it). */
+    this.shadow = figure.dress?.shadow === "none" ? "none" : "blob";
     /** Ground speed (m/s) of each gait at playback speed 1, for this figure's size. */
     this.gaitSpeed = { walk: this.anim.speedOf("walk") * this.scale, run: this.anim.speedOf("run") * this.scale, sneak: this.anim.speedOf("sneak") * this.scale };
     this.takeoff = this.anim.info("jump")?.marks?.takeoff ?? 0.2;
@@ -234,6 +243,7 @@ export class Actor {
     }
     this.anim.update(dt);
     this.writeTransform();
+    this.figure.dress?.update?.(dt);
     if (Math.abs(this.dimTarget - this.dim) > 1e-3) {
       this.dim += (this.dimTarget - this.dim) * (1 - Math.exp(-dt * 4));
       if (Math.abs(this.dimTarget - this.dim) <= 1e-3) this.dim = this.dimTarget;
@@ -271,10 +281,12 @@ export class Actor {
     this.root.rotation.y = this.yaw;
   }
 
-  /** Apply the tint, the light inside (CAST innerLight) and the dimming to the figure's materials. */
+  /** Apply the tint, the light inside (its rest strength, dress.innerLight) and the dimming to the figure's materials. */
   applyLook() {
-    const d = this.dim;
-    this.figure.dress?.setBounce?.((this.cast.innerLight || 0) * d);
+    const d = this.dim, dress = this.figure.dress;
+    // The light inside is set by the acting layer every frame (from the flame); here only dimmed.
+    if (dress?.setBounceDim) dress.setBounceDim(d);
+    else dress?.setBounce?.((dress.innerLight ?? this.cast.innerLight ?? 0) * d);
     for (const l of this.looks) {
       l.material.color.copy(l.base);
       if (!l.glow) l.material.color.multiply(this.tint);
@@ -305,27 +317,41 @@ function blobTexture() {
  * @param {THREE.Scene} scene
  * @param {object[]} figures  makeFigure() results, in CAST order
  * @param {object[]} cast     the CAST entries
- * @param {{ tier?: "high" | "low", twos?: boolean }} [options]  twos: animate every figure on twos
- *   (createAnimator's option; main.js turns it on with ?twos=1)
+ * @param {{ tier?: "high" | "low", twos?: boolean, light?: THREE.Vector3 | number[] }} [options]
+ *   twos: animate every figure on twos (createAnimator's option; main.js turns it on with
+ *   ?twos=1); light: the direction toward the key light, for projected shadows (stage.keyLight)
  */
-export function createTroupe(scene, figures, cast, { tier = "high", twos = false } = {}) {
+export function createTroupe(scene, figures, cast, { tier = "high", twos = false, light = null } = {}) {
   const actors = figures.map((f, i) => new Actor(cast[i], f, i, { twos }));
   for (const a of actors) scene.add(a.root);
 
-  // Soft blob shadows (the only shadows the figures have): a little darker on the low tier, where
-  // the props cast none either.
+  // Shadows: a little darker on the low tier, where the props cast none either.
+  const opacity = tier === "low" ? 0.62 : 0.55;
+  const dir = light ? (Array.isArray(light) ? light : [light.x, light.y, light.z]) : null;
+  for (const a of actors) {
+    const dress = a.figure.dress;
+    if (dress?.shadow === "proxy" && dress.proxy && dir) {
+      dress.setShadow("planar", { light: dir, ground: 0, colour: PALETTE.shadow, opacity: opacity * 0.9 });
+      a.shadow = "planar";
+    } else dress?.setShadow?.("off");
+  }
+
+  // Soft blob shadows for the rest (one instanced draw call; none at all if nobody needs one).
+  const withBlob = actors.filter((a) => a.shadow === "blob");
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: PALETTE.shadow, map: blobTexture(), transparent: true, opacity: tier === "low" ? 0.62 : 0.55, depthWrite: false, fog: false });
-  const blobs = new THREE.InstancedMesh(geo, mat, actors.length);
+  const mat = new THREE.MeshBasicMaterial({ color: PALETTE.shadow, map: blobTexture(), transparent: true, opacity, depthWrite: false, fog: false });
+  const blobs = new THREE.InstancedMesh(geo, mat, Math.max(1, withBlob.length));
+  blobs.count = withBlob.length;
+  blobs.visible = withBlob.length > 0;
   blobs.frustumCulled = false;
   blobs.renderOrder = 1;
   scene.add(blobs);
   const m = blobs.instanceMatrix.array;
 
   function update(dt) {
-    for (let i = 0; i < actors.length; i++) {
-      const a = actors[i];
-      a.update(dt);
+    for (let i = 0; i < actors.length; i++) actors[i].update(dt);
+    for (let i = 0; i < withBlob.length; i++) {
+      const a = withBlob[i];
       // The blob shrinks as the actor rises, and spreads a little with its size.
       const s = 0.95 * a.scale * (1 - 0.45 * Math.min(1, a.y / 1.2)) * (0.7 + 0.3 * a.dim);
       const o = i * 16;

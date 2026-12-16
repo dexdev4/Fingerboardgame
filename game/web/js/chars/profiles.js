@@ -30,6 +30,7 @@ const BASE = {
     lead: 0.02,       // ×leg: the left foot stands this far ahead of the right
     arms: { out: 9, fwd: 3, elbow: 16, in: 35, hang: 0.9 },
     hand: [0, 0, -6], // wrist: twist, sideways, curl (− = palm side)
+    act: {},          // acting channels held at rest (clips.js ACT), e.g. { hold: 1 }: a prop gripped as the model's info says
   },
   /** The trunk the arms must stay clear of, × the shoulder half-width (spine to arm joint). */
   body: { width: 1.0, depth: 0.8, forward: 0 },
@@ -44,7 +45,8 @@ const BASE = {
     tiltSwing: 3,     // head roll drift
     armSway: 3,       // arms drifting with the weight shifts
     fidget: 4,        // wrists
-    accent: "none",   // a small character moment once per loop: none | rattle | preen | sniff
+    accent: "none",   // a small character moment once per loop: none | rattle | preen | sniff | crossbar | dab | count
+    clasp: null,      // [x ×shoulder half-width, y ×torso, z ×shoulder half-width]: both hands clasped there in the chest's frame
   },
   walk: {
     period: 1.04,     // two steps
@@ -74,6 +76,12 @@ const BASE = {
     surge: 0.008,     // ×leg: hips speeding up and slowing down
     arms: { swing: 24, back: 0.9, out: 0, outSwing: 2, elbow: 0, flex: 12, lag: 0.05, drag: 0.07, flop: 14, shoulder: 0.25, bounce: 2, hang: 0.9 },
     head: { steady: 0.7, nod: 2.5, lag: 0.08, wobble: 0 },
+    // Optional, any gait:
+    //   hold   one hand held somewhere throughout: { arm (0 left, 1 right), at, head, out, fwd,
+    //          elbow, in, hang, hand, bob } (`at` in crown units in the head's frame when head is
+    //          set, else in the chest's frame: shoulder half-widths across and forward, torsos up)
+    //   act    acting channels held through the gait, e.g. { hitch: 1 }
+    //   glide  instead of stepping, glide at this speed (m/s), feet dangling `hover` ×leg up
   },
   run: {
     period: 0.66,
@@ -139,10 +147,16 @@ const BASE = {
   /** arms: how far out the arms are held (about level, below the head); flail: how far they paddle. */
   fall: { period: 0.9, tuck: 0.14, arms: 72, flail: 25 },
   land: { time: 0.8, squash: 0.24, bend: 26 },
-  hurt: { time: 0.85, back: 22, twist: 14 },
+  /**
+   * pop: the head pops this far (m) off the neck (and spins `spin` degrees under it); sink: the
+   * head sinks this far into the collar; rock: rocks back on the heels this far (degrees) and
+   * wobbles upright; cover: [y ×torso, z ×shoulder half-width] both hands clapped over a point
+   * on the chest (Woolgather's bell).
+   */
+  hurt: { time: 0.85, back: 22, twist: 14, pop: 0, spin: 0, sink: 0, rock: 0, cover: null },
   /** style: v (arms thrown up in a V) | clap (small claps and a stiff bow) | shake (fists shaken at the shoulders). */
   cheer: { time: 1.6, arms: 142, hop: 0.05, style: "v" },
-  /** The signature move: wave | hatTip | capeSwirl | howl (see clips.js). */
+  /** The signature move: wave | hatTip | capeSwirl | howl | strike | fullHeight | lull (see clips.js). */
   signature: "wave",
   /**
    * Secondary motion for the bones beyond the 22-bone rig, first match wins (regular
@@ -179,32 +193,38 @@ export const PROFILES = {
   dummy: merge(BASE, { key: "dummy" }),
 
   /**
-   * The lanky skeleton scarecrow: loose-jointed and rattly. Long loping strides with a springy
-   * bounce, a real flight phase when he runs, arms that dangle and arrive late, a head that
-   * bobbles on its neck and tilts at things. Cheers with a lanky V. Signature: doffs his hat
-   * with a sweep and a bow, then his bones rattle in a shiver.
+   * Stook, the scarecrow lamplighter (character bible 3.1): he hangs forward from the nape like a
+   * bent nail (the model's info.posture: chest 18, neck 20, head −30), soft knees, the arms
+   * trailing behind. Idle: not breathing, only the flame and the pips move, and now and then the
+   * arms float up into the crossbar. Walk: a stork walk, the chest level, high knees, the arms
+   * swinging only behind vertical, the head pecking. Run: pitched 35° forward, one hand clapping
+   * the hat on, the other arm trailing. Hurt: the skull pops off and spins under the hat. Cheers
+   * with a lanky V. Signature: Stand Post into Strike a Light (the old hat-tip stays available).
    */
   hero: merge(BASE, {
     key: "hero",
     tempo: 1.05,
     posture: {
-      pelvis: -3, spine: 7, chest: 2, neck: 9, head: -6, tilt: 7, turn: -4, shrug: 2, slump: 6, crouch: 0.03, stance: 1.0, toeOut: 16, kneeOut: 4, lead: 0.05,
-      arms: { out: 5, fwd: 6, elbow: 10, in: 25, hang: 1 },
+      pelvis: 0, spine: 0, chest: 18, neck: 20, head: -30, tilt: 5, turn: -3, shrug: 8, slump: 4, crouch: 0.009, stance: 1.0, toeOut: 16, kneeOut: 4, lead: 0.05,
+      arms: { out: 5, fwd: -10, elbow: 10, in: 25, hang: 1 },
       hand: [0, 0, -14],
     },
     body: { width: 0.95, depth: 0.7, forward: 0 },
-    idle: { period: 11, breaths: 3, breath: 1.2, shift: 0.8, hipDrop: 6, look: 22, nod: 5, tiltSwing: 9, armSway: 7, fidget: 9, accent: "rattle" },
+    idle: { period: 8.5, breaths: 2, breath: 0.15, shift: 0.5, hipDrop: 3, look: 8, nod: 2, tiltSwing: 4, armSway: 2, fidget: 4, accent: "crossbar" },
     walk: {
-      period: 1.16, step: 0.97, duty: 0.6, strike: 26, toeOff: 58, swingPitch: 34, lift: 0.11, liftPeak: 0.4, stance: 0.55, toeOut: 14, kneeOut: 3, back: 0.03,
-      drop: 0.008, bounce: 0, down: 0.085, asym: 0.25, sway: 0.03, yaw: 11, roll: 5, lean: 5, twist: 11, nod: 3.5, surge: 0.014,
-      arms: { swing: 25, back: 1.25, out: 2, outSwing: 5, elbow: 8, flex: 30, lag: 0.12, drag: 0.13, flop: 34, shoulder: 0.3, bounce: 4, hang: 1 },
-      head: { steady: 0.5, nod: 4, lag: 0.13, wobble: 5 },
+      period: 1.16, step: 0.97, duty: 0.6, strike: 26, toeOff: 58, swingPitch: 34, lift: 0.14, liftPeak: 0.4, stance: 0.55, toeOut: 14, kneeOut: 3, back: 0.03,
+      drop: 0.008, bounce: 0, down: 0.085, asym: 0.2, sway: 0.03, yaw: 9, roll: 3, lean: 3, twist: 8, nod: 1.5, surge: 0.01,
+      // Empty sleeves on a washing line: they swing behind vertical only.
+      arms: { swing: 7, back: 2.6, out: 2, outSwing: 3, elbow: 6, flex: 22, lag: 0.14, drag: 0.14, flop: 30, shoulder: 0.3, bounce: 3, hang: 1 },
+      head: { steady: 0.6, nod: 8, lag: 0.16, wobble: 3 },
     },
     run: {
       period: 0.7, step: 1.45, duty: 0.3, flight: 0.15, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
-      drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 13, roll: 5, lean: 17, twist: 15, nod: 4, surge: 0.015,
-      arms: { swing: 48, back: 1.2, out: 12, outSwing: 10, elbow: 66, flex: 36, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 0.85 },
-      head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 7 },
+      drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 11, roll: 4, lean: 19, twist: 12, nod: 4, surge: 0.015,
+      arms: { swing: 26, back: 2.2, out: 10, outSwing: 8, elbow: 30, flex: 30, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 1 },
+      head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 5 },
+      // The right hand clapping the hat on.
+      hold: { arm: 1, head: true, at: [-0.15, 1.6, 0.2], out: 85, fwd: 25, elbow: 120, in: 70, hang: 0.4, hand: [0, 0, 30] },
     },
     sneak: {
       period: 1.8, step: 0.78, lift: 0.3, drop: 0.18, lean: 20, toeOut: 16, kneeOut: 14, sway: 0.07,
@@ -214,9 +234,9 @@ export const PROFILES = {
     jump: { wind: 0.16, push: 0.085, hold: 0.14, crouch: 0.24, bend: 30, arms: 106 },
     fall: { period: 0.8, tuck: 0.12, arms: 74, flail: 30 },
     land: { time: 0.86, squash: 0.28, bend: 30 },
-    hurt: { time: 0.9, back: 26, twist: 18 },
+    hurt: { time: 0.9, back: 26, twist: 18, pop: 0.12, spin: 360 },
     cheer: { time: 1.6, arms: 150, hop: 0.07 },
-    signature: "hatTip",
+    signature: "strike",
     springs: [
       { match: "jaw", jaw: 26 },
       { match: "hat|tip", stiffness: 14, damping: 0.22, drag: 0.08, gravity: 0.04, limit: 50 },
@@ -228,45 +248,50 @@ export const PROFILES = {
   }),
 
   /**
-   * The short, round, pompous count: chest out, chin up, quick little steps with the whole body
-   * rocking from foot to foot, elbows out and hands held up by the chest; runs in a frantic
-   * patter, leaning back with the knees high and the arms flapping out like a penguin's.
-   * Cheers like a head waiter: quick little claps, then a stiff bow. Signature: swirls his
-   * cape across his face with a dramatic lean back.
+   * Pomp, the Acting Count (character bible 3.2): leaning back (info.posture: the spine −8, head
+   * −10), arms out 35 with the hands at the shelf and the ladle held upright like a sceptre
+   * (act.hold), feet parallel and a little pigeon-toed. Walk: a quick, dainty shuffle, 4.5 small
+   * steps a second, the body dead level. Run: he cannot, so the suit carries him: a glide, bolt
+   * upright, the clogs dangling toe-down and the cape flared. Hurt: the turtle (the head sinks,
+   * rocks back on his heels and wobbles upright). Cheers like a head waiter: quick little claps,
+   * then a stiff bow. Signature: Full Height (the cape swirl stays available).
    */
   vampire: merge(BASE, {
     key: "vampire",
     tempo: 1.2,
     posture: {
-      pelvis: -3, spine: -6, chest: -8, neck: 4, head: -3, tilt: -3, turn: 3, shrug: 5, slump: -6, crouch: 0.02, stance: 1.5, toeOut: 24, kneeOut: 4, lead: -0.04,
-      arms: { out: 30, fwd: 14, elbow: 112, in: 62, hang: 0.25 },
+      pelvis: 0, spine: -8, chest: 2.67, neck: 2, head: -10, tilt: -3, turn: 3, shrug: 4, slump: -4, crouch: 0.02, stance: 1.2, toeOut: -5, kneeOut: 0, lead: 0,
+      arms: { out: 35, fwd: 14, elbow: 112, in: 62, hang: 0.25 },
       hand: [10, 0, -24],
+      act: { hold: 1 },
     },
     body: { width: 1.75, depth: 1.5, forward: 0.25 },
-    idle: { period: 10, breaths: 4, breath: 2.4, shift: 0.35, hipDrop: 2, look: 16, nod: 2, tiltSwing: 3, armSway: 2, fidget: 7, accent: "preen" },
+    idle: { period: 10, breaths: 4, breath: 2.0, shift: 0.3, hipDrop: 1.5, look: 14, nod: 2, tiltSwing: 3, armSway: 1.5, fidget: 5, accent: "dab" },
     walk: {
-      period: 0.6, step: 0.72, duty: 0.6, strike: 14, toeOff: 36, swingPitch: 12, lift: 0.1, liftPeak: 0.45, circ: 0.07, stance: 1.35, toeOut: 24, kneeOut: 4, back: 0,
-      drop: 0.03, bounce: 0.008, down: 0.08, asym: 0.08, sway: 0.1, yaw: 9, roll: 0, rock: 17, lean: -3, twist: 5, nod: 1.5, surge: 0.006,
-      arms: { swing: 9, back: 1, out: 4, outSwing: 5, elbow: 0, flex: 8, lag: 0.07, drag: 0.08, flop: 10, shoulder: 0.5, bounce: 5, hang: 0.25 },
-      head: { steady: 0.85, nod: 1.5, lag: 0.06, wobble: 0 },
+      period: 0.444, step: 0.55, duty: 0.6, strike: 6, toeOff: 24, swingPitch: 10, lift: 0.07, liftPeak: 0.45, circ: 0.02, stance: 1.0, toeOut: -5, kneeOut: 0, back: 0,
+      drop: 0.03, bounce: 0, down: 0.08, asym: 0.04, sway: 0.03, yaw: 3, roll: 0, rock: 1.5, lean: 0, twist: 2, nod: 0.5, surge: 0.004,
+      arms: { swing: 5, back: 1, out: 0, outSwing: 2, elbow: 0, flex: 4, lag: 0.07, drag: 0.08, flop: 6, shoulder: 0.3, bounce: 2, hang: 0.25 },
+      head: { steady: 0.95, nod: 0.5, lag: 0.06, wobble: 0 },
     },
     run: {
-      period: 0.3, step: 0.85, duty: 0.42, flight: 0.035, strike: 6, toeOff: 40, swingPitch: 24, lift: 0.3, liftPeak: 0.4, circ: 0.06, stance: 1.2, toeOut: 20, kneeOut: 4, back: 0.04,
-      drop: 0.04, bounce: 0.004, down: 0.2, asym: 0.08, sway: 0.07, yaw: 9, roll: 0, rock: 9, lean: -6, twist: 7, nod: 2, surge: 0.006,
-      arms: { swing: 12, back: 1, out: 30, outSwing: 16, elbow: -30, flex: 10, lag: 0.06, drag: 0.07, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.25 },
-      head: { steady: 0.9, nod: 2, lag: 0.06, wobble: 0 },
+      period: 1.3, swingPitch: 48, stance: 0.9, toeOut: -5, kneeOut: 0, back: 0, lean: -1,
+      glide: 2.6, hover: 0.2,
+      arms: { swing: 6, out: 10, elbow: -20, flop: 12 },
+      head: { steady: 0.95 },
+      act: { air: 1 },
     },
     sneak: {
       period: 1.25, step: 0.62, lift: 0.26, drop: 0.12, lean: 20, stance: 1.3, toeOut: 22, kneeOut: 6, sway: 0.1, circ: 0.05,
       arms: { swing: 6, flex: 8, lag: 0.08, drag: 0.08, flop: 18, hang: 0.3, pose: { out: 30, fwd: 16, elbow: 124, in: 46 }, hand: -50 },
       head: { steady: 0.5, nod: 3, lag: 0.08, wobble: 0, scan: 20 },
     },
-    jump: { wind: 0.14, push: 0.08, hold: 0.12, crouch: 0.2, bend: 16, arms: 100 },
-    fall: { period: 0.6, tuck: 0.2, arms: 72, flail: 28 },
-    land: { time: 0.78, squash: 0.2, bend: 14 },
-    hurt: { time: 0.85, back: 18, twist: 10 },
+    // No crouch: he bobs up like a balloon.
+    jump: { wind: 0.12, push: 0.1, hold: 0.16, crouch: 0.05, bend: 6, arms: 80 },
+    fall: { period: 1.1, tuck: 0.12, arms: 60, flail: 14 },
+    land: { time: 0.78, squash: 0.16, bend: 10 },
+    hurt: { time: 1.1, back: 6, twist: 4, sink: 0.04, rock: 20 },
     cheer: { time: 1.7, arms: 132, hop: 0.06, style: "clap" },
-    signature: "capeSwirl",
+    signature: "fullHeight",
     springs: [
       { match: "jaw", jaw: 16 },
       { match: "cape|cloak", stiffness: 7.5, damping: 0.4, drag: 0.28, gravity: 0.35, limit: 75, dir: [0, -1, -0.12] },
@@ -277,32 +302,38 @@ export const PROFILES = {
   }),
 
   /**
-   * The tall, heavy, gentle giant: hunched shoulders, head low and forward, slow steps that
-   * sink deep and rise late, a slight forward lean, big hands swinging low. Cheers shyly: both
-   * fists shaken at the shoulders with a heavy bounce, head ducked. Signature: throws his head
-   * back and howls with the chest lifted and the fists drawn in.
+   * Old Woolgather (character bible 3.3): hunched, the muzzle thrust out, peering from under the
+   * brow (info.posture: the spine 3 + 3 + 3, neck 10, head −5, arms out 14, elbows 15, paws out
+   * 10). Idle: mitts clasped on the belly shelf to keep the bell quiet, counting the bells. Walk:
+   * a heavy rolling waddle, two of his steps to Stook's three. Run: the frock hitched up in one
+   * mitten, loping pitched 30° forward. Hurt: both mitts clapped over the bell. Cheers shyly: both
+   * fists shaken at the shoulders with a heavy bounce, head ducked. Signature: the Lull (the howl
+   * stays available).
    */
   werewolf: merge(BASE, {
     key: "werewolf",
     tempo: 0.78,
     posture: {
-      pelvis: 5, spine: 15, chest: 9, neck: 17, head: -13, tilt: 2, turn: 0, shrug: 10, slump: 16, crouch: 0.05, stance: 1.35, toeOut: 13, kneeOut: 5, lead: 0.03,
-      arms: { out: 13, fwd: 3, elbow: 24, in: 48, hang: 1 },
+      pelvis: 3, spine: 9, chest: 0, neck: 10, head: -5, tilt: 2, turn: 0, shrug: 8, slump: 12, crouch: 0.004, stance: 1.3, toeOut: 10, kneeOut: 4, lead: 0.03,
+      arms: { out: 14, fwd: 3, elbow: 15, in: 48, hang: 1 },
       hand: [0, 0, -20],
     },
     body: { width: 1.5, depth: 1.35, forward: 0.2 },
-    idle: { period: 14, breaths: 4, breath: 2.8, shift: 0.5, hipDrop: 3, look: 10, nod: 4, tiltSwing: 3, armSway: 4, fidget: 3, accent: "sniff" },
+    idle: { period: 14, breaths: 4, breath: 2.4, shift: 0.45, hipDrop: 3, look: 10, nod: 3, tiltSwing: 3, armSway: 1, fidget: 2, accent: "count", clasp: [0.12, -0.36, 1.0] },
     walk: {
-      period: 1.42, step: 0.7, duty: 0.66, strike: 16, toeOff: 44, swingPitch: 18, lift: 0.08, liftPeak: 0.45, circ: 0.035, stance: 1.05, toeOut: 12, kneeOut: 5, back: 0.07,
-      drop: 0.05, bounce: 0.02, down: 0.11, asym: 0.1, sway: 0.06, yaw: 8, roll: 4, rock: 2.5, lean: 9, twist: 9, nod: 5, surge: 0.014,
+      period: 1.74, step: 0.7, duty: 0.66, strike: 16, toeOff: 44, swingPitch: 18, lift: 0.08, liftPeak: 0.45, circ: 0.035, stance: 1.05, toeOut: 14, kneeOut: 5, back: 0.07,
+      drop: 0.05, bounce: 0.025, down: 0.11, asym: 0.1, sway: 0.07, yaw: 8, roll: 5, rock: 4, lean: 6, twist: 9, nod: 5, surge: 0.014,
       arms: { swing: 22, back: 1.1, out: 3, outSwing: 4, elbow: 0, flex: 16, lag: 0.09, drag: 0.1, flop: 20, shoulder: 0.45, bounce: 7, hang: 1 },
       head: { steady: 0.6, nod: 5, lag: 0.11, wobble: 0 },
     },
     run: {
       period: 0.86, step: 1.15, duty: 0.42, flight: 0.05, strike: 6, toeOff: 52, swingPitch: 34, lift: 0.2, liftPeak: 0.38, circ: 0.03, stance: 0.9, toeOut: 8, kneeOut: 4, back: 0.17,
-      drop: 0.07, bounce: 0.02, down: 0.21, asym: 0.1, sway: 0.04, yaw: 10, roll: 4, rock: 2, lean: 22, twist: 13, nod: 6, surge: 0.016,
+      drop: 0.07, bounce: 0.02, down: 0.21, asym: 0.1, sway: 0.04, yaw: 10, roll: 4, rock: 2, lean: 21, twist: 13, nod: 6, surge: 0.016,
       arms: { swing: 34, back: 1.1, out: 8, outSwing: 6, elbow: 46, flex: 28, lag: 0.08, drag: 0.09, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.9 },
       head: { steady: 0.7, nod: 6, lag: 0.1, wobble: 0 },
+      // The front of the frock hitched up in the left mitt, like crossing a puddle.
+      hold: { arm: 0, at: [0.45, -1.05, 1.35], out: 25, fwd: 40, elbow: 80, in: 60, hang: 0, hand: [0, 0, -50], bob: 0 },
+      act: { hitch: 1 },
     },
     sneak: {
       period: 2.1, step: 0.55, lift: 0.16, drop: 0.18, lean: 12, stance: 1.1, toeOut: 14, kneeOut: 10, sway: 0.08,
@@ -312,9 +343,9 @@ export const PROFILES = {
     jump: { wind: 0.24, push: 0.11, hold: 0.16, crouch: 0.24, bend: 24, arms: 100 },
     fall: { period: 1.1, tuck: 0.12, arms: 68, flail: 22 },
     land: { time: 0.9, squash: 0.3, bend: 22 },
-    hurt: { time: 0.9, back: 16, twist: 12 },
+    hurt: { time: 0.9, back: 16, twist: 12, cover: [0.07, 1.1] },
     cheer: { time: 1.8, arms: 134, hop: 0.03, style: "shake" },
-    signature: "howl",
+    signature: "lull",
     springs: [
       { match: "jaw", jaw: 32 },
       { match: "ear", stiffness: 24, damping: 0.4, drag: 0.05, gravity: 0, limit: 32 },
@@ -327,6 +358,6 @@ export const PROFILES = {
 
 /** The profile for a cast key (the game's names map onto the three personalities). */
 export function profileFor(key) {
-  const alias = { rattlecrow: "hero", count: "vampire", bramble: "werewolf" };
+  const alias = { stook: "hero", pomp: "vampire", woolgather: "werewolf" };
   return PROFILES[alias[key] || key] || PROFILES.dummy;
 }

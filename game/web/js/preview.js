@@ -2,6 +2,7 @@
 // in several poses, for checking sculpts (game/tools/shot.mjs screenshots this page).
 //
 //   preview.html?c=dummy                      default sheet: 4 views in the sculpting pose + 4 test poses
+//                                             (the character's own stance "rest" front and side, stride, crouch)
 //   &tiles=front:bind,q:t,side:stride         view:pose per tile (views: front q qL side sideL back backq top;
 //                                             poses: see chars/testposes.js). side = facing right, as in the game
 //   &cols=4  &draft=1  &clay=1 (plain grey: judge the forms)  &sil=1 (silhouette)
@@ -15,7 +16,7 @@ import { applyTestPose } from "./chars/testposes.js";
 
 const q = new URLSearchParams(location.search);
 const keys = (q.get("c") || "dummy").split(",");
-const tiles = (q.get("tiles") || "front:bind,q:bind,side:bind,back:bind,q:t,front:down,side:stride,q:crouch").split(",").map((t) => t.split(":"));
+const tiles = (q.get("tiles") || "front:bind,q:bind,side:bind,back:bind,front:rest,side:rest,side:stride,q:crouch").split(",").map((t) => t.split(":"));
 const cols = Number(q.get("cols") || Math.min(4, tiles.length));
 const rows = Math.ceil(tiles.length / cols);
 const clay = q.get("clay") === "1", sil = q.get("sil") === "1";

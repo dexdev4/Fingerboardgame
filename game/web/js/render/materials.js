@@ -320,17 +320,28 @@ const COLOUR_GLSL = /* glsl */ `
   }
 `;
 
+// The emissive block: the moonlit rim, velvet's sheen and the light inside.
+//   - The rim is scaled by the baked occlusion (none below AO 0.25, full from 0.75), so cavities
+//     and insides (a rib cage, under a collar, inside a sleeve) are not rim-lit at full strength:
+//     the rim is normalised by the albedo's brightest channel, which would otherwise cancel the
+//     occlusion baked into the colour.
+//   - The light inside (uBounce: a candle in the ribs) reaches what is within its radius of its
+//     rest position (squared falloff) and faces it: the rest normal against the way to the light,
+//     with a little wrap, so the coat front facing away from a chest light stays dark while the
+//     underside of the jaw and the inside of the ribs catch it. Its branch is uniform per draw.
 const EMISSIVE_GLSL = /* glsl */ `
   {
     float facing = saturate(dot(normal, normalize(vViewPosition)));
-    float rim = pow(1.0 - facing, 3.0) * (1.0 - uDim);
+    float rim = pow(1.0 - facing, 3.0) * (1.0 - uDim) * smoothstep(0.25, 0.75, vAO);
     float velvet = step(7.5, hhBase) * step(hhBase, 8.5);
     totalEmissiveRadiance += uRim * rim * uRimPower * (0.35 + 0.65 * diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.05)));
     totalEmissiveRadiance += diffuseColor.rgb * velvet * pow(1.0 - facing, 2.0) * 0.9;
     if (uBounce.w > 0.0) {                 // the light inside (a candle in the ribs)
-      vec3 dv = vRest - uBounce.xyz;
-      float f = 1.0 - clamp(dot(dv, dv) / (uBounce.w * uBounce.w), 0.0, 1.0);
-      totalEmissiveRadiance += uBounceColour * f * f * (0.25 + 0.75 * diffuseColor.rgb);
+      vec3 dv = uBounce.xyz - vRest;
+      float d2 = dot(dv, dv);
+      float f = 1.0 - clamp(d2 / (uBounce.w * uBounce.w), 0.0, 1.0);
+      float toward = clamp(0.15 + 0.85 * dot(normalize(vRestN), dv) * inversesqrt(max(d2, 1e-6)), 0.0, 1.0);
+      totalEmissiveRadiance += uBounceColour * f * f * toward * (0.25 + 0.75 * diffuseColor.rgb);
     }
   }
 `;
@@ -429,14 +440,15 @@ export function characterMaterial(kind, { rim = 0x8fa3ff, rimPower = 0.55, unifo
   };
   // The kinds differ only in uniforms (roughness, metalness), so they share one program: a cache
   // key may vary only with the shader code, or every kind compiles its own identical copy.
-  m.customProgramCacheKey = () => "hh-character-3";
+  m.customProgramCacheKey = () => "hh-character-4";
   return m;
 }
 
 /**
  * Glowing parts (pips, flames, a gem): unlit, never brighter than their colour (no bloom). A
  * glow channel per vertex (_PATTERN byte 3; names in extras.glow) lets the game recolour them:
- * colour = mix(vertex colour, uGlowA.rgb, uGlowA.a) * uGlowB.rgb.
+ * colour = mix(vertex colour, uGlowA.rgb, uGlowA.a) * uGlowB.rgb * the material's colour (which
+ * the game dims), so a channel mixed all the way to a new colour still dims with the figure.
  */
 export function glowMaterial(uniforms = null) {
   const m = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -459,16 +471,69 @@ export function glowMaterial(uniforms = null) {
         `#include <color_fragment>
         {
           int ch = int(vGlow + 0.5);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uGlowA[ch].rgb, uGlowA[ch].a) * uGlowB[ch].rgb * (1.0 - 0.3 * uDim);
+          diffuseColor.rgb = mix(vColor.rgb, uGlowA[ch].rgb, uGlowA[ch].a) * uGlowB[ch].rgb * diffuse * (1.0 - 0.3 * uDim);
           diffuseColor.a = opacity;
         }`,
       );
   };
-  m.customProgramCacheKey = () => "hh-glow-2";
+  m.customProgramCacheKey = () => "hh-glow-3";
   return m;
 }
 
-/** The shadow proxy slot: never drawn, only casts the shadow (castShadow on its mesh). */
+/** The shadow proxy slot in a shadow map: never drawn in colour, only casts (castShadow on its mesh). */
 export function shadowMaterial() {
   return new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+}
+
+/**
+ * A planar projected shadow for the shadow proxy: the proxy's skinned mesh, drawn with this
+ * material, never shows its own shape; every skinned vertex is projected along the key light onto
+ * the ground plane y = uShadowGround (lifted 4 mm), so its silhouette lies on the ground as a
+ * dark, transparent shape: one draw call, no shadow map. Triangles that overlap
+ * on the ground would darken twice, so the stencil buffer lets each pixel be shadowed once per
+ * frame (the renderer clears it every frame; without a stencil buffer the test simply passes).
+ * The shadow fades a little with height (contact hardening on the cheap).
+ *   light    direction toward the light (normalised, y > 0), e.g. the moon's
+ *   ground   the plane's height (world y); colour, opacity as for blob shadows
+ * The returned material's userData.uniforms holds uShadowDir and uShadowGround for updates.
+ */
+export function planarShadowMaterial({ light = [-0.52, 0.66, -0.54], ground = 0, colour = 0x0b0a16, opacity = 0.5 } = {}) {
+  const dir = new THREE.Vector3().fromArray(light).normalize();
+  if (dir.y < 0.15) dir.y = 0.15;
+  const u = { uShadowDir: { value: dir }, uShadowGround: { value: ground } };
+  const m = new THREE.MeshBasicMaterial({
+    color: colour,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    fog: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+    stencilWrite: true,
+    stencilRef: 0,
+    stencilFunc: THREE.EqualStencilFunc,
+    stencilZPass: THREE.IncrementStencilOp,
+  });
+  m.userData.uniforms = u;
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uShadowDir;\nuniform float uShadowGround;\nvarying float vShadowH;")
+      .replace(
+        "#include <project_vertex>",
+        `vec4 hhW = modelMatrix * vec4(transformed, 1.0);
+        float hhH = max(hhW.y - uShadowGround, 0.0);
+        hhW.xz -= uShadowDir.xz * (hhH / uShadowDir.y);
+        hhW.y = uShadowGround + 0.004;
+        vShadowH = hhH;
+        vec4 mvPosition = viewMatrix * hhW;
+        gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vShadowH;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.45 * smoothstep(0.0, 2.4, vShadowH);");
+  };
+  m.customProgramCacheKey = () => "hh-planar-shadow-1";
+  return m;
 }

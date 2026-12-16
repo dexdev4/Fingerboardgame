@@ -8,9 +8,11 @@
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
 //
-// While the sculpted models have not landed, the app loads the test puppet in their place: the
-// 404s for exactly those missing files (and the fallback warning) are expected, and reported.
-// Any other console error fails the run.
+// The cast's models are game/web/assets/characters/<key>.glb. With all three on disk no 404 and
+// no "stands in" warning may occur; the shadows must be Stook's blob, none for Pomp and
+// Woolgather's planar shadow from his proxy. If a model is missing (a fresh checkout before a
+// bake), the test puppet stands in: the 404s for exactly those files and the fallback warning
+// are then expected, and reported. Any other console error fails the run.
 
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
@@ -28,7 +30,8 @@ try {
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web");
 const BUDGET = { calls: 120, triangles: 150000 }; // ARCHITECTURE.md, "Performance budget"
-const CAST_KEYS = ["rattlecrow", "count", "bramble"];
+const CAST_KEYS = ["stook", "pomp", "woolgather"];
+const SHADOWS = { stook: "blob", pomp: "none", woolgather: "planar" }; // dress.shadowKind + troupe
 const MISSING = CAST_KEYS.filter((k) => !existsSync(join(WEB, "assets", "characters", `${k}.glb`)));
 const SHOTS = process.env.SHOTS || null;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -139,6 +142,10 @@ async function desktop(browser, base) {
   expect((await page.locator(".version").textContent()).startsWith("v"), "a version label shows");
   checkBudget(d, "title");
   if (MISSING.length) expect(log.fallbackWarnings >= MISSING.length && d.actors.every((a) => a.fallback === MISSING.includes(a.key)), `missing models fall back to the test puppet with a warning (${MISSING.join(", ")})`);
+  else {
+    expect(log.fallbackWarnings === 0 && d.actors.every((a) => !a.fallback), "every sculpted model loads (no stand-in, no warning)");
+    expect(d.actors.every((a) => a.shadow === SHADOWS[a.key]), `shadows: ${d.actors.map((a) => `${a.key} ${a.shadow}`).join(", ")}`);
+  }
   expect((await page.evaluate(() => window.game.onBack())) === false, "back on the title returns false (the app closes)");
   await shot(page, "desktop_1_title");
 
@@ -492,7 +499,7 @@ async function budget(browser, base) {
   await page.goto(`${base}/index.html?quality=low&still=1&screen=cast&c=1`);
   await waitScreen(page, "cast", 120000);
   const d = await debug(page);
-  expect(d.tier === "low" && d.gallery.key === "count", "?quality=low and ?c=1 are honoured");
+  expect(d.tier === "low" && d.gallery.key === "pomp", "?quality=low and ?c=1 are honoured");
   await page.close();
   return log;
 }

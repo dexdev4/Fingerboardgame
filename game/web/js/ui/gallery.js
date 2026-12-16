@@ -43,7 +43,14 @@ const MOVES = [
   { label: "Signature", clip: "signature", kind: "once" },
   { label: "Sneak", clip: "sneak", kind: "loop" },
 ];
-const SIGNATURE_NAMES = { hatTip: "Tips his hat", capeSwirl: "Swirls his cape", howl: "Howls at the moon" };
+const SIGNATURE_NAMES = {
+  hatTip: "Tips his hat",
+  capeSwirl: "Swirls his cape",
+  howl: "Howls at the moon",
+  strike: "Stand Post into Strike a Light",
+  fullHeight: "Full Height",
+  lull: "The Lull",
+};
 /** Turntable: radians per CSS pixel dragged, and how quickly a fling slows (1/s). */
 const TURN_PER_PX = 0.011, FRICTION = 2.6;
 

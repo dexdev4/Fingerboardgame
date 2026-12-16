@@ -4,8 +4,10 @@
 //        [--tiles front:bind,q:t,...] [--cols 4] [--zoom head|upper|lower|full] [--size 1600x1000] [--gap 0.2]
 //        [--patches 3] (earned patch slots shown, a bit mask) [--bounce 1] (the inner light's strength)
 //
-// Default sheet: front, three-quarter, side and back in the sculpting pose, then four test poses.
-// Views: front q qL side (facing right, as in the game) sideL back backq top. Poses: bind t down stride reach crouch twist extras extras2.
+// Default sheet: front, three-quarter, side and back in the sculpting pose, then four test poses
+// (the character's own stance "rest" from the front and the side, stride, crouch).
+// Views: front q qL side (facing right, as in the game) sideL back backq top.
+// Poses: bind t down rest (info.posture over down) stride reach crouch twist extras extras2.
 
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";

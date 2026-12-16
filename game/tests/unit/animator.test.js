@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Session } from "node:inspector/promises";
 import { createAnimator, springFor } from "../../web/js/chars/animator.js";
-import { B, BONES, DEFAULT_REST, blendPose, makeClips, makeFK, makePose, makeRig, poseFK } from "../../web/js/chars/clips.js";
+import { A, ACT, B, BONES, DEFAULT_REST, blendPose, makeClips, makeFK, makePose, makeRig, poseFK } from "../../web/js/chars/clips.js";
 import { PROFILES, profileFor } from "../../web/js/chars/profiles.js";
 import { DEG, qangle, qmul, qnorm, qrot, qrotInv, qslerp, qx, qy, qypr } from "../../web/js/chars/quat.js";
 
@@ -325,9 +325,11 @@ test("animator: the contract (clips, play, update, speedOf, current)", () => {
   anim.play("jump", { fade: 0.1 });
   for (let i = 0; i < 60; i++) anim.update(1 / 60);
   assert.ok(marks.includes("jump:takeoff"));
-  assert.equal(profileFor("rattlecrow"), PROFILES.hero);
-  assert.equal(profileFor("count"), PROFILES.vampire);
-  assert.equal(profileFor("bramble"), PROFILES.werewolf);
+  assert.equal(profileFor("stook"), PROFILES.hero);
+  assert.equal(profileFor("pomp"), PROFILES.vampire);
+  assert.equal(profileFor("woolgather"), PROFILES.werewolf);
+  assert.equal(profileFor("hero"), PROFILES.hero);
+  for (const old of ["rattlecrow", "count", "bramble"]) assert.equal(profileFor(old), PROFILES.dummy, `the old key ${old} is gone`);
   assert.equal(profileFor("someone"), PROFILES.dummy);
 });
 
@@ -372,6 +374,8 @@ for (const pk of PROFILE_KEYS) {
       const anim = createAnimator(figure, PROFILES[pk]);
       const fk = makeFK(), pts = [points(), points()], prev = [points(), points()];
       for (const gait of GAITS) {
+        // A glide (Pomp's run: the suit carries him) never touches the floor; see the glide test.
+        if (anim.info(gait).glide) continue;
         for (const playSpeed of [1, 0.6]) {
           anim.play(gait, { fade: 0, speed: playSpeed, restart: true });
           const v = anim.speedOf(gait) * playSpeed, dt = 1 / 240, n = Math.ceil(anim.info(gait).duration / playSpeed / dt);
@@ -404,6 +408,29 @@ for (const pk of PROFILE_KEYS) {
     }
   });
 }
+
+test("animator: Pomp's run is a glide: bolt upright, the clogs dangling toes-down off the floor", () => {
+  for (const rigKey of Object.keys(RIGS)) {
+    const { rig, clips } = clipsFor(rigKey, "vampire");
+    const clip = clips.get("run");
+    assert.ok(clip.glide && clip.gait && clip.loop, "the run is a glide gait");
+    assert.ok(clip.speed > 1.5, `it glides at the party's running pace (${clip.speed} m/s)`);
+    const pose = makePose(), fk = makeFK(), up = [0, 0, 0];
+    for (const t of times(clip, 48)) {
+      clips.sample("run", t, pose);
+      poseFK(rig, pose, fk);
+      for (let s = 0; s < 2; s++) {
+        const low = Math.min(...solePoints(rig, fk, s, points()).map((p) => p[1]));
+        assert.ok(low > 0.1 * rig.leg, `${rigKey}: sole ${low.toFixed(3)} m off the floor at ${t.toFixed(2)}`);
+        const toe = fk.pos[s ? B.RightToeBase : B.LeftToeBase], ankle = fk.pos[s ? B.RightFoot : B.LeftFoot];
+        assert.ok(toe[1] < ankle[1], `${rigKey}: toes hang below the ankle`);
+      }
+      qrot(up, fk.rot[B.Spine2], [0, 1, 0]);
+      assert.ok(up[1] > Math.cos(14 * DEG), `${rigKey}: the chest stays upright (${(Math.acos(up[1]) / DEG).toFixed(1)}°)`);
+      assert.equal(pose.act[A.air], 1, "the cape is flared (act.air)");
+    }
+  }
+});
 
 test("animator: the gaits step in time and keep the walk's character per profile", () => {
   // Distinct personalities: the count takes quick short steps, the werewolf slow ones, the
@@ -633,7 +660,8 @@ for (const rigKey of Object.keys(RIGS)) {
   });
 
   test(`${rigKey}: the hat doff's hand goes to the top of the head, and the peak is marked`, () => {
-    const { rig, clips } = clipsFor(rigKey, "hero");
+    // Stook's signature is now Strike a Light; the hat doff is still a signature a profile can name.
+    const rig = makeRig(RIGS[rigKey]), clips = makeClips(rig, { ...PROFILES.hero, signature: "hatTip" });
     const clip = clips.get("signature");
     assert.equal(clip.move, "hatTip");
     const pose = makePose(), fk = makeFK();

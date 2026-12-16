@@ -1,7 +1,9 @@
 // Screenshot any page of the game in headless Chromium (software WebGL).
 //
-//   node game/tools/pageshot.mjs "index.html?screen=gallery" --out shot.png [--size 1280x600]
-//        [--wait "body[data-ready]"] [--delay 500] [--eval "window.game.debug()"] [--mobile]
+//   node game/tools/pageshot.mjs "index.html?screen=cast&c=1" --out shot.png [--size 1280x600]
+//        [--wait "body[data-ready]"] [--delay 500] [--eval "window.game.debug()"] [--mobile] [--dpr 2.6]
+//
+// --mobile emulates a touch phone; --dpr sets the device pixel ratio (the app caps its own at 2).
 //
 // Prints console errors and page errors (exit code 1 if there were any) and the value of --eval.
 
@@ -31,7 +33,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
 const server = await startServer(0, root);
 const browser = await playwright.chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 try {
-  const page = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: args.includes("--mobile"), isMobile: args.includes("--mobile") });
+  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: Number(opt("dpr", 1)), hasTouch: args.includes("--mobile"), isMobile: args.includes("--mobile") });
   const problems = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));

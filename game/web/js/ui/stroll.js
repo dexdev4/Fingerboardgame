@@ -39,6 +39,8 @@ const HERO_MARGIN = 0.55, FOLLOW_MARGIN = 0.35;
 const CAMERA_MARGIN = 3;
 /** The hero's take-off speed (m/s) and the followers' smaller hops. */
 const HERO_JUMP = 6.4, FOLLOW_JUMP = 4.6;
+/** Where a follower's shadow head looks (the hero's chest, reused every frame). */
+const LOOK = { x: 0, y: 1.2, z: 0 };
 /** Holding a direction this long (s) breaks into a run. */
 const RUN_AFTER = 0.85;
 /** Facing when standing still: three-quarters toward the camera (radians from facing it). */
@@ -265,6 +267,12 @@ export function createStroll(ctx) {
       const toHero = hero.x - f.x;
       const yaw = f.speed > 0.08 || target > 0.08 ? s.facing * Math.PI / 2 : Math.abs(toHero) < 0.3 ? 0 : Math.sign(toHero) * STAND_YAW;
       f.turnTo(yaw, 9, dt, false);
+      // A shadow with a head of its own turns to the hero first (Woolgather's wolf) when he is near.
+      if (f.anim.acting) {
+        LOOK.x = hero.x;
+        LOOK.z = walk.z;
+        f.anim.acting.lookAt(Math.abs(toHero) < 3 ? LOOK : null);
+      }
     }
   }
 

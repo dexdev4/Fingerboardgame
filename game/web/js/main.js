@@ -91,7 +91,7 @@ async function boot() {
 
   const camera = new THREE.PerspectiveCamera(34, view.width / view.height, 0.1, 400);
   const director = createDirector(camera);
-  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier, twos: query.get("twos") === "1" });
+  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier, twos: query.get("twos") === "1", light: stage.keyLight });
   // Each idles in its own time: start their idle loops at different points.
   troupe.actors.forEach((a, i) => a.anim.update(2.3 + i * 3.7));
   const keys = createKeys();
@@ -263,7 +263,7 @@ async function boot() {
         lost: view.lost,
         camera: { position: camera.position.toArray(), fov: camera.fov },
         actors: troupe.actors.map((a) => ({
-          key: a.key, name: a.cast.name, fallback: a.figure.fallback, scale: a.scale, height: a.height, visible: a.root.visible && !!a.root.parent,
+          key: a.key, name: a.cast.name, fallback: a.figure.fallback, scale: a.scale, height: a.height, visible: a.root.visible && !!a.root.parent, shadow: a.shadow,
           x: a.x, y: a.y, z: a.z, yaw: a.yaw, speed: a.speed, mode: a.mode, clip: a.anim.current, clipTime: a.anim.time, dim: a.dim,
         })),
         gallery: screens.cast.state,

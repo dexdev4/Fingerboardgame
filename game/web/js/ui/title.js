@@ -7,7 +7,7 @@ import { STAGE_VIEWS } from "../world/stage.js";
 import { h, cut, sketch, press } from "./dom.js";
 import { logo } from "./logo.js";
 
-/** Which line-up spot each CAST index takes: the hero in the middle, the count left, the werewolf right. */
+/** Which line-up spot each CAST index takes: Stook in the middle, Pomp left, Woolgather right. */
 export const LINEUP_SLOT = [1, 0, 2];
 
 /** How much nearer than the stage's wide view the title camera sits (m), and how much lower it aims: the three read as the stars, about a quarter of the screen's height. */
