@@ -499,7 +499,85 @@ def join_meshes(meshes):
 # ---- patterns (drawn by the game's shader from the bind-pose position) -----------------------
 
 PATTERN = {"none": 0, "plaid": 1, "burlap": 2, "pinstripe": 3, "fur": 4, "wool": 5, "straw": 6, "rope": 7,
-           "velvet": 8, "hair": 9}
+           "velvet": 8, "hair": 9, "ticking": 10, "patchwork": 11, "threadbare": 12}
+
+# Each vertex carries 4 pattern bytes [id, a, b, c] (_PATTERN) and two surface coordinates in
+# metres (_PUV). What a, b, c mean per pattern (0..255 each):
+#   ticking     a = wear (stripes fade in blotches), b = scale (0 = the standard 64 mm repeat,
+#               else repeat = b mm), c = 0 stripes run along v (across u), 1 = the shader's own
+#               planar coordinates (vertical stripes)
+#   patchwork   a = density (share of cells that are patches), b = tint set (PATCH_TINTS in
+#               render/materials.js), c = base pattern drawn between the patches (an id)
+#   threadbare  a = wear weight W (worn colour, cross-hatch, painted moth holes), b = what shows
+#               through the holes (0 dark lining, 1 grey fur, 2 pale skin/bone, 3 straw),
+#               c = base pattern underneath (an id, e.g. wool)
+#   others      a, b, c unused
+# _PUV: give puv=(pos, nrm) or (pos, nrm, side) -> (N, 2) to add() for patterns that need a
+# surface coordinate that follows the cloth (stripes wrapping round a leg, patches round a coat:
+# wrapped_u(...)). Without it the shader projects the bind-pose position along the dominant
+# normal axis, which cuts patches and stripes where that axis changes (fine for small flat
+# pieces). Mirrored pieces get the left side's positions; side is +1 there and -1 for the
+# mirrored copy (e.g. shift u by side to give the right sleeve different patches).
+NO_UV = -1000.0
+
+
+def pat(name, a=0, b=0, c=0):
+    """A pattern with its parameter bytes, for add(pattern=...): every vertex the same."""
+    ident = PATTERN[name]
+    c = PATTERN[c] if isinstance(c, str) else c
+    return lambda pos: np.tile(np.array([ident, a, b, c], np.uint8), (len(pos), 1))
+
+
+def wrapped_u(pos, a, b, mirror=True, radius=None, seam=180):
+    """Surface coordinates round a limb or body whose axis runs from a to b, for puv: (N, 2) =
+    (distance round the axis, distance along it), in metres.
+    mirror=True measures round from the front (+Z) both ways, so the coordinate mirrors at the
+    front and back and has no seam: stripes run down the limb and show in profile, the same on
+    both sides. mirror=False measures one way round with the seam at the back: for patchwork
+    on a coat or robe, where the patches should not mirror at the front; `seam` (degrees round
+    from the front toward the character's left) moves the seam where the cloth is open or
+    hidden (a coat open at the front: seam=0); the bake splits the vertices along it. radius sets the metres per radian (default: the
+    median distance from the axis)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ax = normalize(b - a)
+    q = pos - a
+    v = q @ ax
+    r = q - v[:, None] * ax
+    fwd = np.array([0, 0, 1.0]) - ax * ax[2]
+    fwd = fwd / max(np.linalg.norm(fwd), 1e-9)
+    side = np.cross(ax, fwd)
+    ang = np.arctan2(r @ side, r @ fwd)
+    rad = radius if radius is not None else np.median(np.linalg.norm(r, axis=1))
+    if not mirror:
+        ang = np.mod(ang - np.radians(seam), 2 * np.pi) - np.pi
+    return np.stack([(np.abs(ang) if mirror else ang) * rad, v], 1)
+
+
+def _arity(f):
+    import inspect
+    try:
+        return len(inspect.signature(f).parameters)
+    except (TypeError, ValueError):
+        return 1
+
+
+def puv_values(puv, pos, nrm, side):
+    if puv is None:
+        return np.full((len(pos), 2), NO_UV)
+    out = np.asarray(puv(pos, nrm, side) if _arity(puv) >= 3 else puv(pos, nrm), float)
+    assert out.shape == (len(pos), 2), "puv must return (N, 2)"
+    return out
+
+
+def pattern_bytes(pattern, pos, nrm):
+    """add(pattern=...) -> (N, 4) uint8. A pattern function takes (pos) or (pos, nrm)."""
+    if callable(pattern):
+        out = np.asarray(pattern(pos, nrm) if _arity(pattern) >= 2 else pattern(pos))
+    else:
+        out = np.full(len(pos), PATTERN[pattern])
+    if out.ndim == 1:
+        out = np.stack([out, np.zeros_like(out), np.zeros_like(out), np.zeros_like(out)], 1)
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 # ---- the character being built ----------------------------------------------------------------
@@ -510,19 +588,53 @@ class Piece:
         self.__dict__.update(kw)
 
 
+def split_seam(pc):
+    """Wrapped surface coordinates (wrapped_u with mirror=False) jump by a full turn at the
+    seam. Triangles across it would smear the whole pattern into one row, so their low-side
+    vertices are duplicated with the coordinate carried one turn on."""
+    uv = pc.puv
+    if len(uv) == 0 or uv[:, 0].min() <= NO_UV + 1:
+        return pc
+    u = uv[:, 0]
+    period = u.max() - u.min()
+    tu = u[pc.tris]
+    span = tu.max(1) - tu.min(1)
+    edge = np.max(np.linalg.norm(pc.pos[pc.tris] - pc.pos[pc.tris[:, [1, 2, 0]]], axis=2), 1)
+    seam = np.nonzero((span > 0.5 * period) & (span > 4 * edge))[0]
+    if not len(seam):
+        return pc
+    tris = pc.tris.copy()
+    low = tu[seam] < tu[seam].mean(1, keepdims=True)
+    src = np.unique(tris[seam][low])
+    new = {int(v): len(u) + k for k, v in enumerate(src)}
+    for t, lw in zip(seam, low):
+        for k in range(3):
+            if lw[k]:
+                tris[t, k] = new[int(tris[t, k])]
+    pc.tris = tris
+    pc.puv = np.vstack([uv, uv[src] + [period, 0]])
+    for key in ("pos", "nrm", "col", "pattern", "j", "w", "occ"):
+        a = getattr(pc, key)
+        setattr(pc, key, np.concatenate([a, a[src]]))
+    return pc
+
+
 class Character:
     def __init__(self, name, rig):
         self.name, self.rig = name, rig
         self.pieces = []
 
     def add(self, name, f, lo, hi, step, colour, bones, mat="body", pattern="none", tris=1500, sigma=0.03,
-            bias=None, mirror=False, ao=1.0, inside=None):
+            bias=None, mirror=False, ao=1.0, inside=None, puv=None):
         """Polygonize field f over the box lo..hi with voxels of `step` metres, then decimate to
         about `tris` triangles (per side).
           colour   a fixed sRGB colour, or colour(pos, nrm) -> (N, 3) sRGB.
           bones    one bone name (rigid), a list of names (smooth weights by distance, `sigma`
                    and `bias` as in skin()), or a function (pos) -> (joints (N,4), weights (N,4)).
-          pattern  a PATTERN key, or a function (pos) -> (N,) pattern ids.
+          pattern  a PATTERN key, pat("ticking", a, b, c) for one with parameters, or a function
+                   (pos) or (pos, nrm) -> (N,) pattern ids or (N, 4) bytes [id, a, b, c] (see
+                   PATTERN above; e.g. threadbare with wear painted by height or normal).
+          puv      optional (pos, nrm) -> (N, 2) surface coordinates in metres for the pattern.
           mat      "body" | "gloss" | "metal" | "glow".
           mirror   also add the mirror image (x -> -x) on the opposite bones. colour, pattern
                    and bones functions always see left-side positions.
@@ -554,7 +666,8 @@ class Character:
         for k, (P, T, N, bn, sx) in enumerate(sides):
             left = P * [sx, 1, 1]
             c = colour(left, N * [sx, 1, 1]) if callable(colour) else np.tile(np.asarray(colour, float), (len(P), 1))
-            pat = pattern(left) if callable(pattern) else np.full(len(P), PATTERN[pattern])
+            pat = pattern_bytes(pattern, left, N * [sx, 1, 1])
+            uv = puv_values(puv, left, N * [sx, 1, 1], sx)
             if callable(bn):
                 j, w = bn(left)
                 if sx < 0:
@@ -568,13 +681,14 @@ class Character:
                 w = np.zeros((len(P), 4))
                 w[:, 0] = 1
             blo, bhi = np.minimum(lo * [sx, 1, 1], hi * [sx, 1, 1]), np.maximum(lo * [sx, 1, 1], hi * [sx, 1, 1])
-            self.pieces.append(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N, col=np.asarray(c, float)[:, :3].copy(),
-                                     pattern=np.asarray(pat), j=j, w=w, mat=mat, ao=ao,
+            self.pieces.append(split_seam(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N,
+                                     col=np.asarray(c, float)[:, :3].copy(),
+                                     pattern=pat, puv=uv, j=j, w=w, mat=mat, ao=ao, occ=np.ones(len(P)),
                                      f=f if sx > 0 else (lambda p, f=f: f(p * [-1, 1, 1])), lo=blo, hi=bhi,
-                                     inside=inside if sx > 0 or inside is None else (lambda p, g=inside: g(p * [-1, 1, 1]))))
+                                     inside=inside if sx > 0 or inside is None else (lambda p, g=inside: g(p * [-1, 1, 1])))))
         print(f"    {name:20s} {len(tr) * len(sides):6d} triangles  {time.time() - t0:5.1f}s")
 
-    def add_mesh(self, name, mesh, colour, bones, mat="body", pattern="none", sigma=0.03, bias=None, mirror=False, ao=1.0):
+    def add_mesh(self, name, mesh, colour, bones, mat="body", pattern="none", sigma=0.03, bias=None, mirror=False, ao=1.0, puv=None):
         """Add a ready-made mesh (pos, tris, nrm), e.g. join_meshes of tube_mesh straws, claws or
         stitches. Arguments as for add(). These pieces receive ambient occlusion from the sculpted
         ones but cast none."""
@@ -589,7 +703,8 @@ class Character:
         for k, (P, T, N, bn, sx) in enumerate(sides):
             left = P * [sx, 1, 1]
             c = colour(left, N * [sx, 1, 1]) if callable(colour) else np.tile(np.asarray(colour, float), (len(P), 1))
-            pat = pattern(left) if callable(pattern) else np.full(len(P), PATTERN[pattern])
+            pat = pattern_bytes(pattern, left, N * [sx, 1, 1])
+            uv = puv_values(puv, left, N * [sx, 1, 1], sx)
             if callable(bn):
                 j, w = bn(left)
                 if sx < 0:
@@ -602,8 +717,10 @@ class Character:
                 j[:, 0] = self.rig.i[bn]
                 w = np.zeros((len(P), 4))
                 w[:, 0] = 1
-            self.pieces.append(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N, col=np.asarray(c, float)[:, :3].copy(),
-                                     pattern=np.asarray(pat), j=j, w=w, mat=mat, ao=ao, f=None, lo=P.min(0), hi=P.max(0), inside=None))
+            self.pieces.append(split_seam(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N,
+                                     col=np.asarray(c, float)[:, :3].copy(),
+                                     pattern=pat, puv=uv, j=j, w=w, mat=mat, ao=ao, occ=np.ones(len(P)), f=None,
+                                     lo=P.min(0), hi=P.max(0), inside=None)))
         print(f"    {name:20s} {len(tr) * len(sides):6d} triangles  (mesh)")
 
     # Ambient occlusion from every piece together: how much of the space just off the surface
@@ -619,7 +736,12 @@ class Character:
         return d
 
     def bake_ao(self):
+        """Ambient occlusion into each piece's `occ` (1 = open, lower = occluded), written as
+        the _AO attribute; the shader multiplies the patterned colour by it."""
         if DRAFT:
+            for pc in self.pieces:
+                if pc.inside is not None:
+                    pc.occ = pc.occ * (1 - 0.85 * np.clip(-pc.inside(pc.pos) / 0.03, 0, 1))
             return
         rng = np.random.default_rng(7)
         dirs = [None] + [normalize(rng.normal(size=3)) for _ in range(5)]
@@ -640,10 +762,11 @@ class Character:
                     occ += np.clip((h - d) / h, 0, 1) * (0.8 if h < 0.03 else 0.5)
                     wsum += 0.8 if h < 0.03 else 0.5
             occ = np.clip(occ / wsum * 1.6, 0, 1)
-            pc.col = pc.col * (1 - pc.ao * 0.75 * occ[:, None] ** 1.2)
+            pc.occ = pc.occ * (1 - pc.ao * 0.75 * occ ** 1.2)
+        for pc in self.pieces:
             if pc.inside is not None:
-                cav = np.clip(-pc.inside(P) / 0.03, 0, 1)
-                pc.col = pc.col * (1 - 0.85 * cav[:, None])
+                cav = np.clip(-pc.inside(pc.pos) / 0.03, 0, 1)
+                pc.occ = pc.occ * (1 - 0.85 * cav)
 
     def triangles(self):
         return int(sum(len(p.tris) for p in self.pieces))
@@ -697,17 +820,19 @@ class Writer(BA.GlbWriter):
             pos = np.vstack([p.pos for p in pcs])
             nrm = normalize(np.vstack([p.nrm for p in pcs]))
             col = srgb(np.vstack([p.col for p in pcs]))
-            pat = np.concatenate([p.pattern for p in pcs])
+            pat4 = np.vstack([p.pattern for p in pcs]).astype(np.uint8)
+            puv = np.vstack([p.puv for p in pcs]).astype(np.float32)
+            occ = np.concatenate([p.occ for p in pcs])
             jj = np.vstack([p.j for p in pcs])
             ww = np.vstack([p.w for p in pcs])
             tris = np.vstack([p.tris + n[k] for k, p in enumerate(pcs)])
             total += len(tris)
-            pat4 = np.zeros((len(pos), 4), np.uint8)
-            pat4[:, 0] = pat
             at = {"POSITION": self.accessor(pos.astype(np.float32), 5126, "VEC3", 34962, minmax=True),
                   "NORMAL": self.accessor(nrm.astype(np.float32), 5126, "VEC3", 34962),
                   "COLOR_0": self.accessor((np.clip(np.hstack([col, np.ones((len(col), 1))]), 0, 1) * 255).round().astype(np.uint8), 5121, "VEC4", 34962, normalized=True),
                   "_PATTERN": self.accessor(pat4, 5121, "VEC4", 34962),
+                  "_PUV": self.accessor(puv, 5126, "VEC2", 34962),
+                  "_AO": self.accessor((np.clip(occ, 0, 1) * 255).round().astype(np.uint8), 5121, "SCALAR", 34962, normalized=True),
                   "JOINTS_0": self.accessor(jj.astype(np.uint8), 5121, "VEC4", 34962),
                   "WEIGHTS_0": self.accessor(quantize_weights(ww), 5121, "VEC4", 34962, normalized=True)}
             idx = tris.reshape(-1)

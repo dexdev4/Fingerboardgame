@@ -1,15 +1,16 @@
 """A plain test puppet: the worked example for the sculpting kit, and the stand-in the game uses
 in tests. It shows every technique a real character needs: per-character proportions, smooth
 skinned body parts, mirrored limbs, a cloth shell with a ragged hem, a coat running into its
-sleeves (blend_skin), rigid props, glowing eyes in dark sockets, patterns, and an extra bone.
+sleeves (blend_skin), rigid props, glowing eyes in dark sockets, patterns with parameters
+(ticking wrapped round a limb, patchwork, threadbare wear painted by height), and an extra bone.
 
     DRAFT=1 python3 game/tools/bake_characters.py dummy && node game/tools/shot.mjs dummy --draft
 """
 
 import numpy as np
 
-from sculpt import (Character, Rig, V, blend_skin, capsule, chain, ell, hexcol, mix, noise3, ragged, revolve, sd_round_cone,
-                    shell, smax, smin, smoothstep, sphere, torus)
+from sculpt import (PATTERN, Character, Rig, V, blend_skin, capsule, chain, ell, hexcol, mix, noise3, ragged, revolve,
+                    sd_round_cone, shell, smax, smin, smoothstep, sphere, torus, wrapped_u)
 
 CLOTH = hexcol("#5b4a6b")
 SKIN = hexcol("#c9c2b0")
@@ -62,8 +63,13 @@ def build():
     def leg(p):
         d = chain(p, [hp, kn, an], [0.075, 0.055, 0.04], 0.03)
         return smin(d, sd_round_cone(p, an + [0, -0.03, 0.0], toe + [0, 0.005, 0.03], 0.04, 0.03), 0.02)   # foot
-    ch.add("leg", leg, [hp[0] - 0.1, -0.02, -0.12], [hp[0] + 0.1, hp[1] + 0.1, 0.22], 0.005, DARK,
-           ["LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase"], tris=1000, mirror=True)
+    # Ticking stripes wrapped round the leg (puv gives the shader a coordinate round the limb, so the
+    # stripes run down it and show in profile); the foot below the ankle stays plain.
+    ch.add("leg", leg, [hp[0] - 0.1, -0.02, -0.12], [hp[0] + 0.1, hp[1] + 0.1, 0.22], 0.005,
+           lambda pos, nrm: np.where(pos[:, 1:2] > an[1] + 0.02, hexcol("#CDC4AC"), DARK),
+           ["LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase"], tris=1000, mirror=True,
+           pattern=lambda pos: np.where(pos[:, 1] > an[1] + 0.02, PATTERN["ticking"], 0),
+           puv=lambda pos, nrm: wrapped_u(pos, hp, an))
 
     # Cloth: a thin shell just outside a body shape, cut open with planes, ragged at the hem.
     # A tunic as a surface of revolution (radius by height), open at the neck and the bottom.
@@ -73,12 +79,22 @@ def build():
         hem = hips[1] - 0.2 + ragged(p, hips, 0.03, 3)
         d = smax(d, hem - p[:, 1], 0.004)                    # nothing below the hem
         return smax(d, p[:, 1] - (chest[1] + 0.12), 0.004)   # nothing above the collar
+    # Patterns with parameters, per vertex: patchwork over wool on the chest (density 0.5, tint set 0),
+    # threadbare over wool below the waist, wearing through toward the hem (W painted by height).
+    def tunic_pattern(pos):
+        out = np.zeros((len(pos), 4), int)
+        low = pos[:, 1] < hips[1] + 0.05
+        out[~low] = [PATTERN["patchwork"], 128, 0, PATTERN["wool"]]
+        W = smoothstep(hips[1] + 0.05, hips[1] - 0.2, pos[:, 1])
+        out[low, 0], out[low, 1], out[low, 2], out[low, 3] = PATTERN["threadbare"], (W[low] * 255).round(), 0, PATTERN["wool"]
+        return out
     # Skirt part follows hips and thighs (so it swings with the legs), top part the spine.
     ch.add("tunic", tunic, hips + [-0.32, -0.3, -0.32], chest + [0.32, 0.16, 0.32], 0.005,
            lambda pos, nrm: CLOTH * (0.9 + 0.15 * noise3(pos, 12, 5))[:, None],
            lambda pos: blend_skin(rig, pos, ["Hips", "Spine", "Spine1", "Spine2"], ["Hips", "LeftUpLeg", "RightUpLeg"],
                                   smoothstep(hips[1] + 0.02, hips[1] - 0.15, pos[:, 1]), sigma=0.06),
-           pattern="wool", tris=3000)
+           pattern=tunic_pattern, puv=lambda pos, nrm: wrapped_u(pos, hips + [0, 0.6, 0], hips - [0, 0.4, 0], mirror=False),
+           tris=3000)
 
     # Rigid props: one bone name. A belt (torus) with a metal buckle.
     ch.add("belt", lambda p: torus(p, hips + [0, 0.1, 0], 0.215, 0.014), hips + [-0.26, 0.07, -0.26], hips + [0.26, 0.13, 0.26], 0.004,

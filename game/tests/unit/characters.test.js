@@ -46,6 +46,7 @@ function load(file) {
   const prims = json.meshes[0].primitives.map((p) => ({
     material: json.materials[p.material].name,
     pos: read(p.attributes.POSITION), nrm: read(p.attributes.NORMAL), col: read(p.attributes.COLOR_0), pat: read(p.attributes._PATTERN),
+    puv: read(p.attributes._PUV), ao: read(p.attributes._AO),
     joints: read(p.attributes.JOINTS_0), weights: read(p.attributes.WEIGHTS_0), index: read(p.indices),
   }));
   return { json, names, parent, rest, ibm, prims, info: json.extras?.hollowHarvest || {} };
@@ -110,10 +111,16 @@ for (const file of files) {
         }
         assert.equal(sum, 255, "weights sum to one");
         assert.ok(p.pat.data[v * 4] < PATTERNS, "known pattern id");
+        const u = p.puv.data[v * 2], w = p.puv.data[v * 2 + 1];
+        assert.ok((u === -1000 && w === -1000) || (Math.abs(u) < 20 && Math.abs(w) < 20), "surface coordinates in metres, or none");
         const n = Math.hypot(p.nrm.data[v * 3], p.nrm.data[v * 3 + 1], p.nrm.data[v * 3 + 2]);
         assert.ok(Math.abs(n - 1) < 0.02, "unit normals");
         for (let k = 0; k < 3; k++) assert.ok(Number.isFinite(p.pos.data[v * 3 + k]));
       }
+    }
+    for (const p of m.prims) {
+      assert.equal(p.puv.count, p.pos.count, "_PUV per vertex");
+      assert.equal(p.ao.count, p.pos.count, "_AO per vertex");
     }
     assert.equal(tris, m.info.triangles, "triangle count in the extras");
     assert.ok(tris <= 32000, `${tris} triangles: within the budget`);

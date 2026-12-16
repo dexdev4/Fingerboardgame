@@ -85,7 +85,7 @@ Rules of thumb:
 
 ```python
 ch.add(name, field, lo, hi, step, colour, bones, mat="body", pattern="none", tris=1500,
-       sigma=0.03, bias=None, mirror=False, ao=1.0, inside=None)
+       sigma=0.03, bias=None, mirror=False, ao=1.0, inside=None, puv=None)
 ```
 
 - `colour`: a fixed sRGB colour (`hexcol("#5b4a6b")`), or `colour(pos, nrm) → (N, 3)` for
@@ -96,10 +96,32 @@ ch.add(name, field, lo, hi, step, colour, bones, mat="body", pattern="none", tri
   goes from one bone set to another by `t` per vertex (a coat's body into its sleeves, a robe's
   top on the spine into a skirt on the thighs). **List only bones the piece should follow**: a
   belly that lists the arm bones will bulge when the arms move.
-- `pattern`: `none plaid burlap pinstripe fur wool straw rope velvet hair` plus any new ones the
-  bible defines (see `PATTERN` in sculpt.py), or a function `(pos) → ids` to mix them on one
-  piece. Patterns are drawn by the game's shader over the vertex colour, so the vertex colour is
-  the base tone.
+- `pattern`: `none plaid burlap pinstripe fur wool straw rope velvet hair ticking patchwork
+  threadbare` (see `PATTERN` in sculpt.py). Patterns are drawn by the game's shader over the
+  vertex colour, so the vertex colour is the base tone (for ticking, the cream ground). Each
+  vertex carries the id and three parameter bytes `[id, a, b, c]`:
+  - `ticking` (Valley ticking: cream with unequal indigo stripes): a = wear (stripes fade in
+    blotches), b = repeat in mm (0 = the standard 64). Stripes run vertically, or down a limb
+    when you give `puv`.
+  - `patchwork`: a = density (share of 6–12 cm cells that are patches, 0–255), b = tint set
+    (`PATCH_TINTS` in `game/web/js/render/materials.js`: 0 the Wages Coat, 1 umber/peat, 2 cape
+    night/oxblood, 3 slate/soot), c = the base pattern between the patches (a PATTERN id, e.g. wool).
+  - `threadbare`: a = wear W (0–255: worn colour and cross-hatch past about 0.5, painted moth
+    holes in proportion), b = what shows through the holes (`UNDER`: 0 dark lining, 1 pale
+    fur, 2 oxblood lining, 3 straw), c = the base pattern underneath. Grime is added over the
+    lowest 0.25 m and in occluded creases.
+
+  `pattern=pat("ticking", a, b, c)` gives every vertex the same bytes; a function `(pos)` or
+  `(pos, nrm)` returning ids `(N,)` or bytes `(N, 4)` mixes them on one piece and paints the
+  parameters (wear rising toward a hem, patches only on the outside faces). See `tunic_pattern`
+  in dummy.py.
+- `puv`: optional surface coordinates in metres, `(pos, nrm) → (N, 2)` (or `(pos, nrm, side)`,
+  side −1 for a mirrored copy). Without it patterns are projected along the dominant normal axis,
+  which cuts patches and stripes where that axis changes: give `puv` for patchwork on a coat or
+  robe and for stripes round a limb. `wrapped_u(pos, a, b)` measures round the axis a→b from the
+  front, mirrored (no seam, symmetric: stripes down a leg). `wrapped_u(pos, a, b, mirror=False,
+  seam=0)` goes one way round with a seam at `seam` degrees from the front (put it where the cloth
+  is open or hidden); the bake splits the vertices along the seam.
 - `mat`: `body` (matte), `gloss` (eyes, wet nose, polished leather), `metal`, `glow` (unlit and
   bright: ember eyes, flames; use `ao=0`).
 - `tris`: triangle target per side after decimation. `mirror=True` sculpts the left and adds the
@@ -111,7 +133,8 @@ Thin spiky things (straw, claws, fangs, stitches, whiskers, fur tufts) are far c
 meshes: `ch.add_mesh(name, join_meshes([tube_mesh(points, radii, seg=5), ...]), colour, bones, ...)`.
 A straw is 3 points and about 20 triangles.
 
-Ambient occlusion is baked from all sculpted pieces together (creases, under hats and collars,
+Ambient occlusion is baked (into its own vertex attribute, applied by the shader after the
+pattern) from all sculpted pieces together (creases, under hats and collars,
 inside sleeves), so overlapping pieces shade each other. Let pieces overlap by a few millimetres
 rather than leaving gaps.
 
