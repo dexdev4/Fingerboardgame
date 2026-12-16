@@ -7,6 +7,7 @@
 //   glints   every soft light in one instanced draw: halos, light pools, fireflies, eyes
 //   fog      drifting ground mist on upright cards
 //   flats    the paper-cut backdrop: flat colour fading into mist at its foot
+//   bats     a few dark specks that flutter round the moon
 //   sky      gradient, moon, halo and thin clouds on a cube at infinity; stars as points
 //
 // The unlit ones write display colours directly (no tone mapping), like three's own fog, so
@@ -91,7 +92,10 @@ export function litMaterial(time) {
   return m;
 }
 
-/** The field: a pale trodden lane with wheel ruts along z = 0, ploughed rows either side. */
+/**
+ * The field: a pale trodden lane with wheel ruts along z = 0, ploughed rows behind it (broken
+ * up by clods so they read as earth, not water), and a rough unploughed verge in front of it.
+ */
 export function groundMaterial() {
   const G = PALETTE.ground;
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -99,6 +103,7 @@ export function groundMaterial() {
     uLane: { value: col(G.lane) },
     uField: { value: col(G.field) },
     uFurrow: { value: col(G.furrow) },
+    uVerge: { value: col(G.verge) },
     uMistOut: { value: displayCol(PALETTE.fog) },
     uMistAmount: { value: MIST.ground },
   };
@@ -114,19 +119,29 @@ export function groundMaterial() {
         uniform vec3 uLane;
         uniform vec3 uField;
         uniform vec3 uFurrow;
+        uniform vec3 uVerge;
+        // Detail that fades to its average once it is finer than a pixel, so it never shimmers.
+        float fine(float v, vec2 P, float scale) { return mix(v, 0.5, smoothstep(0.35, 1.0, max(fwidth(P.x), fwidth(P.y)) * scale)); }
         vec3 groundColour(vec3 P) {
           float n = vnoise(P.xz * 0.45);
           float n2 = vnoise(P.xz * 2.3 + 11.0);
+          float clod = fine(vnoise(P.xz * vec2(9.0, 13.0) + 3.0), P.xz, 13.0);
+          float grit = fine(vnoise(P.xz * 31.0 + 7.0), P.xz, 31.0);
           float zc = P.z + 0.14 * sin(P.x * 0.45) + 0.06 * sin(P.x * 1.3 + 1.0);
           float fray = 0.3 * (n2 - 0.5);
           float lane = 1.0 - smoothstep(0.9 + fray, 1.4 + fray, abs(zc));
-          // Rows: fade to their average once they are finer than a pixel, so they never shimmer.
+          // Rows: the crests wander and break into clods.
           float u = (P.z + ${FURROW.skew} * P.x + ${FURROW.wave} * sin(${FURROW.rate} * P.x + 0.5)) / ${FURROW.spacing};
-          float ridge = 0.5 + 0.5 * cos(6.28318 * u);
-          ridge = mix(ridge, 0.5, smoothstep(0.18, 0.5, fwidth(u)));
-          vec3 field = mix(uFurrow, uField, ridge) * (0.8 + 0.4 * n);
+          float ridge = 0.5 + 0.5 * cos(6.28318 * (u + 0.16 * (n2 - 0.5)));
+          ridge = ridge * (0.55 + 0.6 * clod);
+          ridge = mix(ridge, 0.45, smoothstep(0.18, 0.5, fwidth(u)));
+          vec3 field = mix(uFurrow, uField, ridge) * (0.8 + 0.4 * n) * (0.9 + 0.2 * grit);
+          // In front of the lane: unploughed verge, dark tussocky earth.
+          float verge = smoothstep(1.55, 2.4, zc + 0.6 * fray);
+          vec3 rough = uVerge * (0.7 + 0.6 * n) * (0.75 + 0.5 * clod) * (0.9 + 0.2 * grit);
+          field = mix(field, rough, verge);
           float rut = (1.0 - smoothstep(0.04, 0.12, abs(abs(zc) - 0.46))) * (0.5 + 0.5 * n2);
-          vec3 path = uLane * (0.84 + 0.3 * n) * (0.94 + 0.12 * n2) * (1.0 - 0.22 * rut);
+          vec3 path = uLane * (0.84 + 0.3 * n) * (0.94 + 0.12 * n2) * (0.93 + 0.14 * grit) * (1.0 - 0.22 * rut);
           return mix(field, path, lane);
         }`,
       )
@@ -160,13 +175,13 @@ export function glowMaterial(time) {
 }
 
 /** What a glint instance does (iAnim.w). */
-export const GLINT = { halo: 0, pool: 1, firefly: 2, eyes: 3 };
+export const GLINT = { halo: 0, pool: 1, firefly: 2, eyes: 3, ember: 4 };
 
 /**
  * Soft additive lights, all in one instanced draw. Per instance: iPos, iColor (display values),
  * iSize (half width, half height in metres), iAnim (phase, flicker 0..1, wander radius, kind)
  * and iSway (as aSway). Halos face the camera, pools lie on the ground, fireflies wander and
- * blink, eyes are steady and shut now and then.
+ * blink, eyes are steady and shut now and then, embers rise (wander = how high) and go out.
  */
 export function glintMaterial(time) {
   return new THREE.ShaderMaterial({
@@ -193,9 +208,14 @@ export function glintMaterial(time) {
                               0.45 * sin(t * 1.7 + ph * 4.7) + 0.2 * sin(t * 4.3 + ph),
                               0.6 * cos(t * 1.1 + ph * 3.3));
           b *= smoothstep(-0.3, 0.7, sin(uTime * (0.7 + 0.6 * fract(ph * 3.7)) + ph * 9.0));
-        } else if (kind > 2.5) {
+        } else if (kind > 2.5 && kind < 3.5) {
           float c = fract(uTime * 0.19 + ph);
           b *= smoothstep(0.0, 0.012, abs(c - 0.5) - 0.012);
+        } else if (kind > 3.5) {
+          // An ember: rises iAnim.z metres on its own clock, wavering, and goes out.
+          float life = fract(uTime * (0.22 + 0.1 * fract(ph * 5.3)) + ph);
+          p += vec3((0.1 * sin(uTime * 1.9 + ph * 9.0) + 0.18 * sin(ph * 13.0)) * life, life * iAnim.z, 0.04 * cos(uTime * 1.3 + ph * 7.0));
+          b *= smoothstep(0.0, 0.06, life) * (1.0 - smoothstep(0.35, 1.0, life)) * (0.75 + 0.25 * sin(uTime * 17.0 + ph * 30.0));
         }
         vec4 mv;
         if (kind > 0.5 && kind < 1.5) {
@@ -220,8 +240,9 @@ export function glintMaterial(time) {
 }
 
 /**
- * Ground mist on upright cards (attributes: aUv 0..1 across the card, aColor, aCard = opacity,
- * drift in noise cells per second, seed, noise cells per metre).
+ * Ground mist on upright cards (attributes: aUv 0..1 across the card, aColor = colour and the
+ * share of the card's height over which its foot fades in, aCard = opacity, drift in noise
+ * cells per second, seed, noise cells per metre).
  */
 export function fogMaterial(time) {
   return new THREE.ShaderMaterial({
@@ -230,10 +251,10 @@ export function fogMaterial(time) {
     depthWrite: false,
     vertexShader: /* glsl */ `
       attribute vec2 aUv;
-      attribute vec3 aColor;
+      attribute vec4 aColor;
       attribute vec4 aCard;
       varying vec2 vUv;
-      varying vec3 vColor;
+      varying vec4 vColor;
       varying vec4 vCard;
       varying float vX;
       void main() {
@@ -246,7 +267,7 @@ export function fogMaterial(time) {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       varying vec2 vUv;
-      varying vec3 vColor;
+      varying vec4 vColor;
       varying vec4 vCard;
       varying float vX;
       ${NOISE_GLSL}
@@ -255,11 +276,44 @@ export function fogMaterial(time) {
         float n = 0.62 * vnoise(vec2(x + uTime * vCard.y + vCard.z, vUv.y * 1.6 + vCard.z * 3.1))
                 + 0.38 * vnoise(vec2(x * 2.7 - uTime * vCard.y * 1.7, vUv.y * 4.0 + vCard.z + uTime * 0.03));
         float top = 1.0 - smoothstep(0.15 + 0.6 * n, 1.0, vUv.y);
-        float foot = smoothstep(0.0, 0.1, vUv.y);
+        float foot = smoothstep(0.0, vColor.w, vUv.y);
         float ends = smoothstep(0.0, 0.06, vUv.x) * (1.0 - smoothstep(0.94, 1.0, vUv.x));
-        gl_FragColor = vec4(vColor, vCard.x * top * foot * ends * (0.4 + 0.6 * n));
+        gl_FragColor = vec4(vColor.rgb, vCard.x * top * foot * ends * (0.4 + 0.6 * n));
         #include <colorspace_fragment>
       }`,
+  });
+}
+
+/**
+ * Bats: flat silhouettes that face the camera and loop round `uCentre` (attributes: aFlap =
+ * how much of the wingbeat a vertex takes, 0 on the body; aBat = phase, speed in radians per
+ * second, loop radius in metres, half wingspan in metres). They flutter, glide now and then,
+ * and are drawn in one colour (display values) like the paper-cut layers.
+ */
+export function batMaterial(time, colour) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: time, uCentre: { value: new THREE.Vector3() }, uColor: { value: colour } },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uCentre;
+      attribute float aFlap;
+      attribute vec4 aBat;
+      void main() {
+        float ph = aBat.x * 6.2832, th = uTime * aBat.y + ph;
+        vec3 c = uCentre + vec3(aBat.z * sin(th), 2.4 * sin(2.0 * th + ph) + 0.4 * sin(uTime * 1.3 + ph * 3.0), 3.0 * cos(th));
+        float beat = sin(uTime * (10.0 + 4.0 * fract(aBat.x * 7.31)) + ph * 9.0);
+        float glide = smoothstep(-0.2, 0.4, sin(uTime * 0.6 + ph * 2.3));
+        float a = (0.15 + 0.75 * glide) * beat * (0.55 + 0.45 * aFlap);
+        vec2 p = position.xy;
+        if (aFlap > 0.0) p = vec2(p.x * cos(a), p.y + abs(p.x) * sin(a));
+        vec4 mv = viewMatrix * vec4(c, 1.0);
+        mv.xy += p * aBat.w;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      void main() { gl_FragColor = vec4(uColor, 1.0); }`,
   });
 }
 
@@ -353,28 +407,30 @@ export function skyMaterial(time, moonDir, moonRadius) {
         c = mix(c, uUpper, smoothstep(0.13, 0.32, h));
         c = mix(c, uZenith, smoothstep(0.3, 0.8, h));
 
-        // The moon: a mottled bone-white disc, darker at its rim, in a wide pale halo.
+        // The moon: a mottled bone-white disc, darker at its rim, in a pale halo. Its seas are
+        // value noise on turned axes (so they never line up into a cross), soft-edged and few.
         float ang = acos(clamp(dot(d, uMoonDir), -1.0, 1.0));
         vec2 m = vec2(dot(d, uMoonRight), dot(d, uMoonUp)) / sin(uMoonR);
         float aa = fwidth(ang) * 1.2;
         float disc = 1.0 - smoothstep(uMoonR - aa, uMoonR + aa, ang);
         float out_ = max(ang - uMoonR, 0.0);
-        float halo = 0.5 * exp(-out_ * 14.0) + 0.26 * exp(-out_ * 3.4);
+        float halo = 0.42 * exp(-out_ * 16.0) + 0.16 * exp(-out_ * 4.0);
         c += mix(uHalo, uHaloTint, smoothstep(0.0, 0.5, out_)) * halo * smoothstep(-0.02, 0.06, d.y);
         float limb = sqrt(max(0.0, 1.0 - dot(m, m)));
-        float seas = fbm(m * 2.1 + vec2(3.7, 1.9));
-        float pits = vnoise(m * 7.0 + 20.0);
-        vec3 face = mix(uMoonShade, uMoon, smoothstep(0.36, 0.6, seas) * (0.9 + 0.1 * pits));
-        c = mix(c, face * (0.84 + 0.16 * limb), disc);
+        vec2 mr = mat2(0.82, -0.57, 0.57, 0.82) * m;
+        float seas = fbm(mr * 1.45 + vec2(5.3, -2.7)) + 0.22 * (vnoise(mr * 3.3 + 9.1) - 0.5);
+        float pits = vnoise(mr * 8.0 + 20.0);
+        vec3 face = mix(uMoonShade, uMoon, smoothstep(0.34, 0.52, seas) * (0.9 + 0.1 * pits));
+        c = mix(c, face * (0.8 + 0.2 * limb), disc);
 
         // Thin clouds: long streaks that drift across, dark where they cross the moon's face,
         // silver-edged near it.
         vec2 q = vec2(atan(d.x, -d.z) * 3.4 + uTime * 0.006, d.y * 30.0);
         float n = fbm(q + vec2(0.0, 0.8 * vnoise(q * 0.4 + 3.0)));
         float band = smoothstep(0.015, 0.07, d.y) * (1.0 - smoothstep(0.2, 0.42, d.y));
-        float cloud = smoothstep(0.5, 0.74, n) * band;
+        float cloud = smoothstep(0.55, 0.78, n) * band;
         vec3 cc = mix(uCloud, uCloudLit, exp(-out_ * 5.0) * (1.0 - 0.75 * disc));
-        c = mix(c, cc, cloud * (0.55 + 0.2 * disc));
+        c = mix(c, cc, cloud * (0.5 + 0.25 * disc));
 
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>

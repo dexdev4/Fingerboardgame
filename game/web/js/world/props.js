@@ -6,7 +6,7 @@
 //   c.lit      Batch   lit solids (cast shadows)
 //   c.glow     Batch   unlit glowing solids (candle-lit cut-outs, lantern panes)
 //   c.strands  Strands straw, weeds, rags (lit, no shadows)
-//   c.glints   []      soft lights: { kind, x, y, z, w, h, color, phase, flicker, wander, sway }
+//   c.glints   []      soft lights: { kind, x, y, z, w, h, color, phase, flicker, wander, sway } (kinds: GLINT)
 //   c.sources  []      where real light comes from: { x, y, z, sway, phase, candle, power }
 //   c.clear    []      { x, z, r } circles where no stubble grows
 //
@@ -25,7 +25,7 @@ const C = {
   iron: hex(P.iron), stone: hex(P.ground.stone), moss: hex(P.ground.moss), earth: hex(P.ground.furrow),
   straw: hex(P.ground.straw), stubble: hex(P.ground.stubble), weed: hex(P.ground.weed), cloth: hex(P.cloth),
   crow: hex(P.crow), crowEye: hex(P.crowEye),
-  pumpkin: hex(P.pumpkin.skin), pumpkinDeep: hex(P.pumpkin.deep), pumpkinPale: hex(P.pumpkin.pale), pumpkinGhost: hex(P.pumpkin.ghost), stem: hex(P.pumpkin.stem),
+  pumpkin: hex(P.pumpkin.skin), pumpkinDeep: hex(P.pumpkin.deep), pumpkinRust: hex(P.pumpkin.rust), pumpkinPale: hex(P.pumpkin.pale), pumpkinGhost: hex(P.pumpkin.ghost), stem: hex(P.pumpkin.stem),
   candle: hex(P.glow.candle), hot: hex(P.glow.hot), ember: hex(P.glow.ember),
 };
 const TAU = Math.PI * 2;
@@ -305,6 +305,8 @@ function pumpkin(c, rand, x, z, r, { face = null, yaw = rand.range(-0.5, 0.5), c
   // The glow lies along the pumpkin's own facing; it lights the ground in front of the face.
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
   glint(c, GLINT.halo, x + fx * r * 0.9, cy, z + fz * r * 0.9, r * 2.4, P.glow.ember, { strength: 0.34, flicker: 0.3, phase });
+  // A few embers escape through the lid and float up.
+  for (let i = 0; i < 3; i++) glint(c, GLINT.ember, x + rand.range(-0.3, 0.3) * r, cy + r * 0.7, z + rand.range(-0.2, 0.2) * r, 0.016 + 0.01 * r, P.glow.ember, { strength: 1.1, phase: rand(), wander: rand.range(0.7, 1.3) });
   if (light) {
     glint(c, GLINT.pool, x + fx * r * 2.2, y + 0.03, z + fz * r * 2.2, r * 4.0, P.glow.ember, { strength: 0.12, flicker: 0.3, phase, height: r * 3.0 });
     c.sources.push({ x: x + fx * r * 0.6, y: cy + r * 0.2, z: z + fz * r * 0.6, sway: 0, phase, candle: 0.32, power });
@@ -313,9 +315,11 @@ function pumpkin(c, rand, x, z, r, { face = null, yaw = rand.range(-0.5, 0.5), c
 
 // ---------------------------------------------------------------- stones, graves, the gate
 
+/** A fieldstone half sunk at (x, z): lumpy, flattened, darker where it meets the earth. */
 function stone(c, rand, x, z, r, color = C.stone) {
   const y = heightAt(x, z);
-  c.lit.add(roughen(new THREE.IcosahedronGeometry(1, 0), 0.22, rand.int(1, 99)), place(x, y + r * 0.2, z, rand.range(0, TAU), 0, 0, [r * rand.range(0.9, 1.4), r * rand.range(0.5, 0.8), r]), color, { tint: footTint(y, y + r, C.earth, 0.6) });
+  const g = roughen(new THREE.IcosahedronGeometry(1, r > 0.1 ? 1 : 0), r > 0.1 ? 0.14 : 0.22, rand.int(1, 99));
+  c.lit.add(g, place(x, y + r * 0.12, z, rand.range(0, TAU), 0, 0, [r * rand.range(0.9, 1.4), r * rand.range(0.45, 0.7), r]), color, { tint: footTint(y, y + r * 0.8, C.earth, 0.6) });
 }
 
 const arc = (cx, cy, r, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => [cx + r * Math.cos(lerp(a0, a1, i / n)), cy + r * Math.sin(lerp(a0, a1, i / n))]);
@@ -469,10 +473,37 @@ function bale(c, rand, x, z, { round = true, yaw = 0.5, y = heightAt(x, z), roll
     c.clear.push({ x, z, r: 0.85 });
     return;
   }
+  // A block bale: a lumpy box whose sides are streaked along the stalks and whose cut ends are
+  // darker, two twines round it, and loose straw sticking out everywhere.
   const m = place(x, y, z, yaw, 0, roll);
-  c.lit.add(plank(1.05, 0.46, 0.52, { rough: 0.03, seed: Math.round(x * 7) }), m, C.straw, { tint: footTint(y, y + 0.4, C.earth, 0.45) });
-  for (const lx of [-0.3, 0.3]) c.lit.add(new THREE.BoxGeometry(0.025, 0.5, 0.56), at(m, lx, 0.235, 0), C.woodDark);
-  for (let i = 0; i < 8; i++) c.strands.blade(x + rand.range(-0.5, 0.5), y + 0.44, z + 0.24, rand.range(-0.08, 0.08), rand.range(0.03, 0.1), 0, 0.02, C.stubble, C.straw, 0.006);
+  const W = 1.05, H = 0.46, D = 0.52;
+  const g = new THREE.BoxGeometry(W, H, D, 6, 3, 3).translate(0, H / 2, 0);
+  // Each flake (a slice across the bale) its own shade, the gaps between them darker.
+  const flakes = Array.from({ length: 7 }, () => rand.range(0.72, 1));
+  const pos = g.attributes.position, nrm = g.attributes.normal, colour = new Float32Array(pos.count * 3), col = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), pz = pos.getZ(i);
+    const end = Math.abs(nrm.getX(i)) > 0.5;
+    const k = Math.round((px / W + 0.5) * 6), gap = Math.abs(nrm.getX(i)) < 0.5 && k > 0 && k < 6 ? 0.8 : 1;
+    col.copy(C.straw).lerp(C.stubble, 0.45 + 0.25 * Math.sin(px * 13 + pz * 7) ** 2).multiplyScalar(0.85 * flakes[k] * gap * (end ? 0.6 : 1));
+    colour[i * 3] = col.r, colour[i * 3 + 1] = col.g, colour[i * 3 + 2] = col.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+  // Bulging a little between the twines, the flakes knocked out of line.
+  warp(g, (v) => {
+    const bulge = 1 + 0.06 * Math.sin(Math.PI * Math.min(1, Math.max(0, v.y / H)));
+    v.z *= bulge;
+    v.y += 0.012 * Math.sin(v.x * 23 + 1);
+  });
+  c.lit.add(roughen(g, 0.026, rand.int(1, 99)), m, null, { tint: footTint(y, y + 0.35, C.earth, 0.5) });
+  for (const lx of [-0.3, 0.3]) c.lit.add(new THREE.BoxGeometry(0.02, H + 0.04, D + 0.04), at(m, lx, H / 2, 0), C.rope.clone().multiplyScalar(0.55));
+  const world = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(m);
+  for (let i = 0; i < 26; i++) {
+    // Stalk ends poking out of the top edge, the front and the cut ends.
+    const side = i % 3, p = side === 0 ? world(rand.range(-0.5, 0.5), H - 0.02, rand.range(-0.2, 0.26)) : side === 1 ? world(rand.range(-0.5, 0.5), rand.range(0.05, H - 0.05), D / 2) : world(rand.sign() * W / 2, rand.range(0.05, H - 0.05), rand.range(-0.22, 0.22));
+    const tx = rand.range(-0.1, 0.1), ty = side === 0 ? rand.range(0.03, 0.12) : rand.range(-0.08, 0.06);
+    c.strands.blade(p.x, p.y, p.z + 0.01, tx, ty, 0, 0.018, C.stubble, C.straw, 0.006);
+  }
   c.clear.push({ x, z, r: 0.7 });
 }
 
@@ -565,11 +596,11 @@ export function buildProps(c) {
   // In front of the lane, framing the line-up: a carved pumpkin and weeds on the left, a
   // lantern post on the right. They light the cast from both sides.
   pumpkin(c, rand, -2.25, 1.95, 0.32, { face: 0, yaw: 0.5, power: 1.1 });
-  pumpkin(c, rand, -2.95, 2.45, 0.19, { color: C.pumpkinDeep });
+  pumpkin(c, rand, -2.95, 2.45, 0.19, { color: C.pumpkinRust });
   weeds(c, rand, -3.2, 2.9, { n: 8, h: 0.95 });
   lanternPost(c, rand, 2.6, 1.95, -1, { h: 2.05, color: C.iron, power: 1.15 });
   weeds(c, rand, 3.0, 2.8, { n: 6, h: 0.75 });
-  stone(c, rand, 2.2, 2.7, 0.18, C.earth);
+  stone(c, rand, 2.2, 2.7, 0.16, C.stone.clone().lerp(C.earth, 0.6));
 
   // Along the back edge of the lane, left to right.
   lanternPost(c, rand, -8.7, -1.95, 1);
@@ -584,7 +615,7 @@ export function buildProps(c) {
   lanternPost(c, rand, 11.0, -1.95, -1);
   for (let i = 0; i < 26; i++) {
     const x = rand.range(-20, 20), back = rand() < 0.6;
-    stone(c, rand, x, back ? rand.range(-2.6, -1.75) : rand.range(1.75, 2.6), rand.range(0.05, 0.13), back ? C.stone : C.earth);
+    stone(c, rand, x, back ? rand.range(-2.6, -1.75) : rand.range(1.75, 2.6), rand.range(0.05, 0.12), back ? C.stone : C.stone.clone().lerp(C.earth, 0.65));
   }
 
   // The harvest, right of the tree: bales, the cart, a fence with crows' company gone.
@@ -613,6 +644,10 @@ export function buildProps(c) {
   obelisk(c, rand, -13.8, -9.4, 1.9);
   crow(c, -11.02, heightAt(-11, -3.7) + 0.83, -3.7, 0.2);
   deadTree(c, rng(57), -9.6, -9.6, 4.4, { lean: 0.18, girth: 0.2 });
+  // Somebody is watching from the dark: two pairs of eyes in the hedge at the back of the field.
+  for (const [x, y, z, size, phase] of [[-6.6, heightAt(-6.6, -14.6) + 0.32, -14.85, 0.09, 0.62], [12.4, heightAt(12.4, -14.6) + 0.28, -14.85, 0.08, 0.13]]) {
+    for (const s of [-1, 1]) glint(c, GLINT.eyes, x + s * size * 1.6, y, z, size, P.glow.eyes, { strength: 0.75, phase });
+  }
   deadTree(c, rng(23), -23.5, -7.4, 5.5, { lean: 0.1, girth: 0.26 });
 
   // The near edge: dark shapes that slide past the camera and close the ends of the strip.
@@ -620,10 +655,10 @@ export function buildProps(c) {
   headstone(c, rand, -9.8, 2.7, "broken", 0.5, 0.42, { color: C.earth });
   deadTree(c, rng(7), 18.6, 3.2, 6.5, { lean: -0.2, girth: 0.3, color: C.iron, depth: 3 });
   deadTree(c, rng(12), -20.5, 3.6, 5.5, { lean: 0.22, girth: 0.26, color: C.iron, depth: 3 });
-  fence(c, rand, 4.6, 3.0, 6.4, 3.15, { height: 0.5, gone: 0.5, color: C.woodDark });
-  fence(c, rand, -14.2, 3.3, -12.2, 3.1, { height: 0.5, gone: 0.5, color: C.woodDark });
-  pumpkin(c, rand, 9.2, 2.5, 0.26, { color: C.pumpkinDeep });
-  pumpkin(c, rand, -7.1, 2.9, 0.22, { color: C.pumpkinDeep });
+  fence(c, rand, 4.6, 3.3, 6.4, 3.45, { height: 0.36, gone: 0.5, color: C.woodDark });
+  fence(c, rand, -14.6, 3.6, -12.6, 3.4, { height: 0.36, gone: 0.5, color: C.woodDark });
+  pumpkin(c, rand, 9.2, 2.5, 0.26, { color: C.pumpkinRust });
+  pumpkin(c, rand, -7.1, 2.9, 0.22, { color: C.pumpkinRust });
   for (const x of [-18.4, -12.6, -6.3, 5.6, 8.6, 12.7, 15.9, 21]) weeds(c, rand, x + rand.range(-0.4, 0.4), rand.range(2.7, 3.6), { n: rand.int(5, 9), h: rand.range(0.6, 1.0) });
   // Paler weeds and tufts out in the field.
   for (const [x, z] of [[-4.6, -5.6], [0.8, -6.3], [3.0, -8.2], [-1.9, -4.4], [6.4, -5.9], [13.0, -8.6], [-7.6, -4.6], [-12.4, -3.4], [17.6, -3.2]]) weeds(c, rand, x, z, { n: 6, h: 0.7, color: C.stubble.clone().multiplyScalar(0.55), tip: C.straw });

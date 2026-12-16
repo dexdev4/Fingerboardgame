@@ -43,6 +43,13 @@ export function makeSpring(cfg, off, dir, len) {
 }
 
 const _j = [0, 0, 0], _d = [0, 0, 0], _t = [0, 0, 0], _o = [0, 0, 0];
+function clampSpeed(v, max) {
+  const sp = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (sp > max) {
+    const r = max / sp;
+    v[0] *= r; v[1] *= r; v[2] *= r;
+  }
+}
 /**
  * Advance a spring by dt given its parent's world position, rotation and scale, and leave the
  * bone's local rotation in `s.rot` (and its world rotation in `s.world`, for a chain's next
@@ -55,7 +62,8 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
   vset(_j, parentPos[0] + _o[0] * scale, parentPos[1] + _o[1] * scale, parentPos[2] + _o[2] * scale);
   qrot(_d, parentRot, s.dir);
   vset(_t, _j[0] + _d[0] * len, _j[1] + _d[1] * len, _j[2] + _d[2] * len);
-  const jump = Math.hypot(_t[0] - s.target[0], _t[1] - s.target[1], _t[2] - s.target[2]);
+  const jx = _t[0] - s.target[0], jy = _t[1] - s.target[1], jz = _t[2] - s.target[2];
+  const jump = Math.sqrt(jx * jx + jy * jy + jz * jz); // (Math.hypot allocates its arguments)
   if (!s.live || !(dt > 0) || jump > Math.max(2, 12 * len)) {
     // First frame, a stopped clock or a teleport: start at rest.
     if (!s.live || jump > Math.max(2, 12 * len)) {
@@ -68,8 +76,13 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
     const n = Math.max(1, Math.ceil(sim / SPRING_STEP)), h = sim / n;
     // drag and gravity are given as angles (see profiles.js), so they scale with the bone.
     const w = c.stiffness, k = w * w, damp = 2 * c.damping * w, drag = c.drag * len * k, g = c.gravity * len * k;
-    // The target's speed, for damping against the body rather than against the world.
-    const tvx = (_t[0] - s.target[0]) / dt, tvy = (_t[1] - s.target[1]) / dt, tvz = (_t[2] - s.target[2]) / dt;
+    // The target's speed, for damping against the body rather than against the world (capped:
+    // a character turning round in one frame must not fling its tail at the speed of sound).
+    let tvx = (_t[0] - s.target[0]) / dt, tvy = (_t[1] - s.target[1]) / dt, tvz = (_t[2] - s.target[2]) / dt;
+    const maxV = SPRING_MAX_SPEED * scale, tv = Math.sqrt(tvx * tvx + tvy * tvy + tvz * tvz);
+    if (tv > maxV) {
+      tvx *= maxV / tv; tvy *= maxV / tv; tvz *= maxV / tv;
+    }
     const cosLimit = Math.cos(c.limit * DEG), sinLimit = Math.sin(c.limit * DEG);
     for (let i = 1; i <= n; i++) {
       // The target and the joint arrive gradually over the sub-steps.
@@ -81,11 +94,7 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
       v[0] += (-k * (px - tx) - damp * (v[0] - tvx) - drag * v[0]) * h;
       v[1] += (-k * (py - ty) - damp * (v[1] - tvy) - drag * v[1] - g) * h;
       v[2] += (-k * (pz - tz) - damp * (v[2] - tvz) - drag * v[2]) * h;
-      const sp = vlen(v);
-      if (sp > SPRING_MAX_SPEED * scale) {
-        const r = (SPRING_MAX_SPEED * scale) / sp;
-        v[0] *= r; v[1] *= r; v[2] *= r;
-      }
+      clampSpeed(v, maxV);
       // Onto the bone's length, inside its cone.
       let dx = px + v[0] * h - jx, dy = py + v[1] * h - jy, dz = pz + v[2] * h - jz;
       let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -108,6 +117,7 @@ export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
       p[0] = jx + dx * len; p[1] = jy + dy * len; p[2] = jz + dz * len;
       // What the constraint took away is gone from the speed too (no energy is stored up).
       v[0] = (p[0] - px) / h; v[1] = (p[1] - py) / h; v[2] = (p[2] - pz) / h;
+      clampSpeed(v, maxV);
     }
   }
   vcopy(s.target, _t);

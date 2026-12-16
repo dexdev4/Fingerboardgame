@@ -261,7 +261,7 @@ export function buildFlats() {
   const hedge = (x) => heightAt(x, GROUND.minZ) + 0.42 + 0.16 * (Math.sin(x * 0.9) + Math.sin(x * 2.3 + 1)) + 0.3 * smooth((Math.abs(x) - 12) / 10);
   f.layer(z0, colours[0], [0.9, 3.4, 0.7]);
   f.ridge(-72, 72, 0.8, hedge);
-  for (const [x, h, lean] of [[-38, 8.5, 0.1], [-31.5, 6.5, -0.15], [-26, 9, 0.05], [-19.5, 5.5, 0.2], [-15, 7.2, -0.1], [15.5, 6, 0.14], [19, 8.2, -0.08], [25.5, 6.2, 0.18], [30, 9, -0.12], [37, 7, 0.06], [46, 8, -0.1], [-47, 7.5, 0.1]]) bareTree(f, rand, x, hedge(x), h, lean, 5);
+  for (const [x, h, lean] of [[-38, 8.5, 0.1], [-31.5, 6.5, -0.15], [-26, 9, 0.05], [-19.5, 5.5, 0.2], [-15, 7.2, -0.1], [26, 6.6, 0.18], [33.5, 7.4, 0.06], [40, 9, -0.12], [46, 8, -0.1], [-47, 7.5, 0.1]]) bareTree(f, rand, x, hedge(x), h, lean, 5);
   for (let x = -11; x < 13; x += rand.range(1.1, 1.9)) {
     if (rand() < 0.25) continue;
     const hh = rand.range(0.45, 0.8), l = rand.range(-0.12, 0.12);
@@ -273,7 +273,7 @@ export function buildFlats() {
   f.fan([[sp + 0.1, hedge(sp) + 2.15], [sp + 0.08, hedge(sp) + 1.92], [sp - 0.8, hedge(sp) + 2.05], [sp - 1.05, hedge(sp) + 2.24], [sp - 0.78, hedge(sp) + 2.36]]);
 
   // Layer 1: the windmill on the right, the churchyard hill on the left, bare ground between.
-  const z1 = -25, d1 = 9 - z1, millX = 24;
+  const z1 = -25, d1 = 9 - z1, millX = 20.5;
   const rise1 = (x) => eyeY + d1 * Math.tan((1.5 + 0.5 * Math.sin(x * 0.09 + 1) + 0.2 * Math.sin(x * 0.31)) * DEG) + 2.0 * bump((x + 30) / 9) + 0.7 * bump((x - millX) / 6);
   const mist1 = [1.6, 6.5, 0.82];
   f.layer(z1, colours[1], mist1);
@@ -286,7 +286,7 @@ export function buildFlats() {
   f.strip([[millX - 1.6, my + 0.2], [millX - 1.2 + ml * 1.5, my + 1.5]], 0.07); // its props
   f.strip([[millX + 1.9, my + 0.2], [millX + 1.3 + ml * 1.5, my + 1.5]], 0.07);
   for (const [x, w, h, o] of [[36, 3.8, 2.9, { lean: -0.12, windows: 1 }], [42.5, 4.4, 3.3, { lean: 0.12, windows: 2, tall: true }], [49.5, 3.6, 2.8, { lean: 0.08, windows: 1 }], [57, 4.2, 3.2, { lean: -0.1, windows: 1 }], [-52, 4.2, 3.0, { lean: 0.1, windows: 1 }], [-60, 4.6, 3.4, { lean: -0.12, windows: 1 }]]) house(f, rand, x, rise1(x) - 0.2, w, h, { ...o, roof: rand.range(0.6, 0.85) });
-  for (const [x, h] of [[-44, 6.5], [-37, 5.2], [-22, 4.6], [-15.5, 3.4], [-9, 2.4], [10.5, 2.6], [30.5, 4.6], [64, 6], [69, 5]]) bareTree(f, rand, x, rise1(x), h, rand.range(-0.2, 0.2), 4);
+  for (const [x, h] of [[-44, 6.5], [-37, 5.2], [-22, 4.6], [-15.5, 3.4], [-9, 2.4], [10.5, 2.6], [28.5, 4.6], [64, 6], [69, 5]]) bareTree(f, rand, x, rise1(x), h, rand.range(-0.2, 0.2), 4);
   farScarecrow(f, 15.4, rise1(15.4));
   // Graves and railings on the hill, small and askew.
   for (let x = -36.5; x < -23.5; x += rand.range(0.9, 1.7)) {

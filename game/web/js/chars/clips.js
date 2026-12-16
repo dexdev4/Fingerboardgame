@@ -440,7 +440,7 @@ function compileGait(rig, P, w) {
     speed: stride / period,
     halfW: w.stance * rig.hipX,
     lift: w.lift * L,
-    liftPow: Math.log(0.5) / Math.log(clamp(w.liftPeak, 0.15, 0.85)),
+    liftPeak: clamp(w.liftPeak, 0.15, 0.85),
     circ: w.circ * L,
     flight: duty < 0.5 ? (w.flight || 0) * L : 0,
     // How soon after leaving the ground a foot stops holding the hips down (part of the swing).
@@ -451,6 +451,18 @@ function compileGait(rig, P, w) {
     dip: 0,
   };
 }
+
+/**
+ * Height of a swinging foot over its swing (u = 0 leaving .. 1 landing; 0..1, highest at
+ * `peak`). It leaves and lands with some speed, not tangentially, so the toes pop off the floor
+ * and the heel drops onto it instead of skimming along the ground.
+ */
+function swingArc(u, peak) {
+  return u < peak ? hermite(0, 1, 1.3, 0, u / peak) : hermite(1, 0, 0, -1.7, (u - peak) / (1 - peak));
+}
+
+/** The body's bob, twice per cycle: −1 at the phase `down` after each contact, +1 between (th in radians). */
+const gaitBounce = (th, down) => -Math.cos(2 * th - 2 * TAU * down);
 
 /** Fill the puppet state with a gait at phase p (0 = the left foot touches down). */
 function gaitState(rig, P, G, p, st) {
@@ -472,9 +484,9 @@ function gaitState(rig, P, G, p, st) {
       // In the air: leaves and arrives moving with the ground (no scuff), arcs in between.
       const u = (ph - duty) / swing;
       f.z = hermite(-stride * duty * 0.5, stride * duty * 0.5, -stride * swing, -stride * swing, u) - G.back;
-      const arc = Math.sin(Math.PI * Math.pow(u, G.liftPow));
-      f.x = s * (G.halfW + G.circ * Math.sin(Math.PI * u));
-      f.lift = G.lift * arc * arc;
+      const out = Math.sin(Math.PI * u);
+      f.x = s * (G.halfW + G.circ * out * out); // wide thighs: the foot swings round, not through
+      f.lift = G.lift * swingArc(u, G.liftPeak);
       f.curl = Math.max(1 - smooth(u / 0.4), smooth((u - 0.7) / 0.3)); // toes relax, then ready to land
       f.plant = Math.max(1 - smooth(u / G.release), smooth((u - 0.86) / 0.14));
     }
@@ -485,10 +497,9 @@ function gaitState(rig, P, G, p, st) {
   st.foot[0].lift += fly;
   st.foot[1].lift += fly;
   // Hips: lowest a little after each contact, highest as the other leg passes; a lopsided lilt.
-  const bounce = (lag) => -Math.cos(2 * th - 2 * TAU * (w.down + lag));
   const over = Math.cos(th - TAU * (duty * 0.5 - 0.02)); // +1 standing on the left foot
   const lead = Math.cos(th); // +1 as the left foot lands in front
-  const Bo = bounce(0);
+  const Bo = gaitBounce(th, w.down);
   st.drop = rig.standY - G.top + G.dip * (0.5 - 0.5 * Bo) * (1 + w.asym * (0.5 + 0.5 * Math.sin(th + 0.6))) - fly;
   st.px = w.sway * L * over;
   st.pz = w.surge * L * Math.sin(2 * th - 2 * TAU * w.down);
@@ -497,7 +508,7 @@ function gaitState(rig, P, G, p, st) {
   st.pelvis[2] = (w.roll - w.rock) * over;
   // Chest: turns against the pelvis, gives a little after the hips do, shoulders tip the other way.
   const chestTurn = Math.cos(th - TAU * 0.04);
-  st.spine[0] = pos.spine + w.lean * 0.6 - w.nod * bounce(0.05);
+  st.spine[0] = pos.spine + w.lean * 0.6 - w.nod * gaitBounce(th, w.down + 0.05);
   st.spine[1] = (w.yaw + w.twist) * chestTurn;
   st.spine[2] = -(w.roll * 1.5 - w.rock * 0.35) * Math.cos(th - TAU * (duty * 0.5 + 0.03));
   // Head: stays on its target while the body works under it, arriving late; it may bobble.
@@ -505,7 +516,7 @@ function gaitState(rig, P, G, p, st) {
   const worldTurn = -w.yaw * Math.cos(th - hl) + (w.yaw + w.twist) * Math.cos(th - TAU * 0.04 - hl);
   const worldRoll = (w.roll - w.rock) * Math.cos(th - TAU * (duty * 0.5 - 0.02) - hl) - (w.roll * 1.5 - w.rock * 0.35) * Math.cos(th - TAU * (duty * 0.5 + 0.03) - hl);
   const scan = (h.scan || 0) * Math.sin(th + 0.9);
-  const nod = -h.nod * bounce(0.05 + h.lag);
+  const nod = -h.nod * gaitBounce(th, w.down + 0.05 + h.lag);
   const wob = h.wobble * Math.sin(2 * th - 2 * TAU * (w.down + 0.16));
   st.neck[0] = pos.neck - w.lean * 0.3 + nod * 0.5;
   st.head[0] = pos.head - w.lean * 0.3 + nod * 0.5 + wob * 0.4;
@@ -528,7 +539,7 @@ function gaitState(rig, P, G, p, st) {
     a.in = base.in;
     a.hang = g.hang;
     a.slump = pos.slump + g.shoulder * sw * 0.5;
-    a.shrug = pos.shrug + g.bounce * bounce(0.09);
+    a.shrug = pos.shrug + g.bounce * gaitBounce(th, w.down + 0.09);
     a.hand[0] = pos.hand[0];
     a.hand[1] = pos.hand[1] + g.flop * 0.25 * c3;
     a.hand[2] = (g.hand ?? pos.hand[2]) - g.flop * c3;

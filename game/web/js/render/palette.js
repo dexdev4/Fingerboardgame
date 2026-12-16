@@ -10,7 +10,7 @@
 export const PALETTE = Object.freeze({
   // Sky from straight up down to the horizon. `horizon` is also the fog colour, so the far
   // ground, the backdrop's feet and the sky's edge melt into one another.
-  sky: { zenith: 0x05051a, upper: 0x120e36, mid: 0x261d58, low: 0x403f7c, horizon: 0x5e6e98 },
+  sky: { zenith: 0x04041a, upper: 0x150d40, mid: 0x2c1f62, low: 0x473f86, horizon: 0x5e6e98 },
   moon: { disc: 0xf4eddb, shade: 0xc7c2ab, halo: 0xaebfe6, haloTint: 0xb9d6b4, cloud: 0x2b2856, cloudLit: 0x98a2cf },
   stars: [0xffffff, 0xc9d4ff, 0xffe7c2, 0xcfeec8],
 
@@ -21,10 +21,11 @@ export const PALETTE = Object.freeze({
   light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a },
 
   ground: {
-    lane: 0x7d7a80, // the trodden strip the cast walks on
-    field: 0x55696c, // desaturated teal-grey earth
-    furrow: 0x3e5156,
-    front: 0x2a3338, // the earth nearest the camera, kept dark so it frames the picture
+    lane: 0x878070, // the trodden strip the cast walks on: dusty, a touch warm under the cold light
+    field: 0x56676a, // desaturated teal-grey earth
+    furrow: 0x34403f,
+    verge: 0x2f3634, // the rough unploughed strip in front of the lane
+    front: 0x22282a, // the earth nearest the camera, kept dark so it frames the picture
     stubble: 0x9a9673,
     straw: 0xbfa862,
     weed: 0x2b3033,
@@ -35,8 +36,9 @@ export const PALETTE = Object.freeze({
   iron: 0x14141e,
   cloth: 0x8a5632, // the scrap of the hero's old coat left on the pole
   crow: 0x0c0c14,
+  bat: 0x161230, // seen against the sky and the moon, a little fogged by distance
   crowEye: 0xdfe6ff,
-  pumpkin: { skin: 0xd9661d, deep: 0x7d3210, pale: 0xc99a3a, ghost: 0x9aa58a, stem: 0x47552f },
+  pumpkin: { skin: 0xd9661d, deep: 0x7d3210, rust: 0x8c5530, pale: 0xc99a3a, ghost: 0x9aa58a, stem: 0x47552f },
 
   // Things that give light of their own.
   glow: {

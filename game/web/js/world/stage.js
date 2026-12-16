@@ -17,10 +17,10 @@
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
 import { Batch, Strands, rng } from "./build.js";
-import { buildGround, plantStubble, heightAt, LANE_HALF } from "./ground.js";
+import { buildGround, plantStubble, plantVerge, heightAt, LANE_HALF } from "./ground.js";
 import { buildProps, PLACES } from "./props.js";
 import { buildSky, buildStars, buildFlats, MOON } from "./backdrop.js";
-import { buildFog, buildGlints, scatterFireflies } from "./atmosphere.js";
+import { buildFog, buildGlints, buildBats, scatterFireflies } from "./atmosphere.js";
 import { litMaterial, groundMaterial, glowMaterial, flatsMaterial, swayAt, flickerAt } from "./shading.js";
 
 /** What the renderer should be set to for the stage to look as designed. */
@@ -30,7 +30,7 @@ export const STAGE_RENDER = { toneMapping: "ACESFilmic", exposure: 1.15, shadowM
 export const STAGE_VIEWS = {
   front: { fov: 34, position: [0, 1.25, 6.2], target: [0, 0.95, 0] }, // the gallery: the line-up from the front
   side: { fov: 34, position: [0, 1.5, 9], target: [0, 1.05, 0] }, // the stroll: slides along x
-  wide: { fov: 40, position: [0.4, 2.3, 13.5], target: [0, 1.7, 0] }, // the title: the whole set
+  wide: { fov: 36, position: [0.4, 1.7, 15], target: [0, 2.4, 0] }, // the title: the whole set, sky above for the name
 };
 
 const FOG_DENSITY = 0.02;
@@ -84,7 +84,9 @@ export function createStage({ quality = "high" } = {}) {
   add(new THREE.Mesh(buildGround(), groundMaterial()), { receive: true });
   const c = { lit: new Batch(), glow: new Batch({ chunked: false }), strands: new Strands(), glints: [], sources: [], clear: [] };
   buildProps(c);
-  plantStubble(c.strands, rng(99), { density: low ? 0.55 : 1, keep: (x, z) => !c.clear.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) });
+  const keep = (x, z) => !c.clear.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r);
+  plantStubble(c.strands, rng(99), { density: low ? 0.55 : 1, keep });
+  plantVerge(c.strands, rng(77), { density: low ? 0.5 : 1, keep });
   const lit = litMaterial(time);
   for (const g of c.lit.build()) add(new THREE.Mesh(g, lit), { cast: true, receive: true });
   add(new THREE.Mesh(c.strands.build(), lit), { receive: true });
@@ -94,6 +96,8 @@ export function createStage({ quality = "high" } = {}) {
   add(buildFog(time, low));
   scatterFireflies(c.glints, low ? 22 : 46);
   add(buildGlints(time, c.glints));
+  const bats = add(buildBats(time, low ? 3 : 5));
+  const batCentre = bats.material.uniforms.uCentre.value;
 
   // Light: the moon from the upper back-left (it rims the cast), a violet fill from the sky,
   // and a few warm lamps that are handed to whichever lanterns and candles are near the camera.
@@ -118,6 +122,10 @@ export function createStage({ quality = "high" } = {}) {
   function update(dt, camera) {
     time.value += dt;
     const t = time.value, cx = camera ? camera.position.x : 0;
+
+    // The bats keep to the moon's side of the sky wherever the camera is (they are far off,
+    // so they drift a little against it).
+    batCentre.set(cx * 0.85 - 15, 11.5, -36);
 
     // The sails creak round, surging and hanging back.
     rotor.rotation.z = 0.4 + t * 0.05 + 0.14 * Math.sin(t * 0.41);

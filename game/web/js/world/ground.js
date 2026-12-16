@@ -48,10 +48,10 @@ export function buildGround() {
   const zs = [15, 11.5, 9, 7, 5.5, 4.4, 3.5, 2.8, 2.2, 1.7, LANE_HALF, 0, -LANE_HALF, -1.7, -2.2, -2.8, -3.5, -4.3, -5.2, -6.1, -7, -8, -9, -10, -11, -12, -13, -13.8, GROUND.minZ];
   const nx = xs.length, nz = zs.length;
   const pos = new Float32Array(nx * nz * 3), colour = new Float32Array(nx * nz * 3);
-  // The tint that turns the painted field colour into the dark earth nearest the camera.
-  const field = new THREE.Color(PALETTE.ground.field);
+  // The tint that turns the painted verge colour into the dark earth nearest the camera.
+  const verge = new THREE.Color(PALETTE.ground.verge);
   const front = new THREE.Color(PALETTE.ground.front);
-  front.setRGB(front.r / field.r, front.g / field.g, front.b / field.b);
+  front.setRGB(front.r / verge.r, front.g / verge.g, front.b / verge.b);
   const c = new THREE.Color();
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
@@ -61,8 +61,7 @@ export function buildGround() {
       // cooler towards the camera, a touch of moss on the churchyard mound.
       const blotch = 0.92 + 0.12 * Math.sin(x * 0.21 + z * 0.33) * Math.cos(x * 0.13 - z * 0.4);
       c.setRGB(blotch, blotch, blotch);
-      const near = smooth((z - 1.5) / 5.5);
-      c.lerp(front, near * 0.85);
+      c.lerp(front, smooth((z - 2.2) / 6.5));
       const mound = smooth((-x - 8) / 5) * smooth((-z - 6) / 4);
       c.r *= 1 - 0.12 * mound, c.b *= 1 - 0.06 * mound;
       colour[k] = c.r, colour[k + 1] = c.g, colour[k + 2] = c.b;
@@ -95,10 +94,11 @@ export function plantStubble(strands, rand, { density = 1, keep } = {}) {
     for (let x = -30; x < 30; x += 0.36) {
       const xx = x + rand.range(-0.14, 0.14);
       const zz = ridgeZ(k, xx) + rand.range(-0.06, 0.06);
-      if (zz < -11.5 || zz > 5.2) continue;
+      if (zz < -11.5 || zz > 2.1) continue;
       const behind = zz < 0;
-      // Thick near the lane's edge, sparser to the back; only a fringe in front.
-      const chance = behind ? lerp(0.7, 0.18, smooth((-zz - 2) / 9)) : lerp(0.55, 0.22, smooth((zz - 2) / 3));
+      // Thick near the lane's edge, sparser to the back; only a fringe in front (the verge
+      // has tussocks of its own, see plantVerge).
+      const chance = behind ? lerp(0.7, 0.18, smooth((-zz - 2) / 9)) : 0.4;
       if (rand() > chance * density || onLane(xx, zz, 0.12) || (keep && !keep(xx, zz))) continue;
       const y = heightAt(xx, zz);
       const tall = rand.range(0.09, 0.2) * (behind ? 1 : 1.25);
@@ -111,6 +111,33 @@ export function plantStubble(strands, rand, { density = 1, keep } = {}) {
         const lean = rand.range(-0.07, 0.07);
         strands.blade(xx + rand.range(-0.05, 0.05), y - 0.01, zz + rand.range(-0.04, 0.04), lean, tall * rand.range(0.7, 1.1), 0, 0.028, a, b, 0.004);
       }
+    }
+  }
+}
+
+/**
+ * Tussocks of dark grass on the unploughed verge in front of the lane, from its edge to well
+ * in front of the cameras. They stay low (under the stroll camera's view of the cast's feet)
+ * and darken towards the camera, so they frame the picture without catching the eye.
+ */
+export function plantVerge(strands, rand, { density = 1, keep } = {}) {
+  const G = PALETTE.ground;
+  const dark = new THREE.Color(G.weed), pale = new THREE.Color(G.stubble), straw = new THREE.Color(G.straw);
+  const a = new THREE.Color(), b = new THREE.Color();
+  const count = Math.round(900 * density);
+  for (let i = 0; i < count; i++) {
+    const zz = lerp(1.75, 11, rand() ** 1.6);
+    const xx = rand.range(-34, 34);
+    if (onLane(xx, zz, 0.3) || (keep && !keep(xx, zz))) continue;
+    const y = heightAt(xx, zz);
+    const near = smooth((zz - 2) / 6);
+    const tall = rand.range(0.1, 0.26) * (1 - 0.35 * near);
+    a.copy(dark).lerp(pale, rand.range(0.05, 0.3) * (1 - near)).multiplyScalar(rand.range(0.6, 1));
+    b.copy(a).lerp(straw, rand.range(0.1, 0.45) * (1 - near));
+    const blades = rand.int(4, 7);
+    for (let k = 0; k < blades; k++) {
+      const lean = rand.range(-0.12, 0.12);
+      strands.blade(xx + rand.range(-0.08, 0.08), y - 0.01, zz + rand.range(-0.05, 0.05), lean, tall * rand.range(0.6, 1.15), 0, 0.03, a, b, 0.012 * tall * 4);
     }
   }
 }
