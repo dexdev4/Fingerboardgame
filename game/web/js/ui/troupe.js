@@ -5,13 +5,16 @@
 //   - turns smoothly toward a heading, walks to a spot by itself (goTo) or is driven frame by
 //     frame by a screen (control = "manual": locomote(), turnTo() and its own x/z);
 //   - jumps with a ballistic arc (jump → fall → land clips; the animator keeps the hips on the
-//     ground, so the actor lifts the whole figure), plays one-shot moves (cheer, signature) and
-//     in-place loops for the gallery (showClip);
+//     ground, so the actor lifts the whole figure), also straight out of a landing (hopping
+//     again does not wait for the land clip to end), plays one-shot moves (cheer, signature)
+//     and in-place loops for the gallery (showClip);
 //   - dims into the shadows (the gallery's back row) and, while the test puppet stands in for a
 //     missing model, takes the character's designed height and a tint (CAST[i].standIn).
-// The troupe also owns the soft blob shadows under their feet (one instanced draw call).
+// The troupe also owns the soft blob shadows under their feet (one instanced draw call): the
+// figures cast no shadow-map shadow on any tier (the shadow map is drawn only when the stage
+// moves its shadow box, so it holds only things that stand still).
 //
-//   const troupe = createTroupe(stage.scene, figures, CAST, { tier });
+//   const troupe = createTroupe(stage.scene, figures, CAST, { tier, twos });   twos: animate on twos
 //   troupe.actors[i]: { cast, figure, anim, x, y, z, yaw, speed, mode, ... }  (see Actor)
 //   troupe.update(dt)    after the screens have steered the actors, before drawing
 
@@ -32,8 +35,9 @@ export class Actor {
    * @param {object} cast    the CAST entry
    * @param {object} figure  from makeFigure()
    * @param {number} index   place in CAST
+   * @param {{ twos?: boolean }} [options]  twos: the animator holds each pose for 1/12 s
    */
-  constructor(cast, figure, index) {
+  constructor(cast, figure, index, { twos = false } = {}) {
     this.cast = cast;
     this.key = cast.key;
     this.figure = figure;
@@ -44,7 +48,7 @@ export class Actor {
     this.scale = figure.fallback && cast.standIn ? cast.standIn.height / modelHeight : 1;
     this.root.scale.setScalar(this.scale);
     this.height = modelHeight * this.scale;
-    this.anim = createAnimator(figure, PROFILES[cast.profile] || PROFILES.dummy);
+    this.anim = createAnimator(figure, PROFILES[cast.profile] || PROFILES.dummy, { twos });
     /** Ground speed (m/s) of each gait at playback speed 1, for this figure's size. */
     this.gaitSpeed = { walk: this.anim.speedOf("walk") * this.scale, run: this.anim.speedOf("run") * this.scale, sneak: this.anim.speedOf("sneak") * this.scale };
     this.takeoff = this.anim.info("jump")?.marks?.takeoff ?? 0.2;
@@ -164,9 +168,9 @@ export class Actor {
     a.play(g, { fade: 0.25, speed: s / this.gaitSpeed[g] });
   }
 
-  /** Jump straight up with take-off speed `power` (m/s). Returns false unless standing on the ground. */
+  /** Jump straight up with take-off speed `power` (m/s). Returns false unless on the ground (standing or landing). */
   jump(power = 4) {
-    if (this.mode !== "ground") return false;
+    if (this.mode !== "ground" && this.mode !== "landing") return false;
     this.action = null;
     this.mode = "windup";
     this.timer = 0;
@@ -267,9 +271,10 @@ export class Actor {
     this.root.rotation.y = this.yaw;
   }
 
-  /** Apply the tint and the dimming to the figure's materials. */
+  /** Apply the tint, the light inside (CAST innerLight) and the dimming to the figure's materials. */
   applyLook() {
     const d = this.dim;
+    this.figure.dress?.setBounce?.((this.cast.innerLight || 0) * d);
     for (const l of this.looks) {
       l.material.color.copy(l.base);
       if (!l.glow) l.material.color.multiply(this.tint);
@@ -300,15 +305,17 @@ function blobTexture() {
  * @param {THREE.Scene} scene
  * @param {object[]} figures  makeFigure() results, in CAST order
  * @param {object[]} cast     the CAST entries
- * @param {{ tier?: "high" | "low" }} [options]
+ * @param {{ tier?: "high" | "low", twos?: boolean }} [options]  twos: animate every figure on twos
+ *   (createAnimator's option; main.js turns it on with ?twos=1)
  */
-export function createTroupe(scene, figures, cast, { tier = "high" } = {}) {
-  const actors = figures.map((f, i) => new Actor(cast[i], f, i));
+export function createTroupe(scene, figures, cast, { tier = "high", twos = false } = {}) {
+  const actors = figures.map((f, i) => new Actor(cast[i], f, i, { twos }));
   for (const a of actors) scene.add(a.root);
 
-  // Soft blob shadows: darker on the low tier, where there is no shadow map.
+  // Soft blob shadows (the only shadows the figures have): a little darker on the low tier, where
+  // the props cast none either.
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: PALETTE.shadow, map: blobTexture(), transparent: true, opacity: tier === "low" ? 0.62 : 0.4, depthWrite: false, fog: false });
+  const mat = new THREE.MeshBasicMaterial({ color: PALETTE.shadow, map: blobTexture(), transparent: true, opacity: tier === "low" ? 0.62 : 0.55, depthWrite: false, fog: false });
   const blobs = new THREE.InstancedMesh(geo, mat, actors.length);
   blobs.frustumCulled = false;
   blobs.renderOrder = 1;

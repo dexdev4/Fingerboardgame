@@ -134,11 +134,14 @@ const BASE = {
     arms: { swing: 9, back: 1, out: 0, outSwing: 0, elbow: 0, flex: 12, lag: 0.1, drag: 0.1, flop: 26, shoulder: 0.2, bounce: 3, hang: 0.55, pose: { out: 14, fwd: 14, elbow: 116, in: 22 }, hand: -55 },
     head: { steady: 0.3, nod: 4, lag: 0.1, wobble: 0, scan: 16 },
   },
-  jump: { wind: 0.17, push: 0.09, hold: 0.14, crouch: 0.2, bend: 26, arms: 150 },
-  fall: { period: 0.9, tuck: 0.14, arms: 82, flail: 14 },
+  /** arms: how far the arms are raised out to the sides at the top (90 = level). */
+  jump: { wind: 0.17, push: 0.09, hold: 0.14, crouch: 0.2, bend: 26, arms: 102 },
+  /** arms: how far out the arms are held (about level, below the head); flail: how far they paddle. */
+  fall: { period: 0.9, tuck: 0.14, arms: 72, flail: 25 },
   land: { time: 0.8, squash: 0.24, bend: 26 },
   hurt: { time: 0.85, back: 22, twist: 14 },
-  cheer: { time: 1.6, arms: 142, hop: 0.05 },
+  /** style: v (arms thrown up in a V) | clap (small claps and a stiff bow) | shake (fists shaken at the shoulders). */
+  cheer: { time: 1.6, arms: 142, hop: 0.05, style: "v" },
   /** The signature move: wave | hatTip | capeSwirl | howl (see clips.js). */
   signature: "wave",
   /**
@@ -177,8 +180,9 @@ export const PROFILES = {
 
   /**
    * The lanky skeleton scarecrow: loose-jointed and rattly. Long loping strides with a springy
-   * bounce, arms that dangle and arrive late, a head that bobbles on its neck and tilts at
-   * things. Signature: tips his hat, then his bones rattle in a shiver.
+   * bounce, a real flight phase when he runs, arms that dangle and arrive late, a head that
+   * bobbles on its neck and tilts at things. Cheers with a lanky V. Signature: doffs his hat
+   * with a sweep and a bow, then his bones rattle in a shiver.
    */
   hero: merge(BASE, {
     key: "hero",
@@ -197,9 +201,9 @@ export const PROFILES = {
       head: { steady: 0.5, nod: 4, lag: 0.13, wobble: 5 },
     },
     run: {
-      period: 0.7, step: 1.45, duty: 0.34, flight: 0.1, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
+      period: 0.7, step: 1.45, duty: 0.3, flight: 0.15, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
       drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 13, roll: 5, lean: 17, twist: 15, nod: 4, surge: 0.015,
-      arms: { swing: 40, back: 1.2, out: 12, outSwing: 10, elbow: 66, flex: 36, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 0.85 },
+      arms: { swing: 48, back: 1.2, out: 12, outSwing: 10, elbow: 66, flex: 36, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 0.85 },
       head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 7 },
     },
     sneak: {
@@ -207,8 +211,8 @@ export const PROFILES = {
       arms: { swing: 12, flex: 16, lag: 0.13, drag: 0.14, flop: 34, hang: 0.5, pose: { out: 16, fwd: 18, elbow: 124, in: 20 }, hand: -62 },
       head: { steady: 0.2, nod: 5, lag: 0.13, wobble: 3, scan: 22 },
     },
-    jump: { wind: 0.16, push: 0.085, hold: 0.14, crouch: 0.24, bend: 30, arms: 165 },
-    fall: { period: 0.8, tuck: 0.12, arms: 96, flail: 24 },
+    jump: { wind: 0.16, push: 0.085, hold: 0.14, crouch: 0.24, bend: 30, arms: 106 },
+    fall: { period: 0.8, tuck: 0.12, arms: 74, flail: 30 },
     land: { time: 0.86, squash: 0.28, bend: 30 },
     hurt: { time: 0.9, back: 26, twist: 18 },
     cheer: { time: 1.6, arms: 150, hop: 0.07 },
@@ -225,7 +229,9 @@ export const PROFILES = {
 
   /**
    * The short, round, pompous count: chest out, chin up, quick little steps with the whole body
-   * rocking from foot to foot, elbows out and hands held up by the chest. Signature: swirls his
+   * rocking from foot to foot, elbows out and hands held up by the chest; runs in a frantic
+   * patter, leaning back with the knees high and the arms flapping out like a penguin's.
+   * Cheers like a head waiter: quick little claps, then a stiff bow. Signature: swirls his
    * cape across his face with a dramatic lean back.
    */
   vampire: merge(BASE, {
@@ -245,9 +251,9 @@ export const PROFILES = {
       head: { steady: 0.85, nod: 1.5, lag: 0.06, wobble: 0 },
     },
     run: {
-      period: 0.36, step: 0.95, duty: 0.42, flight: 0.035, strike: 6, toeOff: 40, swingPitch: 24, lift: 0.2, liftPeak: 0.4, circ: 0.06, stance: 1.2, toeOut: 20, kneeOut: 4, back: 0.08,
-      drop: 0.04, bounce: 0.004, down: 0.2, asym: 0.08, sway: 0.07, yaw: 9, roll: 0, rock: 9, lean: 3, twist: 7, nod: 2, surge: 0.006,
-      arms: { swing: 20, back: 1, out: 8, outSwing: 6, elbow: -10, flex: 14, lag: 0.06, drag: 0.07, flop: 12, shoulder: 0.5, bounce: 7, hang: 0.25 },
+      period: 0.3, step: 0.85, duty: 0.42, flight: 0.035, strike: 6, toeOff: 40, swingPitch: 24, lift: 0.3, liftPeak: 0.4, circ: 0.06, stance: 1.2, toeOut: 20, kneeOut: 4, back: 0.04,
+      drop: 0.04, bounce: 0.004, down: 0.2, asym: 0.08, sway: 0.07, yaw: 9, roll: 0, rock: 9, lean: -6, twist: 7, nod: 2, surge: 0.006,
+      arms: { swing: 12, back: 1, out: 30, outSwing: 16, elbow: -30, flex: 10, lag: 0.06, drag: 0.07, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.25 },
       head: { steady: 0.9, nod: 2, lag: 0.06, wobble: 0 },
     },
     sneak: {
@@ -255,11 +261,11 @@ export const PROFILES = {
       arms: { swing: 6, flex: 8, lag: 0.08, drag: 0.08, flop: 18, hang: 0.3, pose: { out: 30, fwd: 16, elbow: 124, in: 46 }, hand: -50 },
       head: { steady: 0.5, nod: 3, lag: 0.08, wobble: 0, scan: 20 },
     },
-    jump: { wind: 0.14, push: 0.08, hold: 0.12, crouch: 0.2, bend: 16, arms: 120 },
-    fall: { period: 0.6, tuck: 0.2, arms: 78, flail: 20 },
+    jump: { wind: 0.14, push: 0.08, hold: 0.12, crouch: 0.2, bend: 16, arms: 100 },
+    fall: { period: 0.6, tuck: 0.2, arms: 72, flail: 28 },
     land: { time: 0.78, squash: 0.2, bend: 14 },
     hurt: { time: 0.85, back: 18, twist: 10 },
-    cheer: { time: 1.5, arms: 132, hop: 0.06 },
+    cheer: { time: 1.7, arms: 132, hop: 0.06, style: "clap" },
     signature: "capeSwirl",
     springs: [
       { match: "jaw", jaw: 16 },
@@ -272,8 +278,9 @@ export const PROFILES = {
 
   /**
    * The tall, heavy, gentle giant: hunched shoulders, head low and forward, slow steps that
-   * sink deep and rise late, a slight forward lean, big hands swinging low. Signature: throws
-   * his head back and howls with the chest lifted.
+   * sink deep and rise late, a slight forward lean, big hands swinging low. Cheers shyly: both
+   * fists shaken at the shoulders with a heavy bounce, head ducked. Signature: throws his head
+   * back and howls with the chest lifted and the fists drawn in.
    */
   werewolf: merge(BASE, {
     key: "werewolf",
@@ -302,11 +309,11 @@ export const PROFILES = {
       arms: { swing: 8, flex: 10, lag: 0.1, drag: 0.1, flop: 24, hang: 0.6, pose: { out: 20, fwd: 16, elbow: 112, in: 26 }, hand: -50 },
       head: { steady: 0.3, nod: 5, lag: 0.11, wobble: 0, scan: 12 },
     },
-    jump: { wind: 0.24, push: 0.11, hold: 0.16, crouch: 0.24, bend: 24, arms: 130 },
-    fall: { period: 1.1, tuck: 0.12, arms: 70, flail: 12 },
+    jump: { wind: 0.24, push: 0.11, hold: 0.16, crouch: 0.24, bend: 24, arms: 100 },
+    fall: { period: 1.1, tuck: 0.12, arms: 68, flail: 22 },
     land: { time: 0.9, squash: 0.3, bend: 22 },
     hurt: { time: 0.9, back: 16, twist: 12 },
-    cheer: { time: 1.7, arms: 134, hop: 0.03 },
+    cheer: { time: 1.8, arms: 134, hop: 0.03, style: "shake" },
     signature: "howl",
     springs: [
       { match: "jaw", jaw: 32 },

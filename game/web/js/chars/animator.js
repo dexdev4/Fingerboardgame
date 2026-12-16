@@ -3,11 +3,17 @@
 // (tail, cape, ears, hat tip, jaw...) secondary motion with a cheap spring, so those parts trail
 // behind the body and settle.
 //
-//   const anim = createAnimator(figure, profile);     // figure from makeFigure(), profile from profiles.js
+//   const anim = createAnimator(figure, profile, { twos });   // figure from makeFigure(), profile from profiles.js
 //   anim.play("walk");                                // cross-fades from whatever was playing
 //   anim.play("jump", { onDone: () => anim.play("fall") });
 //   each frame: anim.update(dt);
 //   move the figure at anim.speedOf("walk") × the speed you play it at and its feet don't slide.
+//
+// "On twos" (option `twos`): the pose is sampled and written only every 1/12 s and held in
+// between, like a stop-motion puppet moved by hand once per two film frames, while the clips'
+// clocks, the fades and whatever moves the figure (its root, the jump arc, the camera) stay
+// smooth. Each new pose gets a tiny "boil" (a fraction of a degree in the chest and the head),
+// as a handled puppet never lands on exactly the same pose twice.
 //
 // This file imports nothing from three.js: it only calls `.set(...)` on the bones' `quaternion`
 // and `position` and reads `figure.root`'s transform, so a plain object of the same shape works
@@ -16,10 +22,13 @@
 // V8's sampling heap profiler).
 
 import { B, BONES, blendPose, copyPose, makeClips, makeFK, makePose, makeRig, poseFK } from "./clips.js";
-import { DEG, clamp, qarc, qcopy, qmul, qrot, qrotInv, qset, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
+import { DEG, clamp, qarc, qcopy, qmul, qrot, qrotInv, qset, qypr, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
 
 /** Longest spring sub-step (s) and the most simulated time one update may cover (a pause). */
 const SPRING_STEP = 1 / 90, SPRING_MAX_DT = 0.1, SPRING_MAX_SPEED = 25;
+/** On twos: how long each pose is held (s), and the boil (degrees, at most) on every new pose. */
+export const TWOS_STEP = 1 / 12;
+const BOIL = 0.3;
 const FALLBACK_SPRING = { stiffness: 16, damping: 0.45, drag: 0.08, gravity: 0.05, limit: 45 };
 
 /** The spring rule for an extra bone: the profile's first matching pattern, else its default. */
@@ -157,8 +166,13 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
  *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else)
+ *   anim.twos                      read/write: hold each pose for TWOS_STEP (see the top of the file)
+ *
+ * @param {object} figure
+ * @param {object} profile
+ * @param {{ twos?: boolean }} [options]
  */
-export function createAnimator(figure, profile) {
+export function createAnimator(figure, profile, { twos = false } = {}) {
   const rig = makeRig(figure.rest, figure.info || {});
   const set = makeClips(rig, profile);
   const bones = BONES.map((n) => figure.bones[n] || null);
@@ -209,6 +223,20 @@ export function createAnimator(figure, profile) {
   const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false };
   const from = { clip: null, time: 0, speed: 1, once: false, held: false };
   let fadeT = 0, fadeDur = 0, lastLoop = "idle", posed = false;
+  // On twos: time since the pose was last written, time the springs have not been run for, the boil's random state.
+  let held = 0, springDt = 0, boilSeed = 0x2f6b;
+  const boilQ = [0, 0, 0, 1];
+  const boilAngle = () => {
+    boilSeed = (Math.imul(boilSeed, 1103515245) + 12345) >>> 0;
+    return ((boilSeed >>> 8) / 16777216 - 0.5) * 2 * BOIL * DEG;
+  };
+  function boil(pose) {
+    for (let k = 0; k < 2; k++) {
+      const q = pose.q[k ? B.Head : B.Spine1];
+      qypr(boilQ, boilAngle(), boilAngle(), boilAngle());
+      qmul(q, q, boilQ);
+    }
+  }
 
   function sampleLayer(layer, pose) {
     set.sample(layer.clip.name, layer.time, pose);
@@ -318,28 +346,43 @@ export function createAnimator(figure, profile) {
       if (cur.time >= d) cur.time -= Math.floor(cur.time / d) * d;
       marksPassed(cur.clip, before, cur.time);
     }
-    sampleLayer(cur, poseA);
+    // The fade (and the clip it fades from) keep time whether or not a pose is drawn now.
+    let w = 1;
     if (fadeT < fadeDur) {
       fadeT += dt;
-      const w = smooth(fadeT / fadeDur);
-      if (from.held) blendPose(poseOut, poseHeld, poseA, w);
-      else {
+      w = smooth(fadeT / fadeDur);
+      if (!from.held) {
         from.time += dt * from.speed;
         const fd = from.clip.duration;
         if (from.once) from.time = clamp(from.time, 0, fd);
         else if (from.time >= fd) from.time -= Math.floor(from.time / fd) * fd;
+      }
+    }
+    springDt += dt;
+    if (api.twos && posed) {
+      held += dt;
+      if (held < TWOS_STEP) return; // hold the pose
+      held = held - TWOS_STEP < TWOS_STEP ? held - TWOS_STEP : 0;
+    }
+    sampleLayer(cur, poseA);
+    if (w < 1) {
+      if (from.held) blendPose(poseOut, poseHeld, poseA, w);
+      else {
         sampleLayer(from, poseB);
         blendPose(poseOut, poseB, poseA, w);
       }
     } else copyPose(poseOut, poseA);
+    if (api.twos) boil(poseOut);
     posed = true;
     writeBones(poseOut);
-    runExtras(poseOut, dt);
+    runExtras(poseOut, springDt);
+    springDt = 0;
   }
 
   const api = {
     clips: set.names,
     rig, profile,
+    twos,
     /** The pose last written to the bones (read only). */
     output: poseOut,
     onMark: null,
@@ -376,6 +419,7 @@ export function createAnimator(figure, profile) {
     /** Settle every spring at rest where the figure stands now. */
     reset() {
       for (const e of extras) if (e.spring) e.spring.live = false;
+      held = TWOS_STEP; // the next update draws a pose at once
     },
     /** The spring-driven bones (name, rule and state), for debugging and tests. */
     extras,

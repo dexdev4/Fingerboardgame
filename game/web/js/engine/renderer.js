@@ -1,12 +1,18 @@
 // The WebGL renderer for the whole app: one canvas, ACES filmic tone mapping, sRGB output, a
 // PCF shadow map on the "high" tier only, and dynamic resolution: the pixel ratio (capped at 2)
-// steps down while frames run long and back up once they are quick again, so a phone that
-// cannot keep 60 fps at full sharpness trades pixels for smoothness instead of stuttering.
+// steps down while the display's refreshes are being missed and back up once frames are quick
+// again, so a phone that cannot keep 60 fps at full sharpness trades pixels for smoothness
+// instead of stuttering (the rules are in engine/resolution.js).
+//
+// The shadow map is not redrawn every frame: everything that casts a shadow stands still (the
+// cast have blob shadows), so it is drawn only when asked (view.updateShadows(), e.g. when the
+// stage moves its shadow box) and after a lost context comes back.
 //
 //   const view = createRenderer(canvas, { quality, exposure });   // quality: "high" | "low" | "auto"
 //   view.tier                       "high" | "low" (the quick guess below, unless quality forces it)
 //   view.render(scene, camera)      draws and keeps view.stats (calls, triangles of the last frame)
 //   view.frame(frameMs, busyMs)     feed every frame's timing; it adjusts the pixel ratio
+//   view.updateShadows()            redraw the shadow map with the next frame
 //   view.resize()                   after the window changes (main.js calls it)
 //   view.onLost / view.onRestored   callbacks for WebGL context loss and restore
 //
@@ -14,13 +20,10 @@
 // "low" (no shadow map; the caller adds blob shadows and the stage builds less of everything).
 
 import * as THREE from "three";
+import { createResolution } from "./resolution.js";
 
 /** Pixel ratios the dynamic resolution moves between (those above the cap are skipped). */
 const RATIO_STEPS = [2, 1.75, 1.5, 1.25, 1, 0.85, 0.7];
-/** Smoothed frame time (ms) above which the resolution drops, and below which it may rise. */
-const SLOW_MS = 22, FAST_MS = 14;
-/** How long (s) a frame time must hold before a step, and the pause after a step. */
-const SLOW_HOLD = 0.75, FAST_HOLD = 2.5, SETTLE = 1;
 
 /**
  * Guess the quality tier from the WebGL context and the device.
@@ -58,16 +61,18 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
   renderer.toneMappingExposure = exposure;
   renderer.shadowMap.enabled = tier === "high";
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 
   // The ladder of pixel ratios for this screen: the cap first, then the steps below it.
   const cap = Math.min(Math.max(1, window.devicePixelRatio || 1), maxPixelRatio);
   const ladder = [cap, ...RATIO_STEPS.filter((r) => r < cap - 0.01)];
   // The low tier starts a little softer; it climbs back if the device keeps up.
-  let level = tier === "low" ? Math.max(0, ladder.findIndex((r) => r <= 1.5)) : 0;
+  const res = createResolution(ladder.length, { start: tier === "low" ? Math.max(0, ladder.findIndex((r) => r <= 1.5)) : 0 });
+  let level = res.level;
 
   let width = 0, height = 0;
-  const stats = { calls: 0, triangles: 0, points: 0, programs: 0, geometries: 0, textures: 0, frameMs: 16.7, pixelRatio: ladder[level], steps: 0 };
-  const timing = { smoothed: 16.7, best: 1000, slowFor: 0, fastFor: 0, settle: 0, backoff: FAST_HOLD, lastUpAt: -1e9, clock: 0 };
+  const stats = { calls: 0, triangles: 0, points: 0, programs: 0, geometries: 0, textures: 0, frameMs: 16.7, missRate: 0, pixelRatio: ladder[level], steps: 0 };
   let lost = false, pending = false;
 
   function resize() {
@@ -83,52 +88,25 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
     stats.pixelRatio = ratio;
   }
 
-  function setLevel(next) {
-    next = Math.max(0, Math.min(ladder.length - 1, next));
-    if (next === level) return false;
-    level = next;
-    stats.steps++;
+  /** Take the controller's level: applied just before the next draw (resizing the canvas clears it, and doing that after this frame's draw would show an empty canvas for a frame). */
+  function follow() {
+    if (res.level === level) return false;
+    level = res.level;
+    stats.steps = res.steps;
     stats.pixelRatio = ladder[level];
-    // Applied just before the next draw: resizing the canvas clears it, and doing that after
-    // this frame's draw would show an empty canvas for a frame.
     pending = true;
     return true;
   }
 
   /**
    * Feed one frame's timing: frameMs = time since the previous frame, busyMs = time this frame
-   * spent in update and render. Long stalls (a tab switch, a GC pause) are ignored.
+   * spent in update and render. Returns true when the pixel ratio changes.
    */
   function frame(frameMs, busyMs = frameMs) {
-    if (!(frameMs > 0) || frameMs > 250) return false;
-    const t = timing, s = frameMs / 1000;
-    t.clock += s;
-    t.smoothed += (frameMs - t.smoothed) * 0.08;
-    t.best = Math.min(t.best * 1.0004, t.smoothed); // about the display's refresh interval when it keeps up
-    stats.frameMs = t.smoothed;
-    if (t.settle > 0) {
-      t.settle -= s;
-      return false;
-    }
-    // On a 60 Hz display frames never come quicker than 16.7 ms: running at the refresh rate
-    // with time to spare counts as quick too.
-    const atRefresh = t.smoothed < t.best * 1.08 && busyMs < t.best * 0.55;
-    t.slowFor = t.smoothed > SLOW_MS ? t.slowFor + s : 0;
-    t.fastFor = t.smoothed < FAST_MS || atRefresh ? t.fastFor + s : 0;
-    if (t.slowFor > SLOW_HOLD && level < ladder.length - 1) {
-      // A drop soon after a rise means the rise was too much: wait longer before the next one.
-      if (t.clock - t.lastUpAt < 6) t.backoff = Math.min(60, t.backoff * 2);
-      t.slowFor = t.fastFor = 0;
-      t.settle = SETTLE;
-      return setLevel(level + 1);
-    }
-    if (t.fastFor > t.backoff && level > 0) {
-      t.lastUpAt = t.clock;
-      t.slowFor = t.fastFor = 0;
-      t.settle = SETTLE;
-      return setLevel(level - 1);
-    }
-    return false;
+    res.frame(frameMs, busyMs);
+    stats.frameMs = res.smoothed;
+    stats.missRate = res.missRate;
+    return follow();
   }
 
   function render(scene, camera) {
@@ -167,7 +145,12 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
     render,
     /** Force a pixel-ratio step (for tests): +1 = sharper, -1 = softer. */
     step(direction) {
-      return setLevel(level - Math.sign(direction));
+      res.set(level - Math.sign(direction));
+      return follow();
+    },
+    /** Redraw the shadow map with the next frame (its casters or its box moved). */
+    updateShadows() {
+      renderer.shadowMap.needsUpdate = true;
     },
     onLost: null,
     onRestored: null,
@@ -180,6 +163,7 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
   });
   canvas.addEventListener("webglcontextrestored", () => {
     lost = false;
+    renderer.shadowMap.needsUpdate = true;
     resize();
     api.onRestored?.();
   });

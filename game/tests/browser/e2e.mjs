@@ -2,7 +2,9 @@
 // app through its buttons, the keyboard and touch: the title, the cast gallery (next/previous,
 // turntable drag, every move button, zoom, game size), the stroll (walk, run, the followers,
 // jump, the ends of the lane), Android back/pause/resume, a lost WebGL context, a 844×390 touch
-// run, and the draw-call/triangle budget from game/docs/ARCHITECTURE.md on both quality tiers.
+// run, input that must not leak between screens (keys, taps on a screen fading out, Space on a
+// focused button, a jump buffered while landing), and the draw-call/triangle budget from
+// game/docs/ARCHITECTURE.md on both quality tiers.
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
 //
@@ -395,6 +397,85 @@ async function phone(browser, base) {
   return log;
 }
 
+/**
+ * Input that must not leak from one screen to the next, and the jump and Run controls' edge
+ * cases (each was a bug once): a key pressed on the title, a tap on a screen that is fading out,
+ * Space on a focused button, Space after clicking Run, a jump pressed while landing.
+ */
+async function edges(browser, base) {
+  console.log("\n== screen changes and input edge cases ==");
+  const page = await browser.newPage({ viewport: { width: 1280, height: 600 } });
+  const log = watch(page, "edges");
+  await page.goto(`${base}/index.html`);
+  await waitScreen(page, "title", 120000);
+  /** The highest the hero gets over `ms` (polled every 50 ms). */
+  const peak = async (ms) => {
+    let y = 0;
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+      const d = await debug(page);
+      if (d.screen === "stroll") y = Math.max(y, d.stroll.hero.y);
+    }
+    return y;
+  };
+
+  // A key pressed on the title (where nothing reads it) is not taken by the gallery.
+  await page.keyboard.press("ArrowLeft");
+  await sleep(200);
+  await page.getByRole("button", { name: "Meet the cast" }).click();
+  await waitScreen(page, "cast");
+  await sleep(600);
+  expect((await debug(page)).gallery.sel === 0, "an arrow key pressed on the title does not change the gallery's character");
+
+  // A tap on the gallery's "next" while the gallery fades out does nothing on the title.
+  await settled(page);
+  const back = await centre(page, ".cast .back");
+  const next = await centre(page, ".cast .nav.next");
+  await page.mouse.click(...back);
+  await page.mouse.click(...next);
+  await waitScreen(page, "title");
+  await sleep(800);
+  let d = await debug(page);
+  expect(d.screen === "title" && d.gallery.sel === 0, `a tap on the outgoing gallery is ignored (screen ${d.screen}, character ${d.gallery.sel})`);
+
+  // Space on the focused "Take a stroll" button opens the stroll and does not also jump.
+  await page.getByRole("button", { name: "Take a stroll" }).focus();
+  await page.keyboard.press("Space");
+  await waitScreen(page, "stroll");
+  expect((await peak(1200)) === 0, "Space on a focused button opens the stroll without a jump");
+
+  // Space after clicking Run jumps and leaves Run alone (the button does not keep the key).
+  await page.locator(".stroll .ctl.run").click();
+  const run0 = (await debug(page)).stroll.run;
+  await page.keyboard.press("Space");
+  const jumped = await until(page, (x) => x.stroll.hero.y > 0.3, 3000, 30);
+  expect(run0 && jumped.ok && jumped.d.stroll.run, `after clicking Run, Space jumps and Run stays on (run ${jumped.d.stroll.run})`);
+  await page.locator(".stroll .ctl.run").click();
+  expect(!(await debug(page)).stroll.run, "a second click turns Run off");
+
+  // A jump pressed while landing is kept and happens as soon as he can.
+  await until(page, (x) => x.stroll.hero.mode === "ground", 5000);
+  await page.keyboard.press("Space");
+  const landing = await until(page, (x) => x.stroll.hero.mode === "landing", 5000, 15);
+  await page.keyboard.press("Space");
+  const again = await until(page, (x) => x.stroll.hero.mode === "windup" || x.stroll.hero.mode === "air", 1500, 30);
+  expect(landing.ok && again.ok, "a jump pressed while landing is buffered");
+  await until(page, (x) => x.stroll.hero.mode === "ground", 5000);
+
+  // A tap on the stroll's Jump button while it fades out is not saved for the next stroll.
+  const backS = await centre(page, ".stroll .back");
+  const jump = await centre(page, ".stroll .ctl.jump");
+  await page.mouse.click(...backS);
+  await page.mouse.click(...jump);
+  await waitScreen(page, "title");
+  await sleep(500);
+  await page.evaluate(() => window.game.test.go("stroll"));
+  await waitScreen(page, "stroll");
+  expect((await peak(1200)) === 0, "a tap on the outgoing stroll's Jump does not jump in the next stroll");
+
+  await page.close();
+  return log;
+}
+
 async function budget(browser, base) {
   console.log("\n== quality=high (shadow map): the budget on every screen ==");
   const page = await browser.newPage({ viewport: { width: 1280, height: 600 } });
@@ -424,6 +505,7 @@ async function main() {
   try {
     logs.push(await desktop(browser, base));
     logs.push(await phone(browser, base));
+    logs.push(await edges(browser, base));
     logs.push(await budget(browser, base));
   } finally {
     await browser.close();

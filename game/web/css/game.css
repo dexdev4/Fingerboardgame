@@ -1,7 +1,9 @@
 /* Hollow Harvest: all UI styling. A game, not a web page: night panels over the stage, bone-white
    type in the system serif, thin sketched frames and hand-cut shapes (set from JS: ui/dom.js),
-   pumpkin orange for the main action, a sickly green pinch, a vignette and stop-motion grain on
-   top. Nothing scrolls, nothing is selectable, every control is at least 48 px. */
+   pumpkin orange for the main action, a sickly green pinch. (The vignette and the stop-motion
+   grain are drawn in WebGL: render/film.js.) Nothing scrolls, nothing is selectable, every
+   control is at least 48 px (the character dots 44 px). Only the screen being shown takes taps:
+   main.js makes the others inert, and pointer-events follow body[data-screen] as well. */
 
 :root {
   /* Night and bone */
@@ -24,7 +26,6 @@
   --flame-hot: #fff2c0;
   --flame: #ffc24e;
   --sick: #b9ea6c;
-  --vignette: rgba(4, 2, 10, 0.62);
   /* The logo's card */
   --logo-top: #f7f0dd;
   --logo-mid: #e4d8ba;
@@ -35,11 +36,15 @@
   --crow: #07060b;
   /* Type: the system's serif only (no font files) */
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", "Droid Serif", Georgia, serif;
-  /* Safe areas (notches, rounded corners, gesture bars) plus a margin */
-  --edge-t: max(12px, env(safe-area-inset-top, 0px));
-  --edge-r: max(14px, env(safe-area-inset-right, 0px));
-  --edge-b: max(12px, env(safe-area-inset-bottom, 0px));
-  --edge-l: max(14px, env(safe-area-inset-left, 0px));
+  /* Safe areas (notches, rounded corners, gesture bars) plus a margin. Android WebView has
+     often reported 0 for env(safe-area-inset-*), so the shell may also pass the display
+     cut-out in as --cut-t/r/b/l (px). */
+  --edge-t: max(12px, env(safe-area-inset-top, 0px), var(--cut-t, 0px));
+  --edge-r: max(14px, env(safe-area-inset-right, 0px), var(--cut-r, 0px));
+  --edge-b: max(12px, env(safe-area-inset-bottom, 0px), var(--cut-b, 0px));
+  --edge-l: max(14px, env(safe-area-inset-left, 0px), var(--cut-l, 0px));
+  /* Thumb controls keep clear of the gesture bar along the bottom edge */
+  --edge-thumb: max(22px, env(safe-area-inset-bottom, 0px), var(--cut-b, 0px));
   /* The gallery card */
   --panel-w: clamp(268px, 37vw, 410px);
   --rim: var(--pumpkin-hot);
@@ -106,9 +111,11 @@ input {
   transition: opacity 0.35s ease, visibility 0s linear 0.35s;
 }
 
-.screen button,
-.screen input,
-.screen .panel {
+body[data-screen="title"] .screen.title button,
+body[data-screen="cast"] .screen.cast button,
+body[data-screen="cast"] .screen.cast input,
+body[data-screen="cast"] .screen.cast .panel,
+body[data-screen="stroll"] .screen.stroll button {
   pointer-events: auto;
 }
 
@@ -180,10 +187,6 @@ body[data-screen="stroll"] .screen.stroll {
   transform: translateY(1px) scale(0.965);
 }
 
-.btn:hover.cut::before {
-  background: var(--night-deep);
-}
-
 .btn:focus-visible .sketch {
   stroke: var(--pumpkin-hot);
   stroke-width: 2;
@@ -196,10 +199,6 @@ body[data-screen="stroll"] .screen.stroll {
 
 .btn.primary.cut::before {
   background: linear-gradient(172deg, var(--pumpkin-hot) 0%, var(--pumpkin) 48%, var(--pumpkin-deep) 100%);
-}
-
-.btn.primary:hover.cut::before {
-  background: linear-gradient(172deg, #ffc27a 0%, var(--pumpkin-hot) 40%, var(--pumpkin) 100%);
 }
 
 .btn.primary .sketch {
@@ -421,6 +420,10 @@ body[data-screen="stroll"] .screen.stroll {
   color: var(--bone-dim);
 }
 
+.cast .blurb .short {
+  display: none;
+}
+
 .cast .abilities {
   display: flex;
   flex-wrap: wrap;
@@ -508,16 +511,22 @@ body[data-screen="stroll"] .screen.stroll {
 .dots {
   display: flex;
   gap: 0;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+/* Zoomed in, the dots would sit on the character: they step back out of the way. */
+.stagebar.zoomed .dots {
+  opacity: 0.35;
+  transform: translateY(8px);
 }
 
 .dot {
-  width: 40px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 0;
   padding: 0;
   background: none;
   cursor: pointer;
-  pointer-events: auto;
   position: relative;
 }
 
@@ -625,10 +634,13 @@ body[data-screen="stroll"] .screen.stroll {
   .cast .blurb {
     font-size: 12px;
     line-height: 1.36;
-    display: -webkit-box;
-    -webkit-line-clamp: 5;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  }
+  /* The short card text (the same joke, fewer words) instead of cutting the long one off. */
+  .cast .blurb .long {
+    display: none;
+  }
+  .cast .blurb .short {
+    display: inline;
   }
   .chip {
     padding: 5px 9px 6px;
@@ -638,8 +650,14 @@ body[data-screen="stroll"] .screen.stroll {
     font-size: 11px;
   }
   .btn.move {
-    min-height: 44px;
+    min-height: 48px;
     font-size: 12.5px;
+  }
+  .title .head {
+    width: min(48vw, 600px, 118vh);
+  }
+  .title .logo {
+    max-height: 32vh;
   }
   .btn.big {
     min-height: 52px;
@@ -670,11 +688,11 @@ body[data-screen="stroll"] .screen.stroll {
     transform: none;
     padding: 14px 16px 12px;
   }
-  .cast .blurb {
-    display: -webkit-box;
-    -webkit-line-clamp: 4;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .cast .blurb .long {
+    display: none;
+  }
+  .cast .blurb .short {
+    display: inline;
   }
   .cast .moves {
     gap: 5px;
@@ -761,7 +779,7 @@ body[data-screen="stroll"] .screen.stroll {
 .stroll .pad {
   position: absolute;
   left: var(--edge-l);
-  bottom: var(--edge-b);
+  bottom: var(--edge-thumb);
   display: flex;
   gap: 14px;
 }
@@ -781,17 +799,13 @@ body[data-screen="stroll"] .screen.stroll {
 .stroll .acts {
   position: absolute;
   right: var(--edge-r);
-  bottom: var(--edge-b);
-  display: grid;
-  grid-template-columns: auto auto;
-  grid-template-rows: auto auto;
-  gap: 10px 14px;
-  align-items: end;
+  bottom: var(--edge-thumb);
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
 }
 
 .ctl.jump {
-  grid-column: 2;
-  grid-row: 1 / span 2;
   width: 92px;
   height: 92px;
   border-radius: 50% 47% 52% 49%;
@@ -805,8 +819,6 @@ body[data-screen="stroll"] .screen.stroll {
 }
 
 .ctl.sig {
-  grid-column: 1;
-  grid-row: 2;
   width: 70px;
   height: 70px;
   border-radius: 52% 48% 45% 55%;
@@ -816,21 +828,25 @@ body[data-screen="stroll"] .screen.stroll {
   stroke-width: 2.6;
 }
 
+/* Run: a toggle up in the corner opposite Back, out of the lane the cast walk in. */
+.stroll .run-corner {
+  position: absolute;
+  top: var(--edge-t);
+  right: var(--edge-r);
+}
+
 .ctl.run {
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: center;
-  width: 58px;
-  height: 50px;
+  width: 64px;
+  height: 58px;
   border-radius: 14px 10px 16px 9px / 10px 15px 9px 13px;
-  font-size: 11px;
+  font-size: 11.5px;
   letter-spacing: 0.08em;
   gap: 1px;
 }
 
 .ctl.run .icon {
-  width: 26px;
-  height: 22px;
+  width: 28px;
+  height: 24px;
   stroke-width: 3.6;
 }
 
@@ -840,7 +856,8 @@ body[data-screen="stroll"] .screen.stroll {
   border-color: var(--pumpkin-line);
 }
 
-/* Fine pointers (desktop): the touch controls step back a little. */
+/* Fine pointers (desktop): the touch controls step back a little, and buttons answer the
+   pointer. (Only here: on a touch screen a tapped button would keep its hover look.) */
 @media (hover: hover) and (pointer: fine) {
   .ctl {
     opacity: 0.75;
@@ -848,56 +865,50 @@ body[data-screen="stroll"] .screen.stroll {
   .ctl:hover {
     opacity: 1;
   }
+  .btn:hover.cut::before {
+    background: var(--night-deep);
+  }
+  .btn.primary:hover.cut::before {
+    background: linear-gradient(172deg, #ffc27a 0%, var(--pumpkin-hot) 40%, var(--pumpkin) 100%);
+  }
 }
 
 /* ---------- over everything ---------- */
 
-.vignette,
-.grain,
+/* The curtain between screens: two flats of dark paper with torn inner edges slide in from the
+   sides and meet in the middle (transforms only: no layout, no paint while they move). */
 .curtain {
   position: fixed;
   inset: 0;
-  pointer-events: none;
-}
-
-.vignette {
-  z-index: 3;
-  background: radial-gradient(ellipse 75% 70% at 50% 46%, transparent 52%, var(--vignette) 100%);
-}
-
-/* Stop-motion grain: procedural noise (an inline SVG filter, no image file) that jumps 12 times a second. */
-.grain {
-  z-index: 4;
-  overflow: hidden;
-  opacity: 0.075;
-}
-
-.grain > div {
-  position: absolute;
-  inset: -60px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -0.2'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)'/%3E%3C/svg%3E");
-  animation: grain 0.5s steps(1) infinite;
-  will-change: transform;
-}
-
-@keyframes grain {
-  0% { transform: translate(0, 0); }
-  17% { transform: translate(-23px, 11px); }
-  33% { transform: translate(17px, -29px); }
-  50% { transform: translate(-41px, -7px); }
-  67% { transform: translate(31px, 23px); }
-  83% { transform: translate(-7px, 37px); }
-}
-
-.curtain {
   z-index: 6;
-  background: var(--night-solid);
-  opacity: 0;
-  transition: opacity 0.26s ease-in;
+  pointer-events: none;
+  overflow: hidden;
 }
 
-.curtain.down {
-  opacity: 1;
+.curtain .flat {
+  position: absolute;
+  top: -4%;
+  bottom: -4%;
+  width: 56%;
+  background: var(--night-solid);
+  transition: transform 0.26s cubic-bezier(0.5, 0, 0.75, 0.4);
+}
+
+.curtain .flat.l {
+  left: 0;
+  transform: translateX(-101%);
+  clip-path: polygon(0 0, 100% 0, 96.5% 7%, 99% 15%, 95% 24%, 98.2% 33%, 94.6% 41%, 97.8% 50%, 93.8% 58%, 98.6% 67%, 95.2% 75%, 97.4% 84%, 94% 92%, 98% 100%, 0 100%);
+}
+
+.curtain .flat.r {
+  right: 0;
+  transform: translateX(101%);
+  clip-path: polygon(100% 0, 0 0, 4.8% 6%, 1.6% 14%, 5.6% 22%, 2.2% 31%, 6% 40%, 1.2% 48%, 4.4% 57%, 2% 66%, 6.2% 74%, 2.8% 83%, 5.4% 91%, 1.4% 100%, 100% 100%);
+}
+
+.curtain.down .flat {
+  transform: none;
+  transition-timing-function: cubic-bezier(0.3, 0.1, 0.6, 1);
 }
 
 body.still *,
@@ -937,6 +948,11 @@ body.still *::after {
 #loading.gone {
   opacity: 0;
   pointer-events: none;
+}
+
+/* Gone for good once it has faded (its looping animations would otherwise run all session). */
+#loading[hidden] {
+  display: none;
 }
 
 #loading .lantern {
@@ -1091,7 +1107,6 @@ body.still *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .grain > div,
   #loading .lantern,
   #loading .flame,
   #loading .glow {

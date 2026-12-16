@@ -13,6 +13,16 @@
 // below), whatever the mesh. A moonlit rim light gives the
 // silhouettes their glow against the night.
 //
+// Two rules keep the shaders the same on every GPU (desktop, SwiftShader, Mali, Adreno):
+//   - No derivatives (fwidth, dFdx) inside per-pixel branches: GLSL ES leaves them undefined in
+//     non-uniform control flow, and mobile drivers do return garbage there (sparkles along the
+//     seams they anti-alias). The pixel footprint is measured once, at the top of the colour
+//     block (hhPx: rest-space metres per pixel; hhUvPx: surface-coordinate units per pixel), and
+//     every width below is worked out from it.
+//   - No sin-based hashes: fract(sin(x) * 43758.5) at the large arguments the patterns reach
+//     depends on how each GPU reduces sin's range. The hashes are sin-free (Hoskins-style),
+//     cheaper, and the same everywhere.
+//
 // One `uniforms` object (figureUniforms) is shared by every material of a figure, so the game
 // sets a character's ground, dimming, earned patches, inner light and glow channels in one place
 // (chars/dress.js wraps them).
@@ -43,11 +53,20 @@ const lin = (hex) => {
 //   from 1 in sculpt.py).
 const COMMON_GLSL = /* glsl */ `
   uniform float uDim;
-  float hh_hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-  float hh_hash2(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+  float hh_hash3(vec3 p) {
+    vec3 q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+  }
+  float hh_hash2(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
   vec3 hh_hash33(vec3 p) {
-    p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
-    return fract(sin(p) * 43758.5453);
+    vec3 q = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
   }
 `;
 
@@ -66,6 +85,10 @@ const PATTERN_GLSL = /* glsl */ `
   uniform vec4 uSlots[${MAX_SLOTS * 3}];
   uniform vec4 uBounce;          // rest-pose position, radius
   uniform vec3 uBounceColour;    // linear colour x strength
+  // The pixel footprint (set at the top of the colour block, in uniform control flow):
+  // rest-space metres per pixel, and surface-coordinate (_PUV) units per pixel.
+  float hhPx;
+  float hhUvPx;
 
   const vec3 DEF_GROUND = ${lin("#BFAF8A")};
   const vec3 DEF_STRIPE = ${lin("#4E5A74")};
@@ -88,16 +111,16 @@ const PATTERN_GLSL = /* glsl */ `
     return a.z > a.x && a.z > a.y ? P.xy : (a.x > a.y ? P.zy : P.xz);
   }
   bool hasUV(vec2 puv) { return puv.x > -999.0; }
-  // Stripes of relative width w that fade to their mean once finer than a pixel (no shimmer).
-  float stripe(float x, float width) {
-    float w = fwidth(x);
+  // Stripes of relative width "width" that fade to their mean once finer than a pixel (no
+  // shimmer); w = how much x changes across a pixel.
+  float stripe(float x, float width, float w) {
     float d = abs(fract(x) - 0.5);
     float s = smoothstep(0.5 - width - w, 0.5 - width + w, d);
     return mix(s, 2.0 * width, smoothstep(0.25, 0.6, w));
   }
-  // A line of half-width hw (same units as d, the distance to it), thinned once below a pixel.
+  // A line of half-width hw (metres, like d, the distance to it), thinned once below a pixel.
   float aaLine(float d, float hw) {
-    float w = max(fwidth(d), 1e-6);
+    float w = max(hhPx, 1e-6);
     return (1.0 - smoothstep(hw - w, hw + w, d)) * min(1.0, 2.0 * hw / w);
   }
   float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }
@@ -128,7 +151,7 @@ const PATTERN_GLSL = /* glsl */ `
     float R = 0.16 * scale;
     float uw = u + 0.004 * scale * (2.0 * vnoise(vec3(v / 0.2, u * 3.0, 7.0)) - 1.0);   // edges wander
     float x = uw / R;
-    float mm = fract(x) * 160.0, w = fwidth(x) * 160.0;
+    float mm = fract(x) * 160.0, w = (has ? hhUvPx : hhPx) / R * 160.0;
     float bandD = band(mm, 0.0, 60.0, w) + band(mm, 160.0, 220.0, w);
     float pin = band(mm, 75.0, 90.0, w);
     bandD = mix(bandD, 60.0 / 160.0, smoothstep(20.0, 40.0, w));
@@ -144,8 +167,9 @@ const PATTERN_GLSL = /* glsl */ `
     vec3 Ps = P / scale;
     if (id < 1.5) {                       // plaid
       vec2 g = uv / 0.075;
-      float bx = stripe(g.x, 0.17), by = stripe(g.y, 0.17);
-      float lx = stripe(g.x + 0.5, 0.03), ly = stripe(g.y + 0.5, 0.03);
+      float gw = hhPx / (0.075 * scale);
+      float bx = stripe(g.x, 0.17, gw), by = stripe(g.y, 0.17, gw);
+      float lx = stripe(g.x + 0.5, 0.03, gw), ly = stripe(g.y + 0.5, 0.03, gw);
       col *= 1.0 - 0.32 * bx - 0.32 * by + 0.12 * bx * by;
       col = mix(col, col * vec3(1.35, 1.25, 0.9) + 0.06, 0.6 * max(lx, ly) * (1.0 - bx) * (1.0 - by));
       return col * (0.94 + 0.12 * vnoise(Ps * 140.0));
@@ -153,13 +177,13 @@ const PATTERN_GLSL = /* glsl */ `
     if (id < 2.5) {                       // burlap: coarse weave and slubs
       vec2 g = uv / 0.007;
       float w = abs(sin(g.x * 3.1416)) * abs(sin(g.y * 3.1416));
-      float fade = 1.0 - smoothstep(0.3, 0.9, fwidth(g.x));
+      float fade = 1.0 - smoothstep(0.3, 0.9, hhPx / (0.007 * scale));
       float slub = vnoise(vec3(uv.x * 30.0, uv.y * 400.0, 0.0)) * vnoise(vec3(uv.x * 400.0, uv.y * 30.0, 3.0));
       return col * (0.92 + fade * (0.2 * w - 0.1) + 0.25 * (slub - 0.25) + 0.1 * (vnoise(Ps * 40.0) - 0.5));
     }
     if (id < 3.5) {                       // pinstripe (vertical)
       float u = (abs(N.z) > abs(N.x) ? P.x : P.z) / (0.028 * scale);
-      return mix(col, col + vec3(0.13, 0.12, 0.14), stripe(u, 0.06)) * (0.95 + 0.08 * vnoise(Ps * 90.0));
+      return mix(col, col + vec3(0.13, 0.12, 0.14), stripe(u, 0.06, hhPx / (0.028 * scale))) * (0.95 + 0.08 * vnoise(Ps * 90.0));
     }
     if (id < 4.5 || (id > 8.5 && id < 9.5)) { // fur / hair: strands along the surface, clumps
       float clump = vnoise(Ps * 38.0);
@@ -168,7 +192,7 @@ const PATTERN_GLSL = /* glsl */ `
     }
     if (id < 5.5) {                       // wool: soft weave, blotches of wear
       vec2 g = uv / 0.006;
-      float fade = 1.0 - smoothstep(0.3, 0.9, fwidth(g.x));
+      float fade = 1.0 - smoothstep(0.3, 0.9, hhPx / (0.006 * scale));
       float w = abs(sin(g.x * 3.1416 + sin(g.y * 0.7))) * abs(sin(g.y * 3.1416));
       return col * (0.9 + fade * (0.14 * w - 0.07) + 0.3 * (vnoise(Ps * 9.0) - 0.5) + 0.08 * (vnoise(Ps * 120.0) - 0.5));
     }
@@ -177,7 +201,7 @@ const PATTERN_GLSL = /* glsl */ `
       return col * (0.7 + 0.55 * s) + vec3(0.04, 0.03, 0.0) * step(0.8, s);
     }
     if (id < 7.5) {                       // rope: twisted strands
-      return col * (1.08 - 0.35 * stripe((Ps.x + Ps.y + Ps.z) / 0.009, 0.18));
+      return col * (1.08 - 0.35 * stripe((Ps.x + Ps.y + Ps.z) / 0.009, 0.18, 1.732 * hhPx / (0.009 * scale)));
     }
     if (id < 8.5) return col * (0.92 + 0.1 * vnoise(Ps * 60.0)); // velvet: sheen added with the rim
     return ticking(col, P, N, puv, scale, R1);
@@ -203,10 +227,10 @@ const PATTERN_GLSL = /* glsl */ `
       float border = R3.w > 0.0 ? R3.w : 0.02;
       vec2 g = planeUV(P, N) / border;
       vec2 gw = planeUV(P, N) / 0.008;
-      float weave = sin(gw.x * 3.1416) * sin(gw.y * 3.1416) * (1.0 - smoothstep(0.3, 0.9, fwidth(gw.x)));
+      float weave = sin(gw.x * 3.1416) * sin(gw.y * 3.1416) * (1.0 - smoothstep(0.3, 0.9, hhPx / 0.008));
       vec3 s = pal(A.w, DEF_TINTS[0] * 1.3) * (1.0 + 0.05 * weave) * (0.95 + 0.1 * vnoise(P * 50.0));
       float inBorder = 1.0 - smoothstep(border * 0.85, border, d);
-      float crossed = max(stripe(g.x + g.y, 0.1), stripe(g.x - g.y, 0.1));
+      float crossed = max(stripe(g.x + g.y, 0.1, 1.414 * hhPx / border), stripe(g.x - g.y, 0.1, 1.414 * hhPx / border));
       s = mix(s, stitchCol, 0.9 * crossed * inBorder);
       return s * (1.0 - 0.45 * aaLine(d, 0.004));
     }
@@ -226,13 +250,13 @@ const PATTERN_GLSL = /* glsl */ `
       float a = hh_hash3(c1 + 5.3) * 3.1416;
       vec2 ruv = mat2(cos(a), sin(a), -sin(a), cos(a)) * planeUV(P, N);
       vec2 g = ruv / 0.008;
-      float fade = 1.0 - smoothstep(0.3, 0.9, fwidth(g.x));
+      float fade = 1.0 - smoothstep(0.3, 0.9, hhPx / 0.008);
       c = tint * (0.94 + 0.12 * hh_hash3(c1 + 9.1)) * (1.0 + 0.06 * sin(g.x * 3.1416) * sin(g.y * 3.1416) * fade)
             * (0.95 + 0.1 * vnoise(P * 50.0));
       // Pale dashes 10 mm in from the border: 6 x 20 mm every 30 mm, each a little askew.
       vec3 tdir = normalize(cross(N, nb) + 1e-5);
       float s = dot(P, tdir) / 0.03;
-      float fs = fract(s), ws = fwidth(s);
+      float fs = fract(s), ws = hhPx / 0.03;
       float on = mix(band(fs, 0.0, 0.667, ws), 0.667, smoothstep(0.3, 0.6, ws));
       float tilt = (hh_hash2(vec2(floor(s), dot(c1, vec3(1.0, 7.0, 13.0)))) - 0.5) * 0.54;
       c = mix(c, stitchCol, 0.85 * on * aaLine(abs(e - 0.010 - (fs - 0.333) * 0.03 * tilt), 0.003));
@@ -248,7 +272,7 @@ const PATTERN_GLSL = /* glsl */ `
     float worn = smoothstep(0.45, 0.75, W + 0.35 * (2.0 * vnoise(P / 0.18) - 1.0));
     c = mix(c, pal(R2.x, mix(vec3(luma(c)), c, 0.7) * 1.5 + 0.012), 0.8 * worn);
     vec2 uv = planeUV(P, N);
-    float hatch = max(stripe(uv.x / 0.008, 0.2), stripe(uv.y / 0.008, 0.2));
+    float hatch = max(stripe(uv.x / 0.008, 0.2, hhPx / 0.008), stripe(uv.y / 0.008, 0.2, hhPx / 0.008));
     c *= 1.0 - 0.1 * hatch * smoothstep(0.5, 0.7, worn);
     // Moth holes: 3D cells; painted, never transparent.
     float hc = R3.x > 0.0 ? R3.x : 0.07;
@@ -283,8 +307,12 @@ const PATTERN_GLSL = /* glsl */ `
 const COLOUR_GLSL = /* glsl */ `
   float hhBase = 0.0;
   {
+    // Every derivative the patterns need, here where control flow is still uniform.
+    hhPx = 0.6 * (length(dFdx(vRest)) + length(dFdy(vRest)));
+    vec2 puvW = fwidth(vPuv);
+    hhUvPx = max(puvW.x, puvW.y);
     vec2 puv = vPuv;
-    if (fwidth(puv.x) > 0.05 || fwidth(puv.y) > 0.05) puv = vec2(-1000.0);
+    if (puvW.x > 0.05 || puvW.y > 0.05) puv = vec2(-1000.0);
     int region = int(vRegion + 0.5);
     hhBase = uRegions[region * 4].x;
     diffuseColor.rgb = regionColour(diffuseColor.rgb, region, vRest, normalize(vRestN), puv, vW, vAO) * vAO * (1.0 - 0.3 * uDim);
@@ -399,7 +427,9 @@ export function characterMaterial(kind, { rim = 0x8fa3ff, rimPower = 0.55, unifo
       .replace("#include <color_fragment>", "#include <color_fragment>\n" + COLOUR_GLSL)
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" + EMISSIVE_GLSL);
   };
-  m.customProgramCacheKey = () => "hh-character-2-" + kind;
+  // The kinds differ only in uniforms (roughness, metalness), so they share one program: a cache
+  // key may vary only with the shader code, or every kind compiles its own identical copy.
+  m.customProgramCacheKey = () => "hh-character-3";
   return m;
 }
 

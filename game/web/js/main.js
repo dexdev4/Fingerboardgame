@@ -3,12 +3,19 @@
 // and the cast around that one stage. This file wires it together:
 //   renderer (engine/renderer.js) → stage (world/stage.js) → the cast's figures (chars/cast.js,
 //   the test puppet standing in for models that have not landed yet) → the troupe and the
-//   camera director (ui/) → the screens → the frame loop (engine/loop.js).
+//   camera director (ui/) → the screens → the frame loop (engine/loop.js). The vignette and the
+//   grain are the last draw of every frame (render/film.js).
+//
+// Screen changes (go): only the screen being shown takes input. The one being left is inert at
+// once (its buttons stop taking taps while it fades out), presses on the keyboard that nobody
+// took are forgotten, and a change that dips to black is pending until the curtain is down:
+// another request meanwhile changes where it goes instead of starting a second change.
 //
 // Query parameters (tests and screenshots):
 //   ?screen=title|cast|stroll   start there          ?c=<index>   the character (gallery; stroll leader)
 //   ?quality=low|high           force the tier       ?still=1     freeze time after the first second
 //   ?stats=1                    a small frame counter in the corner
+//   ?twos=1                     the cast animated "on twos" (poses held 1/12 s, like stop-motion)
 //
 // For the Android shell: window.game = { onBack() → handled?, onPause(), onResume() }, plus
 // debug() (renderer.info and the state of every screen) and test hooks for the browser test.
@@ -20,6 +27,7 @@ import { createRenderer } from "./engine/renderer.js";
 import { createLoop } from "./engine/loop.js";
 import { createKeys } from "./engine/input.js";
 import { createStage, STAGE_RENDER } from "./world/stage.js";
+import { createFilm } from "./render/film.js";
 import { CAST, makeFigure } from "./chars/cast.js";
 import { createTroupe } from "./ui/troupe.js";
 import { createDirector } from "./ui/director.js";
@@ -28,6 +36,9 @@ import { refreshSketches } from "./ui/dom.js";
 import { createTitle } from "./ui/title.js";
 import { createGallery } from "./ui/gallery.js";
 import { createStroll } from "./ui/stroll.js";
+
+// The module graph has loaded: index.html's boot watchdog stands down.
+window.__hhBooted = true;
 
 /** Shown on the title screen (keep in step with versionName in game/android/AndroidManifest.xml). */
 export const VERSION = "0.1";
@@ -71,7 +82,7 @@ async function boot() {
   let loaded = 0;
   const figures = await Promise.all(
     CAST.map((c) =>
-      makeFigure(c.key).then((f) => {
+      makeFigure(c.key, { castShadow: false }).then((f) => {
         loading.progress(0.3 + 0.45 * (++loaded / CAST.length));
         return f;
       }),
@@ -80,7 +91,7 @@ async function boot() {
 
   const camera = new THREE.PerspectiveCamera(34, view.width / view.height, 0.1, 400);
   const director = createDirector(camera);
-  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier });
+  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier, twos: query.get("twos") === "1" });
   // Each idles in its own time: start their idle loops at different points.
   troupe.actors.forEach((a, i) => a.anim.update(2.3 + i * 3.7));
   const keys = createKeys();
@@ -88,37 +99,77 @@ async function boot() {
   const ctx = { stage, troupe, director, camera, view, canvas, keys, version: VERSION, query, curtain, go, back: () => window.game.onBack() };
   const screens = { title: createTitle(ctx), cast: createGallery(ctx), stroll: createStroll(ctx) };
   const ui = document.getElementById("ui");
-  for (const s of Object.values(screens)) ui.append(s.el);
+  for (const s of Object.values(screens)) {
+    s.el.inert = true; // nothing takes input until it is the screen shown
+    ui.append(s.el);
+  }
 
   let readyAfter = Infinity;
-  /** Change screen. Moves that teleport everyone (into or out of the stroll) dip to black first. */
+  /** A change waiting for the curtain to come down: { name, params }, retargeted by later requests. */
+  let pending = null;
+  /**
+   * Change screen. Moves that teleport everyone (into or out of the stroll) dip to black first;
+   * while the curtain is coming down, another request changes where it goes. Returns false
+   * when there is nothing to do.
+   */
   function go(name, params = {}) {
-    const next = screens[name], from = screen ? screen.name : null;
-    if (!next || next === screen) return;
+    const next = screens[name];
+    if (!next) return false;
+    if (pending) {
+      pending.name = name;
+      pending.params = params;
+      return true;
+    }
+    if (next === screen) return false;
+    const from = screen ? screen.name : null;
     delete body.dataset.ready;
-    const swap = () => {
-      screen?.exit(name);
-      screen = next;
-      body.dataset.screen = name;
-      next.layout?.();
-      next.enter(params, from);
-      requestAnimationFrame(() => refreshSketches(next.el));
-      readyAfter = loop.frames + 1;
-    };
-    if (from && (name === "stroll" || from === "stroll")) curtain.close(swap);
-    else swap();
+    if (screen) screen.el.inert = true; // its buttons stop taking taps now, not after the fade
+    if (from && (name === "stroll" || from === "stroll")) {
+      pending = { name, params };
+      curtain.close(() => {
+        const p = pending;
+        pending = null;
+        if (screens[p.name] === screen) {
+          screen.el.inert = false; // asked to go back where it was: stay
+          readyAfter = loop.frames + 1;
+        } else swap(screens[p.name], p.name, p.params, from);
+      });
+    } else swap(next, name, params, from);
+    return true;
   }
+  function swap(next, name, params, from) {
+    screen?.exit(name);
+    keys.flush(); // a key pressed on the last screen is not acted on by this one
+    screen = next;
+    next.el.inert = false;
+    body.dataset.screen = name;
+    next.layout?.();
+    next.enter(params, from);
+    requestAnimationFrame(() => refreshSketches(next.el));
+    readyAfter = loop.frames + 1;
+  }
+
+  // The vignette and the grain: the last draw of every frame, at the canvas's resolution.
+  const film = createFilm();
+  stage.scene.add(film.mesh);
+  film.setPixelRatio(view.pixelRatio);
 
   function update(dt) {
     screen?.update(dt);
     troupe.update(dt);
     director.update(dt, view.width, view.height);
     stage.update(dt, camera);
+    film.update(dt);
   }
 
   const stats = query.get("stats") === "1" ? document.body.appendChild(Object.assign(document.createElement("p"), { className: "stats" })) : null;
-  let statsAt = 0;
+  let statsAt = 0, shadowMoves = -1;
   function render() {
+    // The shadow map is drawn only when the stage moves its shadow box (nothing that casts moves).
+    if (stage.shadowMoves !== shadowMoves) {
+      shadowMoves = stage.shadowMoves;
+      view.updateShadows();
+    }
     view.render(stage.scene, camera);
     if (!body.dataset.ready && screen && loop.frames >= readyAfter && !curtain.busy && (screen.ready ? screen.ready() : true)) body.dataset.ready = "1";
     if (stats && performance.now() - statsAt > 500) {
@@ -128,15 +179,23 @@ async function boot() {
     }
   }
 
-  const loop = createLoop(update, render, { still, onFrame: (ms, busy) => view.frame(ms, busy) });
+  const loop = createLoop(update, render, {
+    still,
+    onFrame: (ms, busy) => {
+      if (view.frame(ms, busy)) film.setPixelRatio(view.pixelRatio);
+    },
+  });
 
   // Window changes, pause and resume, a lost picture.
-  const onResize = () => {
+  const fit = () => {
     view.resize();
     camera.aspect = view.width / view.height;
     screen?.layout?.();
     refreshSketches();
-    if (loop.paused && !view.lost) {
+  };
+  const onResize = () => {
+    fit();
+    if (loop.paused && !view.lost && !notice.visible) {
       director.update(0, view.width, view.height);
       render();
     }
@@ -151,10 +210,18 @@ async function boot() {
     clearTimeout(restoreTimer);
     restoreTimer = setTimeout(() => notice.show("Still dark", "The picture has not come back. Reopen the game to light it again."), 6000);
   };
-  view.onRestored = () => {
+  // Every program is rebuilt after a restore: compile them before the first frame (the notice
+  // stays up meanwhile), instead of freezing on a frame that links them all at once.
+  view.onRestored = async () => {
     clearTimeout(restoreTimer);
+    fit();
+    try {
+      await view.renderer.compileAsync(stage.scene, camera);
+    } catch {
+      /* compiling early is only an optimisation */
+    }
+    if (view.lost) return; // lost again meanwhile
     notice.hide();
-    onResize();
     loop.resume("lost");
   };
 
@@ -187,6 +254,7 @@ async function boot() {
         geometries: info.memory.geometries,
         textures: info.memory.textures,
         frameMs: s.frameMs,
+        missRate: s.missRate,
         resolutionSteps: s.steps,
         paused: loop.paused,
         pausedFor: loop.reasons,

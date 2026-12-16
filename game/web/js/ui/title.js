@@ -10,8 +10,8 @@ import { logo } from "./logo.js";
 /** Which line-up spot each CAST index takes: the hero in the middle, the count left, the werewolf right. */
 export const LINEUP_SLOT = [1, 0, 2];
 
-/** How much nearer than the stage's wide view the title camera sits (m): the three read as the stars. */
-const CLOSER = 2.6;
+/** How much nearer than the stage's wide view the title camera sits (m), and how much lower it aims: the three read as the stars, about a quarter of the screen's height. */
+const CLOSER = 4.5, LOWER = 0.55;
 
 /**
  * @param {object} ctx  the app context from main.js
@@ -73,10 +73,10 @@ export function createTitle(ctx) {
   /** The wide view, drifting: a slow figure-of-eight dolly and a gentle sway of the aim. */
   function aim(smooth = 1.1) {
     pos.x = wide.position[0] + 0.9 * Math.sin(t * 0.083);
-    pos.y = wide.position[1] - 0.12 + 0.12 * Math.sin(t * 0.131 + 1.1);
+    pos.y = wide.position[1] - 0.2 + 0.12 * Math.sin(t * 0.131 + 1.1);
     pos.z = wide.position[2] - CLOSER + 0.55 * Math.cos(t * 0.061);
     look.x = wide.target[0] + 0.35 * Math.sin(t * 0.083 - 0.7);
-    look.y = wide.target[1] - 0.22 + 0.06 * Math.sin(t * 0.11);
+    look.y = wide.target[1] - LOWER + 0.06 * Math.sin(t * 0.11);
     look.z = wide.target[2];
     director.aim(pos, look, wide.fov, { smooth });
   }

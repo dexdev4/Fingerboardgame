@@ -3,19 +3,20 @@
 // this file, so node tests and the UI can read it too.
 //
 // The look: a moonlit night that is blue-violet above and misty teal-grey near the ground, a
-// bone-white moon, and only three warm things (pumpkin, candle, lantern) plus a pinch of sickly
-// green. The sky, the mist and the paper-cut backdrop are drawn unlit, so they show exactly
+// bone-white moon with a sickly green rim to its halo, and only three warm things (pumpkin,
+// candle, lantern) plus deliberate touches of that green (will-o'-wisps, two lit windows, moss
+// low on the stones, fireflies). The sky, the mist and the paper-cut backdrop are drawn unlit, so they show exactly
 // these values; the lit props are tone mapped by the renderer and come out a little deeper.
 
 export const PALETTE = Object.freeze({
   // Sky from straight up down to the horizon. `horizon` is also the fog colour, so the far
   // ground, the backdrop's feet and the sky's edge melt into one another.
-  sky: { zenith: 0x04041a, upper: 0x150d40, mid: 0x2c1f62, low: 0x473f86, horizon: 0x5e6e98 },
-  moon: { disc: 0xf4eddb, shade: 0xc7c2ab, halo: 0xaebfe6, haloTint: 0xb9d6b4, cloud: 0x2b2856, cloudLit: 0x98a2cf },
+  sky: { zenith: 0x04041a, upper: 0x150d40, mid: 0x2a1f5c, low: 0x352f62, horizon: 0x4b615d },
+  moon: { disc: 0xf4eddb, shade: 0xc7c2ab, halo: 0xaebfe6, haloTint: 0x9ed890, cloud: 0x2b2856, cloudLit: 0x98a2cf },
   stars: [0xffffff, 0xc9d4ff, 0xffe7c2, 0xcfeec8],
 
-  fog: 0x5e6e98, // = sky.horizon
-  mist: 0x8e9ec0, // drifting ground fog: a little lighter than the air behind it
+  fog: 0x4b615d, // = sky.horizon: a teal-grey haze, so the warm lights and the rims stand out of a darker middle distance
+  mist: 0x7a9185, // drifting ground fog: a little lighter than the air behind it, the same teal-grey
 
   // Lights. The moon is the key (cool, from the upper back-left), the hemisphere a violet fill.
   light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a },
@@ -54,8 +55,8 @@ export const PALETTE = Object.freeze({
   },
 
   // Paper-cut backdrop layers, nearest first: each one lighter and bluer than the one before.
-  flats: [0x17163a, 0x21214f, 0x2c3064, 0x3a4379, 0x4a568b],
-  flatsMist: 0x61719b, // what the foot of every layer fades into
+  flats: [0x17163a, 0x1f2049, 0x292e5a, 0x334068, 0x3d5170],
+  flatsMist: 0x4e6462, // what the foot of every layer fades into (the haze, a shade lighter)
 
   shadow: 0x0b0a16, // for blob shadows under characters on the low tier
 });

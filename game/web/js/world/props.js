@@ -10,7 +10,8 @@
 //   c.sources  []      where real light comes from: { x, y, z, sway, phase, candle, power }
 //   c.clear    []      { x, z, r } circles where no stubble grows
 //
-// Nothing here stands on the lane (|z| < 1.5).
+// Nothing stands on the lane (|z| < 1.5) except the two field gates shut across its ends
+// (x = ±GATE_X), just past where the walk stops (stage.walk: x ±14), so the lane visibly ends.
 
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
@@ -452,6 +453,39 @@ function fence(c, rand, x0, z0, x1, z1, { height = 1.05, gone = 0.3, color = C.w
   }
 }
 
+/** Where the field gates stand across the lane, |x| (the walk ends at ±14). */
+export const GATE_X = 14.3;
+
+/**
+ * A field gate shut across the lane at x, seen from the lane side `side` (+1: the lane is at
+ * smaller x): two heavy posts just off the lane, five rails and a diagonal brace between them,
+ * the gate sagging on its hinges, and a short run of broken fence beyond each post.
+ */
+function fieldGate(c, rand, x, side) {
+  const z0 = -1.55, z1 = 1.55, front = -side; // the face towards the lane
+  for (const z of [z0, z1]) {
+    const y = heightAt(x, z);
+    c.lit.add(plank(0.16, 1.75, 0.16, { lean: rand.range(-0.05, 0.05), leanZ: rand.range(-0.04, 0.04), rough: 0.01, seed: z > 0 ? 3 : 4, taper: 0.12 }), place(x, y - 0.3, z, Math.PI / 2), C.woodDark, { tint: footTint(y, y + 0.6, C.earth, 0.7) });
+    for (let i = 0; i < 2; i++) stone(c, rand, x + rand.range(-0.25, 0.25), z + rand.range(-0.2, 0.2), rand.range(0.07, 0.11));
+    c.clear.push({ x, z, r: 0.3 });
+  }
+  // The gate: rails between the posts, sagging towards the far end, and a brace from the low
+  // hinge corner to the high latch corner (the way a real field gate is built).
+  const y = heightAt(x, 0), span = z1 - z0 - 0.2, sag = 0.07;
+  const gx = x + front * 0.11;
+  for (let i = 0; i < 5; i++) {
+    const ry = 0.22 + i * 0.2 + rand.range(-0.015, 0.015);
+    c.lit.add(new THREE.BoxGeometry(0.035, 0.085, span), place(gx, y + ry - sag / 2, 0, 0, sag / span + rand.range(-0.01, 0.01), 0), C.woodPale, { tint: (v, col) => col.multiplyScalar(0.78 + 0.05 * i) });
+  }
+  for (const z of [z0 + 0.15, z1 - 0.15]) c.lit.add(new THREE.BoxGeometry(0.04, 0.95, 0.09), place(gx, y + 0.6 - (z > 0 ? sag : 0), z, 0, 0, 0), C.wood); // stiles
+  const brace = Math.hypot(span - 0.2, 0.75);
+  c.lit.add(new THREE.BoxGeometry(0.03, brace, 0.08), place(gx + front * 0.03, y + 0.6 - sag / 2, 0, 0, side * Math.atan2(span - 0.2, 0.75), 0), C.wood);
+  // Broken fence running on beyond the posts, front and back, so the gate is part of a line.
+  fence(c, rand, x, z1 + 0.15, x + side * 0.4, 3.4, { height: 0.9, gone: 0.45, color: C.woodDark });
+  fence(c, rand, x + side * 0.3, -4.2, x, z0 - 0.15, { height: 0.95, gone: 0.35, color: C.woodPale });
+  weeds(c, rand, x - side * 0.3, z1 + 0.1, { n: 5, h: 0.6 });
+}
+
 // ---------------------------------------------------------------- harvest
 
 /** A round bale lying on its side (its end turned `yaw` from the camera) or a block bale. */
@@ -594,11 +628,13 @@ export function buildProps(c) {
   shock(c, rand, 16.5, -9.4, 1.9);
 
   // In front of the lane, framing the line-up: a carved pumpkin and weeds on the left, a
-  // lantern post on the right. They light the cast from both sides.
+  // lantern post on the right. They light the cast from both sides. The post stands right of
+  // the gallery's card edge and its lantern hangs outwards, so it is never half cut by the card
+  // and never wipes across the hero in the stroll.
   pumpkin(c, rand, -2.25, 1.95, 0.32, { face: 0, yaw: 0.5, power: 1.1 });
   pumpkin(c, rand, -2.95, 2.45, 0.19, { color: C.pumpkinRust });
   weeds(c, rand, -3.2, 2.9, { n: 8, h: 0.95 });
-  lanternPost(c, rand, 2.6, 1.95, -1, { h: 2.05, color: C.iron, power: 1.15 });
+  lanternPost(c, rand, 3.4, 1.95, 1, { h: 2.05, color: C.iron, power: 1.15 });
   weeds(c, rand, 3.0, 2.8, { n: 6, h: 0.75 });
   stone(c, rand, 2.2, 2.7, 0.16, C.stone.clone().lerp(C.earth, 0.6));
 
@@ -649,6 +685,11 @@ export function buildProps(c) {
     for (const s of [-1, 1]) glint(c, GLINT.eyes, x + s * size * 1.6, y, z, size, P.glow.eyes, { strength: 0.75, phase });
   }
   deadTree(c, rng(23), -23.5, -7.4, 5.5, { lean: 0.1, girth: 0.26 });
+
+  // The ends of the lane: a field gate shut across each, leaning on its posts, so the walk ends
+  // at something (the hero stops 0.8 m short of it).
+  fieldGate(c, rng(301), GATE_X, 1); // own seeds, so the props after them keep their looks
+  fieldGate(c, rng(302), -GATE_X, -1);
 
   // The near edge: dark shapes that slide past the camera and close the ends of the strip.
   headstone(c, rand, -16.6, 3.1, "round", 0.75, 1.0, { color: C.earth, tilt: [0.1, -0.16] });

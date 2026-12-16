@@ -7,6 +7,8 @@
 //   scene.add(...) is not needed: stage.scene has the sky, moon, lights, fog, ground and props
 //   stage.update(dt, camera) every frame: wind, mist, candles, embers, fireflies, bats, the
 //     windmill, and the lights and shadow box that follow the camera (no allocations)
+//   stage.shadowMoves         counts the shadow box's moves: the renderer draws the shadow map
+//     only when this changes (everything that casts a shadow here stands still)
 //   stage.spots.lineup / .hero, stage.walk: where the cast stands and walks (y = 0 there)
 //   stage.frame(camera, "front" | "side" | "wide", x): the three composed views
 //
@@ -18,8 +20,9 @@
 // exposure 1.15 (STAGE_RENDER), like the character preview.
 //
 // Cost (high tier): ~45k triangles in 16 meshes; a view draws 12-14 calls / 35-44k triangles,
-// and the moon's shadow pass adds 4 calls / 16-22k. The low tier has no shadow map, fewer
-// mist cards, fireflies, bats and less stubble.
+// and the moon's shadow pass adds 4 calls / 16-22k, but only on the frames where the shadow box
+// moves (every 2 m of camera travel). The low tier has no shadow map, fewer mist cards,
+// fireflies, bats and less stubble.
 
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
@@ -53,7 +56,7 @@ const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow 
  *   walk: { minX: number, maxX: number, z: number, halfDepth: number }, dispose(): void, quality: string,
  *   lights: { moon: THREE.DirectionalLight, fill: THREE.HemisphereLight, lamps: THREE.PointLight[] },
  *   frame(camera: THREE.PerspectiveCamera, view: string, x?: number): void, heightAt(x: number, z: number): number,
- *   stats: { triangles: number, meshes: number } }}
+ *   stats: { triangles: number, meshes: number }, readonly shadowMoves: number }}
  */
 export function createStage({ quality = "high" } = {}) {
   const low = quality === "low";
@@ -123,7 +126,7 @@ export function createStage({ quality = "high" } = {}) {
   const lanternColour = new THREE.Color(PALETTE.light.lantern), candleColour = new THREE.Color(PALETTE.light.candle);
   for (const lamp of lamps) scene.add(lamp);
 
-  let shadowX = NaN;
+  let shadowX = NaN, shadowMoves = 0;
   const offset = new THREE.Vector3();
 
   function update(dt, camera) {
@@ -141,6 +144,7 @@ export function createStage({ quality = "high" } = {}) {
     const sx = Math.round(cx / SHADOW_STEP) * SHADOW_STEP;
     if (sx !== shadowX) {
       shadowX = sx;
+      shadowMoves++;
       moon.target.position.set(sx, 0, -2);
       moon.position.copy(moon.target.position).addScaledVector(MOON_LIGHT, 40);
       moon.target.updateMatrixWorld();
@@ -201,5 +205,8 @@ export function createStage({ quality = "high" } = {}) {
     frame,
     heightAt,
     stats: { triangles: Math.round(triangles), meshes: owned.length },
+    get shadowMoves() {
+      return shadowMoves;
+    },
   };
 }

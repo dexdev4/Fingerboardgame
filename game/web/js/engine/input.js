@@ -1,7 +1,7 @@
 // Input helpers for touch, mouse and keyboard, all on pointer events (so a finger, a mouse and
 // a pen behave the same) and none allocating per frame.
 //
-//   const keys = createKeys();                 keys.held("ArrowLeft", "KeyA"), keys.take("Space"), keys.clear()
+//   const keys = createKeys();                 keys.held("ArrowLeft", "KeyA"), keys.take("Space"), keys.flush(), keys.clear()
 //   const pad = holdButton(el, { onDown, onUp });   pad.held while a pointer is down on el
 //   trackGestures(el, { onDrag, onDragEnd, onPinch, onTap, onWheel })
 //       one-finger drag (dx, dy in CSS px since the last move, plus a release velocity in px/s),
@@ -18,14 +18,25 @@ export function haptic(ms = 12) {
   }
 }
 
+/** Keys that activate a focused button: pressed on one, they belong to the button, not the game. */
+const ACTIVATE = new Set(["Space", "Enter", "NumpadEnter"]);
+
 /**
  * Keyboard state by KeyboardEvent.code. held() is true while any of the codes is down;
- * take() reports a press once (for jump and other one-off actions). Everything is released
- * when the window loses focus, so a key never sticks after an alt-tab.
+ * take() reports a press once (for jump and other one-off actions); flush() forgets presses
+ * nobody took (main.js calls it on every screen change, so a key pressed on one screen is never
+ * acted on by the next). Everything is released when the window loses focus, so a key never
+ * sticks after an alt-tab. Typing in a text field is ignored, and so are Space and Enter on a
+ * focused button (they press the button).
  */
-export function createKeys(target = window) {
+export function createKeys(target = globalThis.window) {
   const down = new Set(), pressed = new Set();
-  const ignore = (e) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+  const ignore = (e) => {
+    const el = e.target;
+    if (typeof HTMLElement === "undefined" || !(el instanceof HTMLElement)) return false;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return true;
+    return ACTIVATE.has(e.code) && el instanceof HTMLButtonElement;
+  };
   const onDown = (e) => {
     if (ignore(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!e.repeat) pressed.add(e.code);
@@ -38,7 +49,7 @@ export function createKeys(target = window) {
   };
   target.addEventListener("keydown", onDown);
   target.addEventListener("keyup", onUp);
-  window.addEventListener("blur", clear);
+  globalThis.window?.addEventListener("blur", clear);
   return {
     held(...codes) {
       for (let i = 0; i < codes.length; i++) if (down.has(codes[i])) return true;
@@ -49,11 +60,15 @@ export function createKeys(target = window) {
       for (let i = 0; i < codes.length; i++) if (pressed.delete(codes[i])) hit = true;
       return hit;
     },
+    /** Forget the presses nobody has taken (keys still held stay held). */
+    flush() {
+      pressed.clear();
+    },
     clear,
     dispose() {
       target.removeEventListener("keydown", onDown);
       target.removeEventListener("keyup", onUp);
-      window.removeEventListener("blur", clear);
+      globalThis.window?.removeEventListener("blur", clear);
     },
   };
 }

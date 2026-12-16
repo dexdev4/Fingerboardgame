@@ -576,3 +576,77 @@ test("animator: update() allocates no arrays or objects", async () => {
   assert.equal(anim.output.q, outputQ, "the output pose is reused");
   assert.equal(figure.bones.Hips.quaternion, hipsQ, "bones are written in place");
 });
+
+// ---- Hands that reach for something (the arm IK: armSpec at / atW / atHead) ----------------------
+
+/** A joint's position in another joint's frame after poseFK. */
+function inFrameOf(fk, joint, frame) {
+  const p = fk.pos[joint], o = fk.pos[frame], v = [0, 0, 0];
+  return qrotInv(v, fk.rot[frame], [p[0] - o[0], p[1] - o[1], p[2] - o[2]]);
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+for (const rigKey of Object.keys(RIGS)) {
+  test(`${rigKey}: the three cheers do what they say`, () => {
+    const pose = makePose(), fk = makeFK();
+    // Pomp claps: the hands meet in front of the chest.
+    {
+      const { rig, clips } = clipsFor(rigKey, "vampire");
+      const clip = clips.get("cheer");
+      let closest = Infinity, front = 0;
+      for (const t of times(clip, 240)) {
+        clips.sample("cheer", t, pose);
+        poseFK(rig, pose, fk);
+        const d = dist(fk.pos[B.LeftHand], fk.pos[B.RightHand]);
+        if (d < closest) {
+          closest = d;
+          front = inFrameOf(fk, B.LeftHand, B.Spine2)[2];
+        }
+      }
+      // (Short arms on a round body stop a little short: the hands may not go into the belly.)
+      const span = dist(fk.pos[B.LeftArm], fk.pos[B.RightArm]);
+      assert.ok(closest < 0.45 * span, `clap: the wrists come within ${closest.toFixed(3)} m (shoulders ${span.toFixed(3)} m apart)`);
+      assert.ok(front > 0.12, `clap: the hands meet ${front.toFixed(3)} m in front of the chest`);
+    }
+    // Woolgather shakes his fists: in front of the chest, between the belly and the head, never overhead.
+    {
+      const { rig, clips } = clipsFor(rigKey, "werewolf");
+      const clip = clips.get("cheer");
+      for (const t of times(clip, 60).slice(12, -12)) {
+        clips.sample("cheer", t, pose);
+        poseFK(rig, pose, fk);
+        for (const hand of [B.LeftHand, B.RightHand]) {
+          const v = inFrameOf(fk, hand, B.Spine2);
+          assert.ok(v[2] > 0.1, `shake: fist ${v[2].toFixed(3)} m in front of the chest at ${t.toFixed(2)} s`);
+          assert.ok(fk.pos[hand][1] < fk.pos[B.Head][1], `shake: fist below the head at ${t.toFixed(2)} s`);
+          assert.ok(fk.pos[hand][1] > fk.pos[B.Spine][1], `shake: fist above the belly at ${t.toFixed(2)} s`);
+        }
+      }
+    }
+    // The default cheer throws both arms up in a V.
+    {
+      const { rig, clips } = clipsFor(rigKey, "dummy");
+      clips.sample("cheer", clips.get("cheer").duration * 0.5, pose);
+      poseFK(rig, pose, fk);
+      for (const hand of [B.LeftHand, B.RightHand]) assert.ok(fk.pos[hand][1] > fk.pos[B.Head][1], "V: hands above the head");
+    }
+  });
+
+  test(`${rigKey}: the hat doff's hand goes to the top of the head, and the peak is marked`, () => {
+    const { rig, clips } = clipsFor(rigKey, "hero");
+    const clip = clips.get("signature");
+    assert.equal(clip.move, "hatTip");
+    const pose = makePose(), fk = makeFK();
+    clips.sample("signature", clip.duration * 0.19, pose); // the hat lifted clear of the head
+    poseFK(rig, pose, fk);
+    const v = inFrameOf(fk, B.RightHand, B.Head);
+    assert.ok(v[1] > rig.crown, `wrist ${v[1].toFixed(3)} m above the head joint (crown ${rig.crown.toFixed(3)})`);
+    // The IK aims the middle of the hand at the brim, so the wrist sits up to half a hand away.
+    const off = Math.hypot(v[0], v[2]);
+    assert.ok(off < 0.06 + 0.6 * rig.hand, `wrist ${off.toFixed(3)} m off the head's axis (hand ${rig.hand.toFixed(3)} m)`);
+    for (const key of PROFILE_KEYS) {
+      const sig = clipsFor(rigKey, key).clips.get("signature");
+      assert.ok(sig.marks.peak > 0.15 * sig.duration && sig.marks.peak < 0.6 * sig.duration, `${key}: peak at ${sig.marks.peak} of ${sig.duration}`);
+    }
+  });
+}

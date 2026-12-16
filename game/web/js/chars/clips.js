@@ -59,7 +59,8 @@ const toArray = (v) => (Array.isArray(v) ? [v[0], v[1], v[2]] : [v.x, v.y, v.z])
 /**
  * Measure a character. `rest` maps bone name → rest offset from its parent (arrays or {x, y, z},
  * as in `figure.rest`); `info` is the model's `extras.hollowHarvest` (`floor`, and optionally
- * `foot: { heel, toe }` = how far the sole reaches behind the ankle and beyond the toe joint).
+ * `foot: { heel, toe }` = how far the sole reaches behind the ankle and beyond the toe joint,
+ * and `crown` = the top of the head above the head joint).
  * Returns the offsets plus the lengths the clips work in (all metres).
  */
 export function makeRig(rest = DEFAULT_REST, info = {}) {
@@ -92,6 +93,8 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
     /** Spine to the arm joint, sideways. */
     shoulderHalf: Math.abs(off[B.LeftShoulder][0]) + Math.abs(off[B.LeftArm][0]),
     torso: off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1],
+    /** The top of the head above the head joint (a tenth of the height up to that joint, unless the model says). */
+    crown: info.crown ?? 0.1 * (ankleH + thigh + shin - off[B.LeftUpLeg][1] + off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1] + off[B.Neck][1] + off[B.Head][1]),
   };
 }
 
@@ -158,7 +161,7 @@ export function soleLow(rig, fk, side, out = _soleP) {
 
 // ---- The puppet: intentions in, rotations out -------------------------------------------------
 
-const armSpec = () => ({ out: 0, fwd: 0, elbow: 0, in: 0, hang: 1, shrug: 0, slump: 0, hand: [0, 0, 0] });
+const armSpec = () => ({ out: 0, fwd: 0, elbow: 0, in: 0, hang: 1, shrug: 0, slump: 0, hand: [0, 0, 0], at: [0, 0, 0], atW: 0, atHead: 0 });
 const footSpec = () => ({ x: 0, z: 0, yaw: 0, pitch: 0, lift: 0, curl: 1, plant: 1 });
 
 /** How straight a planted leg may get (part of its length): keeps a soft knee, never a snap. */
@@ -173,7 +176,11 @@ function makePuppet(rig, P) {
    *   pelvis, spine, chest, neck, head: [pitch, yaw, roll]; spine is shared by the three spine
    *   bones, chest is extra on the top one
    *   arm[0|1] (left, right): out, fwd, elbow, in, hang (see profiles.js), shrug, slump, and
-   *   hand [twist, sideways, curl]
+   *   hand [twist, sideways, curl]; optionally a point for the hand to reach: `at` (metres,
+   *   from the chest joint in the frame the angles are authored in, so `hang` 1 makes it level
+   *   whatever the chest does; or with atHead 1 in the head's frame from the head joint, so it
+   *   follows a nod; not mirrored for the right arm), pulled toward by atW (0 = the angles
+   *   alone, 1 = there; the angles still choose which way the elbow points)
    *   foot[0|1]: x, z = where the ankle stands when the foot is flat; yaw (toes out), pitch
    *   (+ = heel up on the ball of the foot, − = toes up on the heel), lift (above the floor),
    *   curl (1 = toes stay flat while the heel rises, 0 = pointed), plant (1 = the hips must
@@ -204,6 +211,7 @@ function makePuppet(rig, P) {
       a.out = pos.arms.out; a.fwd = pos.arms.fwd; a.elbow = pos.arms.elbow; a.in = pos.arms.in; a.hang = pos.arms.hang;
       a.shrug = pos.shrug; a.slump = pos.slump;
       vcopy(a.hand, pos.hand);
+      a.atW = 0; a.atHead = 0;
       f.x = s * pos.stance * rig.hipX; f.z = s * pos.lead * L * 0.5; f.yaw = pos.toeOut; f.pitch = 0; f.lift = 0; f.curl = 1; f.plant = 1;
       st.kneeOut[i] = pos.kneeOut;
     }
@@ -217,7 +225,7 @@ function makePuppet(rig, P) {
   const v0 = [0, 0, 0], v1 = [0, 0, 0], v2 = [0, 0, 0], v3 = [0, 0, 0], v4 = [0, 0, 0];
   const ax = [0, 0, 0], ay = [0, 0, 0], az = [0, 0, 0];
   const hipsPos = [0, 0, 0], chestFromHips = [0, 0, 0], hipsInChest = [0, 0, 0];
-  const U = [0, 0, 0], Fd = [0, 0, 0], Bend = [0, 0, 0], S = [0, 0, 0], E = [0, 0, 0], W = [0, 0, 0];
+  const U = [0, 0, 0], Fd = [0, 0, 0], Bend = [0, 0, 0], S = [0, 0, 0], E = [0, 0, 0], W = [0, 0, 0], T = [0, 0, 0];
   const AXIS_Z = [0, 0, 1];
 
   /** Ankle position, foot rotation and toe bend for one foot spec (the sole's contact stays put). */
@@ -312,10 +320,49 @@ function makePuppet(rig, P) {
     p[2] = cz + dz * rz * k;
   }
 
+  /**
+   * Two-bone IK for an arm toward its `at` point (the middle of the hand gets there), blended
+   * into the authored directions U (upper arm) and Fd (forearm) by atW. The elbow goes where the
+   * authored arm would put it (away from Bend), so the angles still decide the elbow's side. Uses S (the arm
+   * joint, chest frame), F (authored frame → chest frame) and the neck and head rotations
+   * finish() has just set (neckQ, headQ).
+   */
+  function reachFor(a, U, Fd, Bend) {
+    if (a.atHead > 0) {
+      // The head's frame: chest → neck joint → head joint (their rotations are set by now).
+      qrot(T, headQ, a.at);
+      vset(T, T[0] + rig.off[B.Head][0], T[1] + rig.off[B.Head][1], T[2] + rig.off[B.Head][2]);
+      qrot(T, neckQ, T);
+      vset(T, T[0] + rig.off[B.Neck][0], T[1] + rig.off[B.Neck][1], T[2] + rig.off[B.Neck][2]);
+      if (a.atHead < 1) {
+        qrot(v2, F, a.at);
+        vset(T, lerp(v2[0], T[0], a.atHead), lerp(v2[1], T[1], a.atHead), lerp(v2[2], T[2], a.atHead));
+      }
+    } else qrot(T, F, a.at); // the frame the angles are authored in (see `hang`)
+    const l1 = rig.upperArm, l2 = rig.foreArm + rig.hand * 0.5;
+    vsub(v3, T, S);
+    const d = clamp(vlen(v3), Math.abs(l1 - l2) + 0.05 * (l1 + l2), (l1 + l2) * 0.995);
+    vnorm(v3, v3);
+    // The elbow sits off the shoulder-to-hand line on the side away from the way the forearm
+    // folds (a hanging arm folding forward has its elbow behind that line).
+    vreject(v4, vset(v4, -Bend[0], -Bend[1], -Bend[2]), v3);
+    if (vdot(v4, v4) < 1e-6) vreject(v4, vset(v4, 0, -1, 0), v3);
+    vnorm(v4, v4);
+    const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
+    vset(v4, v3[0] * cosA + v4[0] * sinA, v3[1] * cosA + v4[1] * sinA, v3[2] * cosA + v4[2] * sinA); // upper arm
+    // Forearm: from the elbow to the target.
+    vset(v2, v3[0] * d - v4[0] * l1, v3[1] * d - v4[1] * l1, v3[2] * d - v4[2] * l1);
+    vnorm(v2, v2);
+    const w = clamp01(a.atW);
+    vnorm(U, vset(U, lerp(U[0], v4[0], w), lerp(U[1], v4[1], w), lerp(U[2], v4[2], w)));
+    vnorm(Fd, vset(Fd, lerp(Fd[0], v2[0], w), lerp(Fd[1], v2[1], w), lerp(Fd[2], v2[2], w)));
+  }
+  const neckQ = [0, 0, 0, 1], headQ = [0, 0, 0, 1];
+
   /** Aim one arm along its spec, keep it out of the trunk, and set the shoulder and the hand. */
   function solveArm(i, q) {
     const s = i ? -1 : 1, a = st.arm[i], sho = i ? B.RightShoulder : B.LeftShoulder;
-    // Shoulder: Rz(shrug)·Ry(−slump) for the left, mirrored for the right.
+    // Shoulder: Ry(−slump)·Rz(shrug) for the left (the product below), mirrored for the right.
     const hz = (s * a.shrug * DEG) / 2, hy = (-s * a.slump * DEG) / 2;
     const sz = Math.sin(hz), cz = Math.cos(hz), sy = Math.sin(hy), cy = Math.cos(hy);
     qset(Qsh, sz * sy, cz * sy, sz * cy, cz * cy);
@@ -337,9 +384,10 @@ function makePuppet(rig, P) {
     qrot(U, F, U);
     qrot(Fd, F, Fd);
     qrot(Bend, F, Bend);
-    // Keep the elbow, then the wrist (and the hand beyond it), out of the trunk.
     qrot(S, Qsh, rig.off[sho + 1]);
     vset(S, S[0] + rig.off[sho][0], S[1] + rig.off[sho][1], S[2] + rig.off[sho][2]);
+    if (a.atW > 0) reachFor(a, U, Fd, Bend);
+    // Keep the elbow, then the wrist (and the hand beyond it), out of the trunk.
     for (let n = 0; n < 2; n++) {
       vmadd(E, S, U, rig.upperArm);
       clear(E, s);
@@ -411,6 +459,8 @@ function makePuppet(rig, P) {
     vset(hipsInChest, -hipsInChest[0], -hipsInChest[1], -hipsInChest[2]);
     qypr(q[B.Neck], st.neck[1] * DEG, st.neck[0] * DEG, st.neck[2] * DEG);
     qypr(q[B.Head], st.head[1] * DEG, st.head[0] * DEG, st.head[2] * DEG);
+    qcopy(neckQ, q[B.Neck]);
+    qcopy(headQ, q[B.Head]);
     solveArm(0, q);
     solveArm(1, q);
     pose.jaw = clamp01(st.jaw);
@@ -564,7 +614,8 @@ const dwell = (x, e) => {
  *   clips.sample(name, t, pose)    fill `pose` for time t (seconds; loops wrap, one-shots hold)
  * `speed` is the ground speed (m/s) at which a gait's planted foot stands still; `air` marks
  * the airborne loop (fall); `start` is where a gait begins when set off from a standstill;
- * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled).
+ * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled;
+ * signature: peak, the height of the flourish, when an audience would react).
  */
 export function makeClips(rig, P) {
   const L = rig.leg, pos = P.posture, tempo = P.tempo;
@@ -702,7 +753,9 @@ export function makeClips(rig, P) {
     accent[I.accent]?.(u, t);
   });
 
-  // -- Jump: anticipation crouch, then the push off the toes; holds the stretch --
+  // -- Jump: anticipation crouch, then the push off the toes; holds the stretch. The arms swing
+  //    back in the crouch, then up and out to the sides (not forward over the face), a little
+  //    behind the shoulders with the elbows soft, so the head stays clear in profile --
   const J = P.jump;
   const jWind = J.wind / tempo, jPush = J.push / tempo, jHold = J.hold / tempo;
   add("jump", false, jWind + jPush + jHold, (t) => {
@@ -721,25 +774,31 @@ export function makeClips(rig, P) {
     st.chest[0] = lerp(st.chest[0], -5, 0.85 * e);
     st.neck[0] = lerp(st.neck[0] - J.bend * 0.35 * k, -3, 0.85 * head);
     st.head[0] = lerp(st.head[0] - J.bend * 0.35 * k, -10, 0.85 * head);
+    // The forearms fold straight forward (in 0) by the time the arms pass level, where any
+    // sideways fold would flip over (see solveArm); the fold is small up there anyway.
+    const level = smooth(armsUp / 0.6);
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
       f.pitch = 62 * e;
       f.curl = 1 - air;
       f.lift = 0.02 * L * air;
       st.kneeOut[i] += 6 * k;
-      a.fwd += -(48 + 8 * s) * armsBack * (1 - armsUp) + (J.arms - pos.arms.fwd + 6 * s) * armsUp;
-      a.out += 12 * armsBack + 6 * armsUp;
-      a.elbow = lerp(a.elbow + 28 * armsBack, 30 - 16 * air, armsUp);
-      a.in = lerp(a.in, 15, armsUp);
-      a.shrug += 10 * armsUp;
-      a.hang = lerp(a.hang, 0.3, armsUp);
+      // Raised past level, a positive `fwd` tips the arm back: the V opens behind the head.
+      a.fwd += -(48 + 8 * s) * armsBack * (1 - armsUp) + (50 + 4 * s - pos.arms.fwd) * armsUp;
+      a.out += 12 * armsBack * (1 - armsUp) + (J.arms + 4 * s - pos.arms.out) * armsUp;
+      a.elbow = lerp(a.elbow + 28 * armsBack, 18 - 8 * air, armsUp);
+      a.in = lerp(a.in, 0, level);
+      a.shrug += 12 * armsUp;
+      a.hang = lerp(a.hang, 0.35, armsUp);
       a.hand[2] -= 22 * armsUp * (1 - air);
+      a.hand[0] += 40 * armsUp; // palms turned up and out
     }
   }, { marks: { takeoff: jWind + jPush } });
 
-  // -- Fall: dropping through the air. Both arms are thrown up by the rush of air (one ahead,
-  //    one behind, so it reads from the side), the front knee is up and the other leg trails,
-  //    toes pointed; everything paddles a little, each limb in its own time --
+  // -- Fall: dropping through the air. The arms windmill out at shoulder height (one reaching
+  //    ahead, one behind, so it reads from the side and the head stays clear above them), the
+  //    front knee is up and the other leg trails, toes pointed; everything paddles a little,
+  //    each limb in its own time --
   const Fa = P.fall, fPeriod = Fa.period / tempo;
   add("fall", true, fPeriod, (t) => {
     rest();
@@ -764,28 +823,29 @@ export function makeClips(rig, P) {
       f.curl = 0;
       f.plant = 0;
       a.hang = 0.4;
-      a.shrug += 13 + 3 * k;
+      a.shrug += 8 + 3 * k;
+      // The forearms hang down from the elbows: the front arm folds with in 180 and the back
+      // arm with in 0 (both straight down its swing plane; a sideways fold could flip over).
+      a.in = i ? 180 : 0;
       if (i === 0) {
         // Left leg: knee up in front, the shin hanging under it.
         f.z = (0.17 + 0.04 * k) * L;
         f.lift = (Fa.tuck + 0.07 + 0.035 * k) * L;
         f.pitch = 30 + 8 * k;
-        // Left arm: up and behind.
-        a.fwd = -(Fa.arms + 40) + Fa.flail * Math.cos(th + 0.5);
-        a.out = 42 + Fa.flail * 0.6 * Math.sin(th + 0.5);
-        a.elbow = 46 + 14 * Math.sin(th - 0.4);
-        a.in = 170;
+        // Left arm: out to the side and behind, paddling.
+        a.out = Fa.arms + 0.3 * Fa.flail * Math.sin(th + 0.5);
+        a.fwd = -38 + Fa.flail * Math.cos(th + 0.5);
+        a.elbow = 24 + 12 * Math.sin(th - 0.4);
         a.hand[2] = 22 + 16 * Math.sin(th - 1.2);
       } else {
         // Right leg: trailing behind, nearly straight.
         f.z = -(0.3 + 0.04 * k) * L;
         f.lift = (Fa.tuck * 0.5 + 0.035 + 0.03 * k) * L;
         f.pitch = 46 - 8 * k;
-        // Right arm: up and ahead.
-        a.fwd = Fa.arms + 46 + Fa.flail * Math.cos(th + 2.9);
-        a.out = 34 + Fa.flail * 0.6 * Math.sin(th + 2.9);
-        a.elbow = 40 + 14 * Math.sin(th + 2);
-        a.in = 0;
+        // Right arm: out to the side and ahead, paddling the other way.
+        a.out = Fa.arms - 8 + 0.3 * Fa.flail * Math.sin(th + 2.9);
+        a.fwd = 42 + Fa.flail * Math.cos(th + 2.9);
+        a.elbow = 26 + 12 * Math.sin(th + 2);
         a.hand[2] = 22 + 16 * Math.sin(th + 1.2);
       }
     }
@@ -868,11 +928,12 @@ export function makeClips(rig, P) {
     st.jaw = clamp01(1.1 * bump(u, 0.12, 0.12) + pulse(u, 0.22, 0.28, 0.42, 0.6) * (0.5 + 0.5 * Math.sin(TAU * 14 * t)) * 0.7);
   });
 
-  // -- Cheer: a dip, then up on the toes with both arms thrown high in a V and pumped --
+  // -- Cheer: three ways, by the profile's cheer.style --
+  //    v:     a dip, then up on the toes with both arms thrown high in a V and pumped
+  //    clap:  quick little claps at chest height, then a stiff bow from the hips (a head waiter)
+  //    shake: both fists shaken at shoulder height with a heavy bounce, head ducked (shy)
   const Ch = P.cheer, cTime = Ch.time / tempo;
-  add("cheer", false, cTime, (t) => {
-    rest();
-    const u = t / cTime;
+  const cheerV = (t, u) => {
     const dip = pulse(u, 0, 0.09, 0.11, 0.2);
     const up = pulse(u, 0.11, 0.23, 0.74, 0.94);
     const upLate = pulse(u, 0.15, 0.29, 0.78, 0.98), upLater = pulse(u, 0.19, 0.35, 0.82, 1);
@@ -903,6 +964,60 @@ export function makeClips(rig, P) {
       a.hand[2] += -10 * raise + 22 * upLater * p_;
     }
     st.jaw = 0.5 * up;
+  };
+  // Where the hands meet in front of the chest (chest frame, from the chest joint): just clear
+  // of the profile's chest and belly, a little below the arm joints.
+  const sh = rig.shoulderHalf, chestFront = (P.body.depth + Math.max(0, P.body.forward)) * sh + rig.armRadius + 0.05 * rig.upperArm;
+  const cheerClap = (t, u) => {
+    const hands = pulse(u, 0.02, 0.12, 0.84, 0.95);                       // hands up together
+    const clap = pulse(u, 0.1, 0.14, 0.5, 0.56);                          // the claps
+    const bow = pulse(u, 0.54, 0.64, 0.74, 0.86), bowLate = pulse(u, 0.57, 0.67, 0.77, 0.9);
+    // Quick, small claps: the hands part a little and snap shut, about six a second.
+    const beat = TAU * 6 * tempo * t, open = clap * (0.5 + 0.5 * Math.cos(beat));
+    const snap = clap * Math.max(0, -Math.cos(beat)) ** 3;               // the moment they meet
+    st.chest[0] -= 4 * hands; st.head[0] -= 6 * clap; st.head[1] += 4 * clap * Math.sin(beat * 0.25);
+    st.drop += 0.008 * L * snap;
+    // The bow: from the hips, the back straight and stiff, head in line.
+    st.pelvis[0] += 26 * bow; st.spine[0] += 4 * bowLate - 2 * bow; st.chest[0] -= 3 * bow;
+    st.neck[0] += 4 * bowLate; st.head[0] += 6 * bowLate;
+    st.pz -= 0.05 * L * bow;
+    for (let i = 0; i < 2; i++) {
+      const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
+      f.pitch = -6 * bow; // weight back on the heels for balance
+      a.atW = hands;
+      vset(a.at, s * (0.012 + 0.07 * open * (1 - bow)), 0.25 * sh - 0.12 * rig.torso * bow, chestFront + 0.04 * L * (1 - bow));
+      // Elbows back by the sides, forearms forward and in (the authored fold sets the elbows' side).
+      a.elbow = lerp(a.elbow, 90, hands); a.in = lerp(a.in, 35, hands); a.out = lerp(a.out, 20, hands); a.fwd = lerp(a.fwd, 25, hands);
+      a.hand[2] = lerp(a.hand[2], -6, hands); a.hand[0] += 70 * hands;    // palms facing
+    }
+    st.jaw = 0.35 * clap * (0.5 + 0.5 * Math.cos(beat * 0.5));
+  };
+  const cheerShake = (t, u) => {
+    const fists = pulse(u, 0.04, 0.16, 0.8, 0.94);
+    const shake = pulse(u, 0.14, 0.2, 0.74, 0.82);
+    // The shake: both fists together, quick; the bounce: slow, heavy, the knees giving each time.
+    const sk = shake * Math.sin(TAU * 4.2 * tempo * t), bounce = shake * (0.5 - 0.5 * Math.cos(TAU * 2.1 * tempo * t));
+    st.drop += 0.06 * L * bounce + 0.02 * L * fists;
+    st.spine[0] += 6 * fists + 2 * bounce; st.chest[0] += 3 * fists;
+    st.neck[0] += 10 * fists + 2 * bounce; st.head[0] += 8 * fists - 3 * sk;   // ducked, peeking up
+    st.head[2] += 8 * fists; st.head[1] += 6 * fists;                           // a shy tilt
+    for (let i = 0; i < 2; i++) {
+      const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
+      a.atW = fists;
+      vset(a.at, s * 0.75 * sh, 0.35 * sh + 0.06 * L * sk, chestFront + 0.12 * L);
+      a.elbow = lerp(a.elbow, 100, fists); a.in = lerp(a.in, 20, fists); a.out = lerp(a.out, 24, fists); a.fwd = lerp(a.fwd, 40, fists);
+      a.hang = lerp(a.hang, 1, fists); // the fists' spot is level, however hunched he is
+      a.shrug += 10 * fists + 4 * bounce;
+      a.hand[2] = lerp(a.hand[2], -60, fists);                                  // fists
+      f.pitch = 6 * bounce;
+      st.kneeOut[i] += 8 * bounce;
+    }
+    st.jaw = 0.25 * shake;
+  };
+  const cheerFill = Ch.style === "clap" ? cheerClap : Ch.style === "shake" ? cheerShake : cheerV;
+  add("cheer", false, cTime, (t) => {
+    rest();
+    cheerFill(t, t / cTime);
   });
 
   // -- Signature moves --
@@ -910,6 +1025,7 @@ export function makeClips(rig, P) {
     /** A friendly wave (the neutral puppet). */
     wave: {
       time: 2.0,
+      peak: 0.35,
       fill(t, D) {
         const u = t / D;
         const up = pulse(u, 0.05, 0.25, 0.75, 0.97), upLate = pulse(u, 0.1, 0.32, 0.8, 1);
@@ -923,25 +1039,56 @@ export function makeClips(rig, P) {
         st.arm[0].out += 4 * upLate;
       },
     },
-    /** Tips his hat with a little bow, then his bones rattle in a shiver from head to toe. */
+    /**
+     * Doffs his hat: the head comes up, the right hand takes the brim and lifts the hat clear,
+     * sweeps it out to the side and forward at shoulder height and holds it through a courtly bow,
+     * brings it back, sets it on his head with a nod, and then his bones rattle in a shiver
+     * from head to toe. The hand goes to the hat by IK (a point in the head's frame, just above
+     * and in front of the crown), so it lands on the hat whatever the head is doing.
+     */
     hatTip: {
-      time: 2.5,
+      time: 3.2,
+      peak: 0.44,
       fill(t, D) {
         const u = t / D;
-        const reach = pulse(u, 0.02, 0.17, 0.36, 0.5), reachLate = pulse(u, 0.06, 0.2, 0.39, 0.53);
-        const tip = pulse(u, 0.16, 0.25, 0.3, 0.4), tipLate = pulse(u, 0.19, 0.29, 0.34, 0.45);
+        const reach = smooth(seg(u, 0.02, 0.14)), release = smooth(seg(u, 0.7, 0.8));
+        const lift = smooth(seg(u, 0.13, 0.22)) * (1 - smooth(seg(u, 0.6, 0.68)));     // the hat clear of the head
+        const sweep = smooth(seg(u, 0.22, 0.36)) * (1 - smooth(seg(u, 0.5, 0.6)));     // out at the side
+        const bow = pulse(u, 0.33, 0.41, 0.5, 0.58), bowLate = pulse(u, 0.35, 0.44, 0.52, 0.61);
+        const nod = pulse(u, 0.64, 0.68, 0.7, 0.76);
+        const up = reach * (1 - release);                                              // the arm is busy
         const a = st.arm[1], b = st.arm[0];
-        // Right hand up to the brim, elbow high and wide.
-        a.out += 30 * reach; a.fwd += 94 * reach + 8 * tip; a.elbow = lerp(a.elbow, 132 - 18 * tip, reach); a.in = lerp(a.in, 30, reach);
-        a.hang = lerp(a.hang, 0.15, reach); a.shrug += 14 * reach; a.hand[2] -= 26 * reachLate - 30 * tip; a.hand[0] += 30 * reach;
-        // The bow: one knee gives, the other arm drifts back for balance.
-        st.drop += 0.03 * L * tip;
-        st.pelvis[0] += 4 * tip; st.spine[0] += 13 * tip; st.spine[1] += 7 * reachLate; st.spine[2] += 4 * reach;
-        st.neck[0] += 9 * tipLate; st.head[0] += 15 * tipLate; st.head[2] += 6 * reachLate; st.head[1] += 8 * reachLate;
-        b.fwd -= 20 * tipLate; b.out += 12 * tipLate; b.elbow += 14 * tip; b.hand[2] -= 18 * tipLate;
-        st.foot[0].pitch = 8 * tip;
+        // The arm's own angles: hand up by the head, then swept out to the side and forward at
+        // shoulder height with the palm up (holding the hat out, so it reads from the side as
+        // well as from the front), lower in the bow, then back to rest.
+        const side = sweep;
+        a.out = lerp(a.out, lerp(32, 46 + 6 * bow, side), up);
+        a.fwd = lerp(a.fwd, lerp(100, 86 - 22 * bow, side), up);
+        a.elbow = lerp(a.elbow, lerp(118, 18, side), up);
+        a.in = lerp(a.in, lerp(25, 0, side), up);
+        a.hang = lerp(a.hang, 0.2, up);
+        a.shrug += 12 * up * (1 - side) + 6 * side;
+        a.hand[0] += 50 * side;
+        a.hand[2] += -20 * up + 26 * side;
+        // The hat: a point on the brim, just right of the middle of the forehead, rising as it lifts.
+        a.atHead = 1;
+        a.atW = up * (1 - side);
+        vset(a.at, -0.03 * rig.crown / 0.15, rig.crown * (1.05 + 0.8 * lift), rig.crown * 0.45);
+        // Chin up for the lift, a little turn toward the hat, and the bow from the hips with the
+        // spine kept long (courtly, not a slump); the left foot steps back for it.
+        const chinUp = up * (1 - side);
+        st.neck[0] -= 6 * chinUp; st.head[0] -= 9 * chinUp;
+        st.head[1] -= 10 * side; st.neck[1] -= 4 * side; st.head[2] += 5 * chinUp;
+        st.pelvis[0] += 14 * bow; st.spine[0] += 12 * bowLate; st.chest[0] -= 4 * bow;
+        st.neck[0] += 6 * bowLate + 7 * nod; st.head[0] += 10 * bowLate + 10 * nod;
+        st.spine[1] -= 8 * side; st.spine[2] += 3 * side;
+        st.drop += 0.025 * L * bow;
+        st.foot[0].z -= 0.12 * L * bow; st.foot[0].pitch = 26 * bow;
+        // The other hand comes to the belly for the bow.
+        b.fwd += 32 * bowLate; b.out += 10 * bowLate; b.elbow = lerp(b.elbow, 96, bowLate); b.in = lerp(b.in, 70, bowLate); b.hang = lerp(b.hang, 0.4, bowLate);
+        b.hand[2] -= 14 * bowLate;
         // The rattle: starts in the spine, spreads outward, dies away.
-        const e = pulse(u, 0.52, 0.56, 0.72, 0.92), eLate = pulse(u, 0.55, 0.6, 0.75, 0.96);
+        const e = pulse(u, 0.78, 0.81, 0.9, 0.98), eLate = pulse(u, 0.8, 0.84, 0.92, 1);
         if (e > 0 || eLate > 0) {
           const j1 = Math.sin(TAU * 12.5 * t), j2 = Math.sin(TAU * 16 * t + 1), j3 = Math.sin(TAU * 10 * t + 2), j4 = Math.sin(TAU * 19 * t + 0.5);
           st.spine[1] += 4 * e * j1; st.spine[2] += 3 * e * j2; st.chest[0] += 2 * e * j3;
@@ -960,6 +1107,7 @@ export function makeClips(rig, P) {
     /** Swirls the cape across his face with the right arm and leans back behind it. */
     capeSwirl: {
       time: 2.6,
+      peak: 0.3,
       fill(t, D) {
         const u = t / D;
         const wind = pulse(u, 0, 0.09, 0.11, 0.2);                       // gathers the cape out to the side
@@ -984,28 +1132,45 @@ export function makeClips(rig, P) {
         st.jaw = 0.35 * peek;
       },
     },
-    /** Sinks, then throws the head back and howls with the chest lifted. */
+    /**
+     * Sinks, then throws the head back and howls with the chest lifted and swelling, fists
+     * pulled in to the chest; the voice shakes the head (a vibrato) and the shoulders shiver;
+     * at the end he sags, spent, and the arms drop.
+     */
     howl: {
       time: 3.0,
+      peak: 0.42,
       fill(t, D) {
         const u = t / D;
         const wind = pulse(u, 0, 0.14, 0.17, 0.27);                                        // the breath in
         const up = pulse(u, 0.17, 0.3, 0.72, 0.9), upLate = pulse(u, 0.2, 0.34, 0.75, 0.94), upLater = pulse(u, 0.23, 0.39, 0.78, 1);
         const sag = pulse(u, 0.84, 0.92, 0.93, 1);                                          // spent
-        const vib = up * Math.sin(TAU * 5.5 * t) * pulse(u, 0.34, 0.42, 0.66, 0.74), sway = upLate * Math.sin(TAU * 0.8 * (t - 0.34 * D));
+        const hold = pulse(u, 0.34, 0.42, 0.68, 0.78);                                      // the long note
+        const vib = hold * Math.sin(TAU * 6 * t), vib2 = hold * Math.sin(TAU * 6 * t + 1.3);
+        const shiver = hold * Math.sin(TAU * 9.5 * t);
+        const sway = upLate * Math.sin(TAU * 0.8 * (t - 0.34 * D));
         const grow = seg(u, 0.3, 0.72);                                                     // the howl swells while it is held
+        const swell = hold * (0.5 + 0.5 * Math.sin(TAU * 0.9 * (t - 0.42 * D)));            // the chest filling between breaths
         st.drop += 0.11 * L * wind - 0.05 * L * up + 0.03 * L * sag;
         st.pz -= 0.02 * L * up;
         st.pelvis[0] += 6 * wind - 7 * up;
-        st.spine[0] += 14 * wind - (pos.spine + 10 + 4 * grow) * up + 5 * sag + 0.6 * vib; st.chest[0] += 5 * wind - (pos.chest + 8 + 4 * grow) * upLate + 0.8 * vib;
+        st.spine[0] += 14 * wind - (pos.spine + 10 + 4 * grow) * up + 5 * sag + 0.6 * vib;
+        st.chest[0] += 5 * wind - (pos.chest + 8 + 4 * grow + 4 * swell) * upLate + 0.8 * vib;
         st.spine[2] += 3 * sway; st.spine[1] += 2 * sway;
-        st.neck[0] += 12 * wind - (pos.neck + 16) * upLate + 6 * sag; st.head[0] += 10 * wind - (pos.head + 30 + 4 * grow) * upLater + 5 * sag + 1.5 * vib;
-        st.head[1] += 7 * sway; st.head[2] += 4 * sway;
+        st.neck[0] += 12 * wind - (pos.neck + 16) * upLate + 6 * sag; st.head[0] += 10 * wind - (pos.head + 30 + 4 * grow) * upLater + 5 * sag + 3 * vib;
+        st.head[1] += 7 * sway + 2 * vib2; st.head[2] += 4 * sway;
         for (let i = 0; i < 2; i++) {
           const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
-          a.shrug += 8 * wind - (pos.shrug + 4) * up; a.slump += 6 * wind - (pos.slump + 12) * upLate;
-          a.out += -4 * wind + 26 * upLate + 2 * vib; a.fwd += 10 * wind - 22 * upLate + 3 * s * sway; a.elbow += 30 * wind - 4 * upLate + 12 * sag; a.in = lerp(a.in, -10, upLate);
-          a.hang = lerp(a.hang, 0.5, upLate); a.hand[2] += -22 * wind + 30 * upLater; a.hand[0] -= 30 * upLate;
+          a.shrug += 8 * wind - (pos.shrug + 4) * up + 3 * shiver * (i ? -1 : 1) + 6 * swell;
+          a.slump += 6 * wind - (pos.slump + 12) * upLate;
+          // Fists drawn in to the chest while he howls, dropping as he sags.
+          const fists = upLate * (1 - 0.85 * sag);
+          a.atW = fists;
+          a.hang = lerp(a.hang, 0.6, upLate);
+          vset(a.at, s * 0.55 * rig.shoulderHalf, 0.05 * rig.shoulderHalf + 0.02 * L * swell, (P.body.depth + Math.max(0, P.body.forward)) * rig.shoulderHalf + rig.armRadius + 0.06 * L);
+          a.out = lerp(a.out - 4 * wind, 22, upLate); a.fwd = lerp(a.fwd + 10 * wind, 30, upLate);
+          a.elbow = lerp(a.elbow + 30 * wind, 110, upLate) + 14 * sag; a.in = lerp(a.in, 35, upLate);
+          a.hand[2] += -22 * wind - 45 * upLate * (1 - sag); a.hand[0] -= 20 * upLate;
           f.pitch = (8 + 8 * grow) * up * (i ? 0.5 : 1);
           st.kneeOut[i] += 6 * wind;
         }
@@ -1018,7 +1183,7 @@ export function makeClips(rig, P) {
   add("signature", false, sTime, (t) => {
     rest();
     sig.fill(t, sTime);
-  }, { move: P.signature in signatures ? P.signature : "wave" });
+  }, { move: P.signature in signatures ? P.signature : "wave", marks: { peak: sig.peak * sTime } });
 
   const names = Object.keys(clips);
   return {

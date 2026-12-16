@@ -6,9 +6,16 @@
 // through the animator (walk, run and sneak in place). "Game size" pulls the camera back to the
 // stroll's framing and turns them side-on, to see how they read in play.
 //
+// The back row is placed by the chosen one's height: behind a small character it steps further
+// back and wider apart, so nobody in the shadows looks bigger on screen than the star. Jumps
+// and cheers widen the framing for as long as they last, so raised hands and the top of a jump
+// stay in the picture.
+//
 // body[data-character] = the selected key, body[data-yaw] = its turntable angle (degrees),
 // body[data-clip] = the clip it is playing, body[data-game-size] = "1" | "0",
 // body[data-arrived] = "1" once the chosen one stands in its spot (the turntable works then).
+// (The per-frame ones are written only when they change.) Nothing here acts once the screen
+// has been left, even during its fade-out.
 
 import { CAST } from "../chars/cast.js";
 import { STAGE_VIEWS } from "../world/stage.js";
@@ -18,10 +25,12 @@ import { h, cut, sketch, press, ICONS } from "./dom.js";
 import { LINEUP_SLOT } from "./title.js";
 
 /**
- * A carousel: the chosen one front and centre (clear of the lantern post at x 2.6 and the
+ * A carousel: the chosen one front and centre (clear of the lantern post at x 3.4 and the
  * pumpkin at x -2.25 in front of the lane), the rest in a back row, the next one on the right.
  */
 const FRONT_X = 0, FRONT_Z = 0.55, BACK_X = 1.7, BACK_STEP = 1.4, BACK_Z = -1.6;
+/** A back-row figure may look at most this tall on screen, as a part of the chosen one; how far back the row may go (the field rises behind it). */
+const BACK_LOOKS = 0.8, BACK_Z_MAX = -4.2;
 /** How dark the two in the back row get (1 = fully lit). */
 const DIMMED = 0.12;
 /** The moves on the card: label → clip, and how each plays. */
@@ -48,34 +57,38 @@ export function createGallery(ctx) {
   const order = CAST.map((_, i) => i).sort((a, b) => (LINEUP_SLOT[a] ?? a) - (LINEUP_SLOT[b] ?? b));
 
   // ---- the DOM ----
-  const back = press(h("button", { class: "btn icon back", type: "button", "aria-label": "Back", html: ICONS.back }), () => ctx.back());
-  const sizeBtn = press(h("button", { class: "btn chip toggle", type: "button", "aria-pressed": "false", html: `${ICONS.size}<span>Game size</span>` }), () => setGameSize(!gameSize));
+  // Every control is dead once the screen has been left (its fade-out lasts a moment).
+  const live = (fn) => (e) => active && fn(e);
+  const back = press(h("button", { class: "btn icon back", type: "button", "aria-label": "Back", html: ICONS.back }), live(() => ctx.back()));
+  const sizeBtn = press(h("button", { class: "btn chip toggle", type: "button", "aria-pressed": "false", html: `${ICONS.size}<span>Game size</span>` }), live(() => setGameSize(!gameSize)));
   cut(back, 5);
   cut(sizeBtn, 9);
   sketch(back, 13);
   sketch(sizeBtn, 17);
-  const prevBtn = press(h("button", { class: "btn icon nav prev", type: "button", "aria-label": "Previous character", html: ICONS.prev }), () => step(-1));
-  const nextBtn = press(h("button", { class: "btn icon nav next", type: "button", "aria-label": "Next character", html: ICONS.next }), () => step(1));
+  const prevBtn = press(h("button", { class: "btn icon nav prev", type: "button", "aria-label": "Previous character", html: ICONS.prev }), live(() => step(-1)));
+  const nextBtn = press(h("button", { class: "btn icon nav next", type: "button", "aria-label": "Next character", html: ICONS.next }), live(() => step(1)));
   const dots = h("div", { class: "dots", role: "tablist", "aria-label": "Characters" });
   const dotFor = [];
   for (const i of order) {
-    const d = press(h("button", { class: "dot", type: "button", role: "tab", "aria-label": CAST[i].name }), () => select(i));
+    const d = press(h("button", { class: "dot", type: "button", role: "tab", "aria-label": CAST[i].name }), live(() => select(i)));
     dotFor[i] = d;
     dots.append(d);
   }
   const slider = h("input", { type: "range", min: "0", max: "100", step: "1", value: "0", "aria-label": "Zoom from the whole figure to the face" });
-  slider.addEventListener("input", () => (zoom = Number(slider.value) / 100));
+  slider.addEventListener("input", () => active && setZoom(Number(slider.value) / 100));
   const zoomBox = h("div", { class: "zoom" }, h("span", { class: "zi", html: ICONS.body }), slider, h("span", { class: "zi", html: ICONS.face }));
   const stagebar = h("div", { class: "stagebar" }, dots, zoomBox);
   const topbar = h("div", { class: "topbar" }, back, sizeBtn);
 
   const nameEl = h("h2", { class: "name" });
   const roleEl = h("p", { class: "role" });
-  const blurbEl = h("p", { class: "blurb" });
+  // The blurb in two lengths: the short one (same joke, fewer words) on short screens (CSS).
+  const blurbLong = h("span", { class: "long" }), blurbShort = h("span", { class: "short" });
+  const blurbEl = h("p", { class: "blurb" }, blurbLong, blurbShort);
   const abilitiesEl = h("ul", { class: "abilities", "aria-label": "Abilities" });
   const heightEl = h("p", { class: "height" });
   const moveBtns = MOVES.map((m, k) => {
-    const b = press(h("button", { class: "btn move", type: "button", "data-clip": m.clip }, m.label), () => playMove(m));
+    const b = press(h("button", { class: "btn move", type: "button", "data-clip": m.clip }, m.label), live(() => playMove(m)));
     cut(b, 60 + k, 1.6);
     return b;
   });
@@ -83,7 +96,7 @@ export function createGallery(ctx) {
   const panel = h("aside", { class: "panel", "aria-live": "polite" }, card, h("div", { class: "moves", role: "group", "aria-label": "Moves" }, moveBtns));
   cut(panel, 3, 3);
   sketch(panel, 71, { jitter: 2.2, over: 7 });
-  onSwipe(panel, (dir) => step(-dir));
+  onSwipe(panel, (dir) => active && step(-dir, true));
 
   const el = h("section", { class: "screen cast", "data-for": "cast", "aria-label": "The cast" }, topbar, prevBtn, nextBtn, stagebar, panel);
 
@@ -91,6 +104,9 @@ export function createGallery(ctx) {
   let sel = 0, yaw = 0, yawVel = 0, dragging = false, zoom = 0, gameSize = false, loop = "idle";
   let area = { shiftX: 0, shiftY: 0, w: 1, h: 1 }; // the part of the screen not under the card
   let active = false;
+  // How much the framing is widened for a jump or a cheer (0..1, eased), and what was last
+  // written to the body's data attributes.
+  let reach = 0, shownYaw = NaN, shownClip = null, shownArrived = null, zoomedShown = false;
   // Each character's face (world x, y, z), followed slowly, and the head's size from its rest pose.
   const face = actors.map(() => ({ x: 0, y: 0, z: 0, live: false }));
   const headSize = actors.map((a) => {
@@ -130,6 +146,8 @@ export function createGallery(ctx) {
   function setZoom(z) {
     zoom = Math.max(0, Math.min(1, z));
     slider.value = String(Math.round(zoom * 100));
+    const zoomed = zoom > 0.3;
+    if (zoomed !== zoomedShown) stagebar.classList.toggle("zoomed", (zoomedShown = zoomed));
   }
 
   function setGameSize(on) {
@@ -147,7 +165,8 @@ export function createGallery(ctx) {
     const c = CAST[i], a = actors[i];
     nameEl.textContent = c.name;
     roleEl.textContent = c.role;
-    blurbEl.textContent = c.blurb;
+    blurbLong.textContent = c.blurb;
+    blurbShort.textContent = c.card || c.blurb;
     abilitiesEl.replaceChildren(...c.abilities.map((t, k) => cut(h("li", { class: "chip" }, t), 90 + i * 3 + k, 1.4)));
     heightEl.textContent = `Height ${a.height.toFixed(2)} m${a.figure.fallback ? " · test puppet standing in" : ""}`;
     const sig = SIGNATURE_NAMES[a.anim.profile.signature];
@@ -161,8 +180,11 @@ export function createGallery(ctx) {
     document.body.dataset.character = c.key;
   }
 
+  let marked = null;
   function markMove(clip) {
-    for (const b of moveBtns) b.classList.toggle("on", b.dataset.clip === clip);
+    if (clip === marked) return;
+    marked = clip;
+    for (let k = 0; k < moveBtns.length; k++) moveBtns[k].classList.toggle("on", moveBtns[k].dataset.clip === clip);
   }
 
   function playMove(m) {
@@ -191,6 +213,16 @@ export function createGallery(ctx) {
     yawVel = 0;
     loop = "idle";
     const n = order.length, k = order.indexOf(i);
+    // The back row by the chosen one's height. The camera stands `d` in front of the chosen one
+    // (as aim() frames the whole figure); a figure of height H at distance D looks H / D tall,
+    // so the tallest in the back row steps far enough back to look at most BACK_LOOKS of the
+    // star. The row keeps its spacing, so further back it closes in towards the star in the
+    // picture instead of drifting under the top bar's buttons.
+    const star = actors[i];
+    let tallest = 0;
+    for (const a of actors) if (a !== star) tallest = Math.max(tallest, a.height);
+    const need = wholeDistance(star) * (tallest / (BACK_LOOKS * star.height) - 1); // how far behind the star
+    const backZ = Math.max(BACK_Z_MAX, Math.min(BACK_Z, FRONT_Z - need));
     for (const a of actors) {
       // Steps to the right of the chosen one round the carousel, in (-n/2, n/2].
       let rel = (order.indexOf(a.index) - k + n) % n;
@@ -201,7 +233,7 @@ export function createGallery(ctx) {
       a.control = "auto";
       a.dimTarget = front ? 1 : DIMMED;
       const x = front ? FRONT_X : Math.sign(rel) * (BACK_X + BACK_STEP * far);
-      const z = front ? FRONT_Z : BACK_Z - 0.35 * far;
+      const z = front ? FRONT_Z : backZ - 0.35 * far;
       if (now) {
         a.place(x, z, 0);
         a.dim = a.dimTarget;
@@ -212,11 +244,11 @@ export function createGallery(ctx) {
     fillCard(i);
   }
 
-  /** The next character to the right (+1) or left (-1) on the stage, wrapping round. */
-  function step(dir) {
+  /** The next character to the right (+1) or left (-1) on the stage, wrapping round. `buzz` for a swipe or a key (a button buzzes by itself). */
+  function step(dir, buzz = false) {
     const k = order.indexOf(sel);
     select(order[(k + dir + order.length) % order.length]);
-    haptic(10);
+    if (buzz) haptic(10);
   }
 
   /**
@@ -239,6 +271,12 @@ export function createGallery(ctx) {
     el.style.setProperty("--stage-mid", `${Math.round((top + bottom) / 2)}px`);
   }
 
+  /** How far the camera stands from `a` to frame the whole figure (aim() at zoom 0, no reach). */
+  function wholeDistance(a) {
+    const t = Math.tan((34 * Math.PI) / 360), H = Math.max(1, window.innerHeight);
+    return Math.max((a.height * 1.2) / (2 * t * (area.h / H)), Math.max(0.85, a.height * 0.5) / (2 * t * (area.w / H)));
+  }
+
   function aim(smooth) {
     const a = actors[sel];
     const H = Math.max(1, window.innerHeight);
@@ -255,16 +293,18 @@ export function createGallery(ctx) {
       return;
     }
     // From the whole figure to the face: frame a box of height hb around the aim point, wide
-    // enough for wb; the aim slides from the middle of the body to the face as it zooms.
+    // enough for wb; the aim slides from the middle of the body to the face as it zooms. While
+    // a jump or a cheer plays (`reach`), the box takes in the top of the jump and raised hands.
     const fov = 34 - 8 * zoom, t = Math.tan((fov * Math.PI) / 360);
     const bodyH = a.height * 1.2, faceH = Math.max(0.42, a.height * 0.3);
-    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * zoom);
+    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * zoom) + reach * (0.3 * a.height + 0.6);
     const wb = Math.max(0.85, a.height * 0.5) * (hb / bodyH);
     const f = face[a.index], k = Math.min(1, zoom * 1.15);
-    const cx = a.x + (f.x - a.x) * k, cy = a.height * 0.52 + (f.y - a.height * 0.52) * k, cz = a.z + (f.z - a.z) * k;
+    const cx = a.x + (f.x - a.x) * k, cz = a.z + (f.z - a.z) * k;
+    const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3);
     const d = Math.max(hb / (2 * t * (area.h / H)), wb / (2 * t * (area.w / H)));
     pos.x = cx;
-    pos.y = cy + d * 0.07;
+    pos.y = cy + d * (0.01 + 0.06 * zoom); // about level on the whole figure (the back row's heads stay low), a little above the face
     pos.z = cz + d;
     look.x = cx;
     look.y = cy;
@@ -274,14 +314,16 @@ export function createGallery(ctx) {
 
   /** Where each face is: a little above the head joint (by the head's own size), followed slowly. */
   function trackFace(dt) {
-    for (const a of actors) {
-      const f = face[a.index], head = a.figure.bones.Head;
+    for (let n = 0; n < actors.length; n++) {
+      const a = actors[n], f = face[a.index], head = a.figure.bones.Head;
       let x = a.x, y = a.height * 0.88, z = a.z;
       if (head) {
         head.updateWorldMatrix(true, false);
         const e = head.matrixWorld.elements;
         x = e[12];
-        y = e[13] - a.y + headSize[a.index] * 0.45;
+        // Zoomed in, the camera follows the face up into a jump; framing the whole figure, the
+        // widened box (reach) takes the jump in instead, and the camera holds still.
+        y = e[13] - a.y * (1 - Math.min(1, zoom * 1.5)) + headSize[a.index] * 0.45;
         z = e[14];
       }
       const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1;
@@ -311,6 +353,9 @@ export function createGallery(ctx) {
       active = false;
       dragging = false;
       yawVel = 0;
+      reach = 0;
+      shownYaw = NaN;
+      shownClip = shownArrived = null;
       delete document.body.dataset.character;
       delete document.body.dataset.yaw;
       delete document.body.dataset.clip;
@@ -323,8 +368,8 @@ export function createGallery(ctx) {
     },
     update(dt) {
       const keys = ctx.keys;
-      if (keys.take("ArrowRight", "KeyD")) step(1);
-      if (keys.take("ArrowLeft", "KeyA")) step(-1);
+      if (keys.take("ArrowRight", "KeyD")) step(1, true);
+      if (keys.take("ArrowLeft", "KeyA")) step(-1, true);
       if (keys.take("KeyG")) setGameSize(!gameSize);
       if (keys.held("Equal", "NumpadAdd")) setZoom(zoom + dt * 0.8);
       if (keys.held("Minus", "NumpadSubtract")) setZoom(zoom - dt * 0.8);
@@ -346,11 +391,16 @@ export function createGallery(ctx) {
       }
       // The button that is lit follows what is actually playing.
       if (!a.action && a.mode === "ground") markMove(loop);
+      // Widen the framing at once for a jump or a cheer, and ease back afterwards.
+      const wide = a.mode !== "ground" || a.action === "cheer" ? 1 : 0;
+      reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 1.6)));
       trackFace(dt);
       aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);
-      document.body.dataset.yaw = String(Math.round((wrapAngle(a.yaw) * 180) / Math.PI));
-      document.body.dataset.clip = a.anim.current || "";
-      document.body.dataset.arrived = a.arrived ? "1" : "0";
+      // For the browser test: written only when they change (no strings made per frame).
+      const deg = Math.round((wrapAngle(a.yaw) * 180) / Math.PI), clip = a.anim.current || "", arrived = a.arrived;
+      if (deg !== shownYaw) document.body.dataset.yaw = String((shownYaw = deg));
+      if (clip !== shownClip) document.body.dataset.clip = shownClip = clip;
+      if (arrived !== shownArrived) document.body.dataset.arrived = (shownArrived = arrived) ? "1" : "0";
     },
     /** Usable once the chosen character has stepped forward. */
     ready: () => actors[sel].arrived,
@@ -362,8 +412,8 @@ export function createGallery(ctx) {
     get state() {
       return { sel, key: CAST[sel].key, name: CAST[sel].name, yaw: (wrapAngle(actors[sel].yaw) * 180) / Math.PI, zoom, gameSize, clip: actors[sel].anim.current, distance: Math.hypot(director.now.position[0] - actors[sel].x, director.now.position[2] - actors[sel].z) };
     },
-    next: () => step(1),
-    prev: () => step(-1),
+    next: () => step(1, true),
+    prev: () => step(-1, true),
     select,
   };
 }

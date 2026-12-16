@@ -72,7 +72,10 @@ export function buildFog(time, low) {
   return mesh;
 }
 
-/** Fireflies (and a few paler wisps over the graves) to add to a glint list. */
+/** Will-o'-wisps: bigger, slower green lights hanging over the field and the graves (x, z, height). */
+const WISPS = [[-5.6, -6.4, 0.9], [7.4, -8.8, 1.2], [-15.2, -7.2, 1.0]];
+
+/** Fireflies (and a few paler wisps over the graves, plus the will-o'-wisps) to add to a glint list. */
 export function scatterFireflies(list, count) {
   const rand = rng(31337);
   const fly = displayCol(PALETTE.glow.firefly), wisp = displayCol(PALETTE.glow.wisp);
@@ -86,6 +89,10 @@ export function scatterFireflies(list, count) {
       kind: GLINT.firefly, x, y: heightAt(x, z) + rand.range(0.3, grave ? 1.6 : 2.2), z, w: size, h: size,
       color: (grave ? wisp : fly).clone().multiplyScalar(grave ? 0.6 : rand.range(0.7, 1)), phase: rand.range(0, 10), flicker: 0, wander: rand.range(0.35, 0.85), sway: 0,
     });
+  }
+  for (const [x, z, h] of WISPS) {
+    const size = rand.range(0.2, 0.26);
+    list.push({ kind: GLINT.firefly, x, y: heightAt(x, z) + h, z, w: size, h: size, color: wisp.clone(), phase: rand.range(0, 10), flicker: 0, wander: 1.1, sway: 0 });
   }
 }
 

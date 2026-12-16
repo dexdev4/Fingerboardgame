@@ -1,8 +1,8 @@
 // The layers over everything else: the loading lantern (its glow fills a crooked bar as the
 // stage and the cast load), the notice shown when the picture is lost (WebGL context loss) or
-// the device cannot draw at all, and the curtain that dips to black when a screen change has
-// to move everyone at once. The loading markup is in index.html so it shows before any script
-// has run.
+// the device cannot draw at all, and the curtain (two torn paper flats that slide together)
+// that closes when a screen change has to move everyone at once. The loading markup is in
+// index.html so it shows before any script has run.
 
 /**
  * The loading overlay (#loading in index.html).
@@ -19,11 +19,14 @@ export function createLoading(el) {
       el.setAttribute("aria-valuenow", String(Math.round(shown * 100)));
       if (text) label.textContent = text;
     },
-    /** Fade the overlay out. */
+    /** Fade the overlay out, then take it away (display: none stops its looping animations). */
     done() {
       this.progress(1);
       el.classList.add("gone");
-      setTimeout(() => (el.hidden = true), 700);
+      setTimeout(() => {
+        el.hidden = true;
+        el.style.display = "none"; // in case a stylesheet ever overrides [hidden]
+      }, 700);
     },
     /** Loading failed: say so plainly, and keep the overlay up. */
     fail(title, text) {
@@ -62,7 +65,8 @@ export function createNotice(el) {
 }
 
 /**
- * The curtain (.curtain): close(fn) dips to black, runs fn while it is dark, then opens again.
+ * The curtain (.curtain): close(fn) slides the flats together, runs fn while the stage is
+ * hidden, then opens again.
  * With `instant` (still pictures, tests that want no waiting) fn runs at once.
  * @param {HTMLElement} el
  */
