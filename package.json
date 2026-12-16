@@ -11,7 +11,13 @@
     "test:browser": "node tests/browser/e2e.mjs",
     "bench": "node tools/accuracy_bench.mjs",
     "serve": "node tools/serve.mjs",
-    "apk": "bash android/build.sh"
+    "apk": "bash android/build.sh",
+    "game:vendor": "node game/tools/vendor.mjs",
+    "game:bake": "python3 game/tools/bake_characters.py",
+    "game:serve": "node game/tools/serve.mjs",
+    "game:test": "node --test \"game/tests/unit/*.test.js\"",
+    "game:test:browser": "node game/tests/browser/e2e.mjs",
+    "game:apk": "bash game/android/build.sh"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.2.3",

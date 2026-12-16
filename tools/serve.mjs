@@ -11,7 +11,7 @@ const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "web");
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
   ".wasm": "application/wasm", ".task": "application/octet-stream", ".json": "application/json", ".png": "image/png",
-  ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4",
+  ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4", ".glb": "model/gltf-binary", ".webp": "image/webp",
 };
 
 export function startServer(port = 8080, root = ROOT) {

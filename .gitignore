@@ -10,3 +10,9 @@ android/build/
 __pycache__/
 tests/browser/.cache/
 .cache/
+
+# The game's third-party runtime files (npm run game:vendor)
+game/web/vendor/
+
+# Quick character bakes (DRAFT=1)
+game/web/assets/characters/draft/
