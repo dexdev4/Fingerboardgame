@@ -4,7 +4,8 @@ baked ambient occlusion and a GLB writer.
 
 Conventions (same as PocketMocap's rig): metres, Y up, the character faces +Z, its left is +X.
 The rig's rest pose is a T-pose with identity local rotations. The mesh is sculpted in an
-A-pose (arms ARM_DROP degrees below horizontal) because clothes deform far better from there;
+A-pose (Rig(arm_out=...): the arms' angle out from hanging, 48 degrees by default) because
+clothes deform far better from there;
 the inverse bind matrices hold that pose, so posing every local rotation to identity still
 gives the T-pose and animations written for the rig play unchanged.
 """
@@ -48,7 +49,13 @@ def srgb(c):
 class Rig:
     """The 22 PocketMocap bones with this character's offsets, plus extra bones (jaw, cape...)."""
 
-    def __init__(self, offsets, extras=(), tips=None):
+    def __init__(self, offsets, extras=(), tips=None, arm_out=90 - ARM_DROP):
+        """offsets: {bone: [x, y, z] from its parent in the T-pose} for the bones that differ
+        from the default human; extras: [(name, parent, offset, tip_offset)]; arm_out: the bind
+        A-pose, the arms' angle out from hanging in degrees (the bible's per-character value)."""
+        self.arm_drop = 90.0 - float(arm_out)
+        if len(extras) > MAX_EXTRAS:
+            raise ValueError(f"at most {MAX_EXTRAS} extra bones")
         self.names = list(NAMES) + [e[0] for e in extras]
         self.i = {n: k for k, n in enumerate(self.names)}
         self.parent = list(PARENT) + [self.i[e[1]] for e in extras]
@@ -56,8 +63,8 @@ class Rig:
                              + [np.asarray(e[2], float) for e in extras])
         self.n = len(self.names)
         R = [np.eye(3) for _ in range(self.n)]
-        R[self.i["LeftArm"]] = rot([0, 0, 1], -ARM_DROP)
-        R[self.i["RightArm"]] = rot([0, 0, 1], ARM_DROP)
+        R[self.i["LeftArm"]] = rot([0, 0, 1], -self.arm_drop)
+        R[self.i["RightArm"]] = rot([0, 0, 1], self.arm_drop)
         self.bind_local = R
         self.J = np.zeros((self.n, 3))      # bind (A-pose) joint positions
         self.W = np.zeros((self.n, 3, 3))   # bind world rotations
@@ -496,48 +503,33 @@ def join_meshes(meshes):
             np.vstack([m[2] for m in meshes]))
 
 
-# ---- patterns (drawn by the game's shader from the bind-pose position) -----------------------
+# ---- patterns: a region table per character, drawn by the game's shader ---------------------
+#
+# Every vertex names a REGION (one byte). A character has at most 16 regions; each holds a base
+# pattern, an optional overlay and their parameters, and the shader (game/web/js/render/
+# materials.js) draws them from the rest-pose position, so they stay crisp without textures and
+# move with the cloth. The vertex colour is the base tone; its alpha carries the overlay's
+# weight: the wear W for threadbare, the mask for patchwork. Colours named by a region go into
+# a palette of at most 32 colours per character.
 
-PATTERN = {"none": 0, "plaid": 1, "burlap": 2, "pinstripe": 3, "fur": 4, "wool": 5, "straw": 6, "rope": 7,
-           "velvet": 8, "hair": 9, "ticking": 10, "patchwork": 11, "threadbare": 12}
-
-# Each vertex carries 4 pattern bytes [id, a, b, c] (_PATTERN) and two surface coordinates in
-# metres (_PUV). What a, b, c mean per pattern (0..255 each):
-#   ticking     a = wear (stripes fade in blotches), b = scale (0 = the standard 64 mm repeat,
-#               else repeat = b mm), c = 0 stripes run along v (across u), 1 = the shader's own
-#               planar coordinates (vertical stripes)
-#   patchwork   a = density (share of cells that are patches), b = tint set (PATCH_TINTS in
-#               render/materials.js), c = base pattern drawn between the patches (an id)
-#   threadbare  a = wear weight W (worn colour, cross-hatch, painted moth holes), b = what shows
-#               through the holes (0 dark lining, 1 grey fur, 2 pale skin/bone, 3 straw),
-#               c = base pattern underneath (an id, e.g. wool)
-#   others      a, b, c unused
-# _PUV: give puv=(pos, nrm) or (pos, nrm, side) -> (N, 2) to add() for patterns that need a
-# surface coordinate that follows the cloth (stripes wrapping round a leg, patches round a coat:
-# wrapped_u(...)). Without it the shader projects the bind-pose position along the dominant
-# normal axis, which cuts patches and stripes where that axis changes (fine for small flat
-# pieces). Mirrored pieces get the left side's positions; side is +1 there and -1 for the
-# mirrored copy (e.g. shift u by side to give the right sleeve different patches).
+BASE = {"none": 0, "plaid": 1, "burlap": 2, "pinstripe": 3, "fur": 4, "wool": 5, "straw": 6, "rope": 7,
+        "velvet": 8, "hair": 9, "ticking": 10}
+OVERLAY = {"none": 0, "patchwork": 1, "threadbare": 2}
+PATTERN = BASE
+MAX_REGIONS, MAX_PALETTE, MAX_SLOTS, MAX_GLOW, MAX_EXTRAS = 16, 32, 8, 8, 12
+FLAG_CLAMP = 1           # _PATTERN byte 2: keep this vertex above the ground (uGroundY + 5 mm)
 NO_UV = -1000.0
 
 
-def pat(name, a=0, b=0, c=0):
-    """A pattern with its parameter bytes, for add(pattern=...): every vertex the same."""
-    ident = PATTERN[name]
-    c = PATTERN[c] if isinstance(c, str) else c
-    return lambda pos: np.tile(np.array([ident, a, b, c], np.uint8), (len(pos), 1))
-
-
-def wrapped_u(pos, a, b, mirror=True, radius=None, seam=180):
-    """Surface coordinates round a limb or body whose axis runs from a to b, for puv: (N, 2) =
+def wrapped_u(pos, a, b, mirror=True, radius=None, seam=180, snap=None):
+    """Surface coordinates round a body or limb whose axis runs from a to b, for puv: (N, 2) =
     (distance round the axis, distance along it), in metres.
     mirror=True measures round from the front (+Z) both ways, so the coordinate mirrors at the
-    front and back and has no seam: stripes run down the limb and show in profile, the same on
-    both sides. mirror=False measures one way round with the seam at the back: for patchwork
-    on a coat or robe, where the patches should not mirror at the front; `seam` (degrees round
-    from the front toward the character's left) moves the seam where the cloth is open or
-    hidden (a coat open at the front: seam=0); the bake splits the vertices along it. radius sets the metres per radian (default: the
-    median distance from the axis)."""
+    front and back and has no seam. mirror=False measures one way round with the seam at `seam`
+    degrees from the front toward the character's left (put it where the cloth is open or
+    hidden); the bake splits the vertices along it. radius sets the metres per radian (default:
+    the median distance from the axis); snap=0.16 adjusts it so the circumference holds a whole
+    number of 0.16 m pattern repeats (ticking wrapped round a hat crown)."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     ax = normalize(b - a)
     q = pos - a
@@ -547,10 +539,22 @@ def wrapped_u(pos, a, b, mirror=True, radius=None, seam=180):
     fwd = fwd / max(np.linalg.norm(fwd), 1e-9)
     side = np.cross(ax, fwd)
     ang = np.arctan2(r @ side, r @ fwd)
-    rad = radius if radius is not None else np.median(np.linalg.norm(r, axis=1))
+    rad = radius if radius is not None else float(np.median(np.linalg.norm(r, axis=1)))
+    if snap:
+        rad = max(1, round(2 * np.pi * rad / snap)) * snap / (2 * np.pi)
     if not mirror:
         ang = np.mod(ang - np.radians(seam), 2 * np.pi) - np.pi
     return np.stack([(np.abs(ang) if mirror else ang) * rad, v], 1)
+
+
+def planar_u(pos, origin, direction):
+    """Planar surface coordinates for puv: u = distance along `direction` from `origin` (ticking
+    stripes lie across it), v = distance along a perpendicular (where the edges wander)."""
+    d = normalize(np.asarray(direction, float))
+    ref = np.array([0, 0, 1.0]) if abs(d[2]) < 0.9 else np.array([1.0, 0, 0])
+    perp = normalize(np.cross(d, ref))
+    q = pos - np.asarray(origin, float)
+    return np.stack([q @ d, q @ perp], 1)
 
 
 def _arity(f):
@@ -561,23 +565,94 @@ def _arity(f):
         return 1
 
 
+def _call(f, pos, nrm, side):
+    """Call a per-vertex function with (pos), (pos, nrm) or (pos, nrm, side), as it accepts."""
+    n = _arity(f)
+    return f(pos) if n <= 1 else f(pos, nrm) if n == 2 else f(pos, nrm, side)
+
+
 def puv_values(puv, pos, nrm, side):
     if puv is None:
         return np.full((len(pos), 2), NO_UV)
-    out = np.asarray(puv(pos, nrm, side) if _arity(puv) >= 3 else puv(pos, nrm), float)
+    out = np.asarray(_call(puv, pos, nrm, side), float)
     assert out.shape == (len(pos), 2), "puv must return (N, 2)"
     return out
 
 
-def pattern_bytes(pattern, pos, nrm):
-    """add(pattern=...) -> (N, 4) uint8. A pattern function takes (pos) or (pos, nrm)."""
-    if callable(pattern):
-        out = np.asarray(pattern(pos, nrm) if _arity(pattern) >= 2 else pattern(pos))
-    else:
-        out = np.full(len(pos), PATTERN[pattern])
-    if out.ndim == 1:
-        out = np.stack([out, np.zeros_like(out), np.zeros_like(out), np.zeros_like(out)], 1)
-    return np.clip(out, 0, 255).astype(np.uint8)
+def _per_vertex(v, n, dtype=float):
+    """A constant or an array -> (n,) array."""
+    a = np.asarray(v, dtype)
+    return np.full(n, a, dtype) if a.ndim == 0 else a
+
+
+def sheet_mesh(G, t, keep=None, disp=None, tris=None):
+    """A cloth sheet (cape, collar, brim, ear, flap) as a direct mesh rather than a field: the
+    mid-surface through the grid G[u, v] -> point (shape (nu, nv, 3)), decimated to about `tris`
+    triangles if given, then offset by +-t/2 along its normals into a front face, a back face and
+    a rim round the open edges. Both faces share one topology, so thin sheets never break up or
+    flip colour the way a decimated field can. The front is the side the grid's normal
+    (dG/du x dG/dv) points to.
+      keep(u, v) -> bool per grid cell (u, v from 0 to 1 at the cell centres) cuts holes and
+                    ragged edges.
+      disp(pos, nrm, side) -> metres pushes vertices along their normal (tufting on one side).
+    Returns (pos, tris, nrm, side) for add_mesh, with side +1 front, -1 back, 0 rim; colour,
+    pattern and alpha functions given to add_mesh may take (pos, nrm, side)."""
+    G = np.asarray(G, float)
+    nu, nv = G.shape[:2]
+    idx = np.arange(nu * nv).reshape(nu, nv)
+    quads = np.stack([idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]], -1).reshape(-1, 4)
+    if keep is not None:
+        U, Vv = np.meshgrid((np.arange(nu - 1) + 0.5) / (nu - 1), (np.arange(nv - 1) + 0.5) / (nv - 1), indexing="ij")
+        quads = quads[np.asarray(keep(U.reshape(-1), Vv.reshape(-1)), bool).reshape(-1)]
+    tri = np.vstack([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+    used = np.unique(tri)
+    remap = np.full(nu * nv, -1)
+    remap[used] = np.arange(len(used))
+    P, tri = G.reshape(-1, 3)[used], remap[tri]
+    if tris and len(tri) > tris / 2.2:
+        import fast_simplification
+        P, tri = fast_simplification.simplify(P.astype(np.float32), tri.astype(np.int32), target_count=int(tris / 2.2), agg=5)
+        P, tri = P.astype(float), tri.astype(np.int64)
+    fn = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+    N = np.zeros_like(P)
+    for k in range(3):
+        np.add.at(N, tri[:, k], fn)
+    N = normalize(N)
+    n = len(P)
+    pos = np.vstack([P + N * t / 2, P - N * t / 2])
+    nrm = np.vstack([N, -N])
+    side = np.concatenate([np.ones(n), -np.ones(n)])
+    faces = [tri, tri[:, [0, 2, 1]] + n]
+    # Rim: every directed edge whose reverse is missing is on the boundary.
+    e = np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    key = e[:, 0] * (n + 1) + e[:, 1]
+    rkey = e[:, 1] * (n + 1) + e[:, 0]
+    b = e[~np.isin(key, rkey)]
+    if len(b):
+        m = len(pos)
+        i, j = b[:, 0], b[:, 1]
+        out = normalize(np.cross(P[j] - P[i], N[i] + N[j]))
+        rimp = np.vstack([P[i] + N[i] * t / 2, P[j] + N[j] * t / 2, P[j] - N[j] * t / 2, P[i] - N[i] * t / 2])
+        k = len(b)
+        q = np.arange(k)
+        pos = np.vstack([pos, rimp])
+        nrm = np.vstack([nrm, out, out, out, out])
+        side = np.concatenate([side, np.zeros(4 * k)])
+        faces += [np.stack([m + q, m + 3 * k + q, m + 2 * k + q], 1), np.stack([m + q, m + 2 * k + q, m + k + q], 1)]
+    tris_out = np.vstack(faces)
+    if disp is not None:
+        pos = pos + nrm * np.asarray(disp(pos, nrm, side), float)[:, None]
+    return pos, tris_out.astype(np.int64), nrm, side
+
+
+def sheet_side(G):
+    """For a sheet sculpted as a field (surface_sheet): (pos, nrm) -> +1 on the front face, -1 on
+    the back, by the grid normal of the nearest grid point; for colouring the two sides."""
+    from scipy.spatial import cKDTree
+    G = np.asarray(G, float)
+    N = normalize(np.cross(np.gradient(G, axis=0), np.gradient(G, axis=1))).reshape(-1, 3)
+    tree = cKDTree(G.reshape(-1, 3))
+    return lambda pos, nrm: np.sign(np.sum(N[tree.query(pos)[1]] * nrm, 1) + 1e-9)
 
 
 # ---- the character being built ----------------------------------------------------------------
@@ -586,6 +661,9 @@ def pattern_bytes(pattern, pos, nrm):
 class Piece:
     def __init__(self, **kw):
         self.__dict__.update(kw)
+
+
+PER_VERTEX = ("pos", "nrm", "col", "alpha", "pattern", "j", "w", "occ")
 
 
 def split_seam(pc):
@@ -613,7 +691,7 @@ def split_seam(pc):
                 tris[t, k] = new[int(tris[t, k])]
     pc.tris = tris
     pc.puv = np.vstack([uv, uv[src] + [period, 0]])
-    for key in ("pos", "nrm", "col", "pattern", "j", "w", "occ"):
+    for key in PER_VERTEX:
         a = getattr(pc, key)
         setattr(pc, key, np.concatenate([a, a[src]]))
     return pc
@@ -623,21 +701,219 @@ class Character:
     def __init__(self, name, rig):
         self.name, self.rig = name, rig
         self.pieces = []
+        self.regions = [dict(name="plain", base="none", overlay="none", scale=1.0, clamp=False, alpha=1.0)]
+        self.slots = []        # earned patches: dict(region, tint, at, R, size, round)
+        self.palette = []
+        self.glow_channels = {}
+        self.props = {}        # name -> dict(socket, origin, R)
+        self.sockets = {}      # name -> dict(bone, origin, R)
+        self.anchors = {}      # name -> dict(bone, at)
+        self.info = {}
 
-    def add(self, name, f, lo, hi, step, colour, bones, mat="body", pattern="none", tris=1500, sigma=0.03,
-            bias=None, mirror=False, ao=1.0, inside=None, puv=None):
+    # -- regions -------------------------------------------------------------------------------
+
+    def colour_index(self, c):
+        """A palette slot for an sRGB colour (hex string or 0..1 triple); -1 for None."""
+        if c is None:
+            return -1
+        lin = [round(float(x), 5) for x in srgb(hexcol(c) if isinstance(c, str) else c)]
+        if lin not in self.palette:
+            if len(self.palette) >= MAX_PALETTE:
+                raise ValueError(f"more than {MAX_PALETTE} region colours")
+            self.palette.append(lin)
+        return self.palette.index(lin)
+
+    def region(self, name, base="none", overlay="none", scale=1.0, clamp=False, alpha=None, **p):
+        """Declare a pattern region and return its name (give it to add(pattern=...)).
+          base      none plaid burlap pinstripe fur wool straw rope velvet hair ticking
+          overlay   none patchwork threadbare (drawn over the base; weighted by the vertex alpha)
+          scale     the base pattern's size (ticking: 1 = the 160 mm repeat)
+          clamp     keep every vertex of the region above the ground (hems, trains, tails)
+          alpha     the default vertex alpha for pieces in this region (add(alpha=...) paints it)
+        ticking:    stripe (hex, default #4E5A74; the ground is the vertex colour, default
+                    #BFAF8A), fade 0..1 (stripes fade into the ground in blotches).
+                    Stripes lie across puv's u (planar_u / wrapped_u); without puv they run
+                    vertically.
+        patchwork:  cell (m, default 0.16: 3D cells 12-20 cm), density (share of cells that are
+                    patches, default 0.6, times the vertex alpha as a mask), tints (up to 5 hex),
+                    stitch (hex, default #D6CDB2), border (m, default 0.02: the cross-stitch
+                    border of its earned patches; place those with ch.slot).
+        threadbare: the vertex alpha is the wear W (hems, cuffs, elbows, a stretched belly);
+                    worn (hex, default: the base lightened and greyed), under (hex, what shows
+                    through the painted moth holes, default #1A1414), grime (hex, default
+                    #2A241C, over the lowest 0.25 m and in occluded creases), amount (W scale,
+                    default 1), holes (m, default 0.07: the hole cells)."""
+        if any(r["name"] == name for r in self.regions):
+            raise ValueError(f"region {name} declared twice")
+        if base not in BASE or overlay not in OVERLAY:
+            raise ValueError(f"region {name}: unknown base {base!r} or overlay {overlay!r}")
+        if len(self.regions) >= MAX_REGIONS:
+            raise ValueError(f"more than {MAX_REGIONS} regions")
+        known = {"stripe", "fade", "cell", "density", "tints", "stitch", "border", "worn", "under", "grime", "amount", "holes"}
+        if set(p) - known:
+            raise ValueError(f"region {name}: unknown parameters {sorted(set(p) - known)}")
+        if alpha is None:
+            alpha = 0.35 if overlay == "threadbare" else 1.0
+        self.regions.append(dict(name=name, base=base, overlay=overlay, scale=scale, clamp=clamp, alpha=alpha, **p))
+        return name
+
+    def _region_id(self, name):
+        for k, r in enumerate(self.regions):
+            if r["name"] == name:
+                return k
+        if name in BASE:                       # a plain pattern name: a region of its own
+            self.region(name, base=name)
+            return len(self.regions) - 1
+        raise ValueError(f"unknown region {name!r} (declare it with ch.region first)")
+
+    def region_table(self):
+        """The regions packed for the shader: 16 floats each (see materials.js REGION LAYOUT)."""
+        rows = []
+        for r in self.regions:
+            row = [BASE[r["base"]], OVERLAY[r["overlay"]], r.get("scale", 1.0), 0.0]
+            row += [self.colour_index(r.get("stripe")), r.get("fade", 0.0), 0.0, 0.0]
+            if r["overlay"] == "patchwork":
+                tints = [self.colour_index(c) for c in (r.get("tints") or [])][:5]
+                mine = [k for k, sl in enumerate(self.slots) if sl["region"] == r["name"]]
+                if mine and mine != list(range(mine[0], mine[0] + len(mine))):
+                    raise ValueError(f"region {r['name']}: declare its earned patches one after another")
+                row += [r.get("cell", 0.16), r.get("density", 0.6), tints[0] if tints else -1, len(tints)]
+                row += [mine[0] if mine else 0, len(mine), self.colour_index(r.get("stitch")), r.get("border", 0.02)]
+                for k in range(1, len(tints)):
+                    assert tints[k] == tints[0] + k, "patch tints must be distinct new colours"
+            elif r["overlay"] == "threadbare":
+                row += [self.colour_index(r.get("worn")), self.colour_index(r.get("under")), self.colour_index(r.get("grime")), r.get("amount", 1.0)]
+                row += [r.get("holes", 0.07), 0.0, 0.0, 0.0]
+            else:
+                row += [0.0] * 8
+            rows.append([round(float(x), 5) for x in row])
+        return rows
+
+    def slot_table(self):
+        """The earned patches for the shader: 12 floats each, (centre, tint) (half width, half
+        height, depth, corner radius) (quaternion turning rest space into the patch's frame)."""
+        rows = []
+        for sl in self.slots:
+            q = quat_from_matrix(sl["R"].T)
+            rows.append([round(float(x), 5) for x in [*sl["at"], self.colour_index(sl["tint"]), *sl["size"], sl["round"], *q]])
+        return rows
+
+    # -- glow, props, sockets, anchors ------------------------------------------------------------
+
+    def glow_channel(self, name):
+        if name not in self.glow_channels:
+            if len(self.glow_channels) >= MAX_GLOW - 1:
+                raise ValueError(f"more than {MAX_GLOW - 1} glow channels")
+            self.glow_channels[name] = len(self.glow_channels) + 1
+        return self.glow_channels[name]
+
+    def slot(self, region, tint, at, size, normal=(0, 0, 1), turn=0.0, depth=0.05, round=0.012):
+        """An earned patch: a rounded rectangle of `size` (width, height in metres) centred at
+        `at`, laid on the cloth of a patchwork region along `normal` (the way the patch faces;
+        `turn` degrees about it, `round` the corner radius). It reaches `depth` metres either side
+        of `at` along the normal, so keep that short of the cloth behind. The game reveals it with
+        bit (number - 1) of uPatches (dress.setPatches); until then that area shows plain cloth.
+        The shader draws it exactly from the rest position, however coarse the mesh. Returns its
+        number, 1 to 8."""
+        r = next((x for x in self.regions if x["name"] == region), None)
+        if r is None or r["overlay"] != "patchwork":
+            raise ValueError(f"slot: {region!r} is not a patchwork region")
+        if len(self.slots) >= MAX_SLOTS:
+            raise ValueError(f"more than {MAX_SLOTS} earned patches")
+        z = normalize(np.asarray(normal, float))
+        up = np.array([0, 1.0, 0]) if abs(z[1]) < 0.9 else np.array([0, 0, 1.0])
+        x = normalize(np.cross(up, z))
+        y = np.cross(z, x)
+        t = np.radians(turn)
+        x, y = x * np.cos(t) + y * np.sin(t), y * np.cos(t) - x * np.sin(t)
+        self.slots.append(dict(region=region, tint=tint, at=np.asarray(at, float), R=np.stack([x, y, z], 1),
+                               size=[size[0] / 2, size[1] / 2, depth], round=round))
+        return len(self.slots)
+
+    def socket(self, name, bone, origin, R=None):
+        """A named frame on a bone where a prop can sit (stowed on the back, held in a hand):
+        origin and axes R (3x3, columns = the prop's x, y, z) in sculpting space."""
+        self.sockets[name] = dict(bone=bone, origin=np.asarray(origin, float), R=np.eye(3) if R is None else np.asarray(R, float))
+        return name
+
+    def prop(self, name, bone, origin, R=None):
+        """A separate rigid prop (a pole, a ladle): sculpt its pieces in place with prop=name.
+        Its frame (origin, axes R) is where it sits by default, as the socket of the same name on
+        `bone`; the game moves it between sockets (see socket())."""
+        self.socket(name, bone, origin, R)
+        self.props[name] = dict(socket=name)
+        return name
+
+    def anchor(self, name, bone, at):
+        """A named point on a bone for the game (an effect's origin, a carry point)."""
+        self.anchors[name] = dict(bone=bone, at=np.asarray(at, float))
+        return name
+
+    def bounce(self, at, radius=0.3, colour="#F2DFB0"):
+        """A light inside the character (a candle in the ribs): the shader tints every vertex
+        within `radius` of `at` (rest-pose distance, squared falloff) toward `colour`, scaled at
+        run time by the figure's bounce strength."""
+        self.anchors["bounce"] = dict(bone=None, at=np.asarray(at, float))
+        self._bounce = dict(radius=radius, colour=[round(float(x), 5) for x in srgb(hexcol(colour))])
+
+    # -- pieces ------------------------------------------------------------------------------------
+
+    def _finish(self, name, P, T, N, bn, sx, colour, pattern, alpha, clamp, glow, puv, side, mat, ao, sigma, bias, prop, extra):
+        """Per-vertex attributes for one side of a piece, then store it."""
+        left, Nl = P * [sx, 1, 1], N * [sx, 1, 1]
+        c = _call(colour, left, Nl, side) if callable(colour) else np.tile(np.asarray(colour, float), (len(P), 1))
+        if callable(pattern):
+            names = np.asarray(_call(pattern, left, Nl, side))
+            reg = np.zeros(len(P), np.int64)
+            for nm in np.unique(names):
+                reg[names == nm] = self._region_id(str(nm)) if not np.issubdtype(type(nm), np.integer) else int(nm)
+        else:
+            reg = np.full(len(P), self._region_id(pattern))
+        if alpha is None:
+            a = np.array([self.regions[r]["alpha"] for r in range(len(self.regions))])[reg]
+        else:
+            a = _per_vertex(_call(alpha, left, Nl, side) if callable(alpha) else alpha, len(P))
+        cl = np.array([bool(self.regions[r].get("clamp")) for r in range(len(self.regions))])[reg]
+        if clamp is not None and clamp is not False:
+            cl = cl | _per_vertex(_call(clamp, left, Nl, side) if callable(clamp) else clamp, len(P), bool)
+        g = self.glow_channel(glow) if glow else 0
+        uv = puv_values(puv, left, Nl, side)
+        pattern4 = np.stack([reg, np.zeros(len(P), np.int64), cl.astype(np.int64) * FLAG_CLAMP, np.full(len(P), g)], 1).astype(np.uint8)
+        if callable(bn):
+            j, w = bn(left)
+            if sx < 0:
+                swap = np.array([self.rig.i[self.rig.mirror_bone(n)] for n in self.rig.names])
+                j = np.where(w > 0, swap[j], 0)
+        elif isinstance(bn, list):
+            j, w = skin(self.rig, P, bn, sigma, bias)
+        else:
+            j = np.zeros((len(P), 4), int)
+            j[:, 0] = self.rig.i[bn]
+            w = np.zeros((len(P), 4))
+            w[:, 0] = 1
+        pc = Piece(name=name, pos=P, tris=T, nrm=N, col=np.asarray(c, float)[:, :3].copy(), alpha=np.clip(a, 0, 1).astype(float),
+                   pattern=pattern4, puv=uv, j=j, w=w, mat=mat, ao=ao, occ=np.ones(len(P)), prop=prop, **extra)
+        self.pieces.append(split_seam(pc))
+
+    def add(self, name, f, lo, hi, step, colour, bones, mat="body", pattern="plain", tris=1500, sigma=0.03,
+            bias=None, mirror=False, ao=1.0, inside=None, puv=None, alpha=None, clamp=None, glow=None, prop=None):
         """Polygonize field f over the box lo..hi with voxels of `step` metres, then decimate to
         about `tris` triangles (per side).
           colour   a fixed sRGB colour, or colour(pos, nrm) -> (N, 3) sRGB.
           bones    one bone name (rigid), a list of names (smooth weights by distance, `sigma`
                    and `bias` as in skin()), or a function (pos) -> (joints (N,4), weights (N,4)).
-          pattern  a PATTERN key, pat("ticking", a, b, c) for one with parameters, or a function
-                   (pos) or (pos, nrm) -> (N,) pattern ids or (N, 4) bytes [id, a, b, c] (see
-                   PATTERN above; e.g. threadbare with wear painted by height or normal).
-          puv      optional (pos, nrm) -> (N, 2) surface coordinates in metres for the pattern.
-          mat      "body" | "gloss" | "metal" | "glow".
-          mirror   also add the mirror image (x -> -x) on the opposite bones. colour, pattern
-                   and bones functions always see left-side positions.
+          pattern  a region name (ch.region), a plain base pattern name ("wool": a region of its
+                   own), or a function (pos) / (pos, nrm) -> region names per vertex.
+          alpha    the overlay weight per vertex (threadbare wear W, patchwork mask): a number or
+                   (pos[, nrm]) -> (N,); default the region's alpha.
+          clamp    True or (pos[, nrm]) -> bools: vertices kept above the ground (hems).
+          glow     for mat="glow": a channel name ("pipL", "flame") the game tints at run time.
+          puv      (pos[, nrm[, side]]) -> (N, 2) surface coordinates in metres (planar_u,
+                   wrapped_u) for ticking stripes.
+          mat      "body" | "gloss" | "metal" | "glow" | "shadow" (casts the shadow, never drawn).
+          prop     the name of a prop (ch.prop) this piece belongs to: a separate rigid mesh.
+          mirror   also add the mirror image (x -> -x) on the opposite bones. colour, pattern,
+                   alpha, clamp and bones functions always see left-side positions.
           ao       strength of the baked ambient occlusion (0 for glowing parts).
           inside   a field that is negative inside a cavity whose walls should go dark (sockets)."""
         if ONLY and not any(name.startswith(o) for o in ONLY):
@@ -658,77 +934,46 @@ class Character:
         sides = [(pos, tr, nrm, bones, 1.0)]
         if mirror:
             m = np.array([-1.0, 1, 1])
-            if callable(bones):
-                mb = bones
-            else:
-                mb = [self.rig.mirror_bone(b) for b in bones] if isinstance(bones, list) else self.rig.mirror_bone(bones)
+            mb = bones if callable(bones) else ([self.rig.mirror_bone(b) for b in bones] if isinstance(bones, list) else self.rig.mirror_bone(bones))
             sides.append((pos * m, tr[:, [0, 2, 1]], nrm * m, mb, -1.0))
         for k, (P, T, N, bn, sx) in enumerate(sides):
-            left = P * [sx, 1, 1]
-            c = colour(left, N * [sx, 1, 1]) if callable(colour) else np.tile(np.asarray(colour, float), (len(P), 1))
-            pat = pattern_bytes(pattern, left, N * [sx, 1, 1])
-            uv = puv_values(puv, left, N * [sx, 1, 1], sx)
-            if callable(bn):
-                j, w = bn(left)
-                if sx < 0:
-                    swap = np.array([self.rig.i[self.rig.mirror_bone(n)] for n in self.rig.names])
-                    j = np.where(w > 0, swap[j], 0)
-            elif isinstance(bn, list):
-                j, w = skin(self.rig, P, bn, sigma, bias)
-            else:
-                j = np.zeros((len(P), 4), int)
-                j[:, 0] = self.rig.i[bn]
-                w = np.zeros((len(P), 4))
-                w[:, 0] = 1
             blo, bhi = np.minimum(lo * [sx, 1, 1], hi * [sx, 1, 1]), np.maximum(lo * [sx, 1, 1], hi * [sx, 1, 1])
-            self.pieces.append(split_seam(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N,
-                                     col=np.asarray(c, float)[:, :3].copy(),
-                                     pattern=pat, puv=uv, j=j, w=w, mat=mat, ao=ao, occ=np.ones(len(P)),
-                                     f=f if sx > 0 else (lambda p, f=f: f(p * [-1, 1, 1])), lo=blo, hi=bhi,
-                                     inside=inside if sx > 0 or inside is None else (lambda p, g=inside: g(p * [-1, 1, 1])))))
+            extra = dict(f=f if sx > 0 else (lambda p, f=f: f(p * [-1, 1, 1])), lo=blo, hi=bhi,
+                         inside=inside if sx > 0 or inside is None else (lambda p, g=inside: g(p * [-1, 1, 1])))
+            self._finish(name + ("" if k == 0 else ".R"), P, T, N, bn, sx, colour, pattern, alpha, clamp, glow, puv,
+                         np.zeros(len(P)), mat, ao, sigma, bias, prop, extra)
         print(f"    {name:20s} {len(tr) * len(sides):6d} triangles  {time.time() - t0:5.1f}s")
 
-    def add_mesh(self, name, mesh, colour, bones, mat="body", pattern="none", sigma=0.03, bias=None, mirror=False, ao=1.0, puv=None):
-        """Add a ready-made mesh (pos, tris, nrm), e.g. join_meshes of tube_mesh straws, claws or
-        stitches. Arguments as for add(). These pieces receive ambient occlusion from the sculpted
-        ones but cast none."""
+    def add_mesh(self, name, mesh, colour, bones, mat="body", pattern="plain", sigma=0.03, bias=None, mirror=False, ao=1.0,
+                 puv=None, alpha=None, clamp=None, glow=None, prop=None):
+        """Add a ready-made mesh (pos, tris, nrm) or (pos, tris, nrm, side) from sheet_mesh, e.g.
+        join_meshes of tube_mesh straws, claws or stitches. Arguments as for add(); with a
+        sheet_mesh, colour/pattern/alpha functions may take (pos, nrm, side). These pieces receive
+        ambient occlusion from the sculpted ones but cast none."""
         if ONLY and not any(name.startswith(o) for o in ONLY):
             return
-        pos, tr, nrm = (np.asarray(a) for a in mesh)
+        pos, tr, nrm = (np.asarray(a) for a in mesh[:3])
+        side = np.asarray(mesh[3], float) if len(mesh) > 3 else np.zeros(len(pos))
         sides = [(pos.astype(float), tr.astype(np.int64), nrm.astype(float), bones, 1.0)]
         if mirror:
             m = np.array([-1.0, 1, 1])
             mb = bones if callable(bones) else ([self.rig.mirror_bone(b) for b in bones] if isinstance(bones, list) else self.rig.mirror_bone(bones))
             sides.append((pos * m, tr[:, [0, 2, 1]], nrm * m, mb, -1.0))
         for k, (P, T, N, bn, sx) in enumerate(sides):
-            left = P * [sx, 1, 1]
-            c = colour(left, N * [sx, 1, 1]) if callable(colour) else np.tile(np.asarray(colour, float), (len(P), 1))
-            pat = pattern_bytes(pattern, left, N * [sx, 1, 1])
-            uv = puv_values(puv, left, N * [sx, 1, 1], sx)
-            if callable(bn):
-                j, w = bn(left)
-                if sx < 0:
-                    swap = np.array([self.rig.i[self.rig.mirror_bone(n)] for n in self.rig.names])
-                    j = np.where(w > 0, swap[j], 0)
-            elif isinstance(bn, list):
-                j, w = skin(self.rig, P, bn, sigma, bias)
-            else:
-                j = np.zeros((len(P), 4), int)
-                j[:, 0] = self.rig.i[bn]
-                w = np.zeros((len(P), 4))
-                w[:, 0] = 1
-            self.pieces.append(split_seam(Piece(name=name + ("" if k == 0 else ".R"), pos=P, tris=T, nrm=N,
-                                     col=np.asarray(c, float)[:, :3].copy(),
-                                     pattern=pat, puv=uv, j=j, w=w, mat=mat, ao=ao, occ=np.ones(len(P)), f=None,
-                                     lo=P.min(0), hi=P.max(0), inside=None)))
+            self._finish(name + ("" if k == 0 else ".R"), P, T, N, bn, sx, colour, pattern, alpha, clamp, glow, puv,
+                         side, mat, ao, sigma, bias, prop, dict(f=None, lo=P.min(0), hi=P.max(0), inside=None))
         print(f"    {name:20s} {len(tr) * len(sides):6d} triangles  (mesh)")
+
+    def _group(self, pc):
+        """Pieces shade (AO) and stand (floor) only with their own group: the body, or one prop."""
+        return pc.prop or ("shadow" if pc.mat == "shadow" else "body")
 
     # Ambient occlusion from every piece together: how much of the space just off the surface
     # (along the normal and around it, with a bias upward for hat brims and collars) is solid.
-    def field(self, p):
+    def field(self, p, group="body"):
         d = np.full(len(p), 1.0)
         for pc in self.pieces:
-            if pc.f is None:
+            if pc.f is None or self._group(pc) != group:
                 continue
             m = np.all((p > pc.lo - 0.05) & (p < pc.hi + 0.05), axis=1)
             if m.any():
@@ -746,7 +991,7 @@ class Character:
         rng = np.random.default_rng(7)
         dirs = [None] + [normalize(rng.normal(size=3)) for _ in range(5)]
         for pc in self.pieces:
-            if pc.ao <= 0:
+            if pc.ao <= 0 or pc.mat == "shadow":
                 continue
             P, N = pc.pos, normalize(pc.nrm)
             occ = np.zeros(len(P))
@@ -758,7 +1003,7 @@ class Character:
                     D = normalize(N + 0.9 * di + [0, 0.5, 0])
                     D = np.where((np.sum(D * N, 1) < 0.1)[:, None], N, D)
                 for h in (0.008, 0.02, 0.045, 0.09):
-                    d = self.field(P + D * h)
+                    d = self.field(P + D * h, self._group(pc))
                     occ += np.clip((h - d) / h, 0, 1) * (0.8 if h < 0.03 else 0.5)
                     wsum += 0.8 if h < 0.03 else 0.5
             occ = np.clip(occ / wsum * 1.6, 0, 1)
@@ -768,22 +1013,70 @@ class Character:
                 cav = np.clip(-pc.inside(pc.pos) / 0.03, 0, 1)
                 pc.occ = pc.occ * (1 - 0.85 * cav)
 
+    def shift_y(self, dy):
+        """Move everything up by dy (the bake stands the character on the floor)."""
+        for pc in self.pieces:
+            pc.pos[:, 1] += dy
+            if pc.f is not None:
+                f = pc.f
+                pc.f = lambda p, f=f: f(p - [0, dy, 0])
+                pc.lo, pc.hi = pc.lo + [0, dy, 0], pc.hi + [0, dy, 0]
+            if pc.inside is not None:
+                g = pc.inside
+                pc.inside = lambda p, g=g: g(p - [0, dy, 0])
+        r = self.rig
+        r.offs[0][1] += dy
+        for arr in (r.J, r.E, r.T):
+            arr[:, 1] += dy
+        for s in self.sockets.values():
+            s["origin"] = s["origin"] + [0, dy, 0]
+        for a in self.anchors.values():
+            a["at"] = a["at"] + [0, dy, 0]
+        for sl in self.slots:
+            sl["at"] = sl["at"] + [0, dy, 0]
+
     def triangles(self):
         return int(sum(len(p.tris) for p in self.pieces))
 
     def bounds(self):
-        P = np.vstack([p.pos for p in self.pieces])
+        """The body's extent (not props or the shadow proxy)."""
+        P = np.vstack([p.pos for p in self.pieces if self._group(p) == "body"] or [np.zeros((1, 3))])
         return P.min(0), P.max(0)
 
+    def _frame(self, bone, origin, R):
+        """A frame in sculpting space -> its offset in the bone's own frame (what the inverse
+        bind matrix maps the mesh into), as position and quaternion [x, y, z, w]."""
+        b = self.rig.i[bone]
+        W, J = self.rig.W[b], self.rig.J[b]
+        return (W.T @ (origin - J)).round(6).tolist(), [round(float(x), 6) for x in quat_from_matrix(W.T @ R)]
+
     def write(self, path, info):
-        mats = {}
+        body, props = {}, {}
         for pc in self.pieces:
-            mats.setdefault(pc.mat, []).append(pc)
+            (props.setdefault(pc.prop, {}) if pc.prop else body).setdefault(pc.mat, []).append(pc)
         lo, hi = self.bounds()
+        sockets = {}
+        for k, s in self.sockets.items():
+            pos, q = self._frame(s["bone"], s["origin"], s["R"])
+            sockets[k] = dict(bone=s["bone"], position=pos, quaternion=q)
+        anchors = {}
+        for k, a in self.anchors.items():
+            ent = dict(rest=a["at"].round(5).tolist())
+            if a["bone"]:
+                ent.update(bone=a["bone"], position=self._frame(a["bone"], a["at"], np.eye(3))[0])
+            anchors[k] = ent
+        mats = sorted({p.mat for p in self.pieces})
         info = {**info, "height": round(float(hi[1] - lo[1]), 4), "floor": round(float(lo[1]), 4),
-                "hips": round(float(self.rig.offs[0][1]), 4),
-                "pieces": [p.name for p in self.pieces]}
-        return Writer().write(path, self.rig, mats, info)
+                "hips": round(float(self.rig.offs[0][1]), 4), "armOut": round(90 - self.rig.arm_drop, 3),
+                "pieces": [p.name for p in self.pieces],
+                "shading": {"regions": [r["name"] for r in self.regions], "table": self.region_table(), "slots": self.slot_table(),
+                            "palette": self.palette},
+                "glow": self.glow_channels, "sockets": sockets, "anchors": anchors,
+                "props": {k: dict(socket=v["socket"]) for k, v in self.props.items()},
+                **({"shadow": "proxy"} if "shadow" in mats else {}),
+                **({"bounce": {**self._bounce, "rest": anchors["bounce"]["rest"]}} if getattr(self, "_bounce", None) else {})}
+        frames = {k: (self.sockets[k]["origin"], self.sockets[k]["R"]) for k in props}
+        return Writer().write(path, self.rig, body, info, props, frames)
 
 
 MATERIALS = {
@@ -791,16 +1084,77 @@ MATERIALS = {
     "gloss": dict(roughness=0.32, metalness=0.0),
     "metal": dict(roughness=0.35, metalness=0.85),
     "glow": dict(roughness=1.0, metalness=0.0, emissive=True),
+    "shadow": dict(roughness=1.0, metalness=0.0),
 }
 
 
+def quat_from_matrix(M):
+    """Rotation matrix -> quaternion [x, y, z, w]."""
+    m = np.asarray(M, float)
+    t = np.trace(m)
+    if t > 0:
+        s = math.sqrt(t + 1) * 2
+        q = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4]
+    else:
+        i = int(np.argmax(np.diag(m)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = math.sqrt(1 + m[i, i] - m[j, j] - m[k, k]) * 2
+        q = [0.0, 0.0, 0.0, (m[k, j] - m[j, k]) / s]
+        q[i] = s / 4
+        q[j] = (m[j, i] + m[i, j]) / s
+        q[k] = (m[k, i] + m[i, k]) / s
+    q = np.asarray(q)
+    return q / np.linalg.norm(q)
+
+
 class Writer(BA.GlbWriter):
-    def write(self, path, rig, groups, info):
-        self.j["asset"]["generator"] = "Hollow Harvest sculpt.py"
-        self.j["scenes"] = [{"nodes": [0, 1]}]
+    def primitives(self, groups, skinned, frame=None):
+        """One primitive per material slot. Props (skinned=False) are written in their own frame."""
+        prims, total = [], 0
+        for mat, pcs in groups.items():
+            n = np.cumsum([0] + [len(p.pos) for p in pcs])
+            pos = np.vstack([p.pos for p in pcs])
+            nrm = normalize(np.vstack([p.nrm for p in pcs]))
+            if frame is not None:
+                o, R = frame
+                pos, nrm = (pos - o) @ R, nrm @ R
+            col = srgb(np.vstack([p.col for p in pcs]))
+            alpha = np.concatenate([p.alpha for p in pcs])[:, None]
+            pat4 = np.vstack([p.pattern for p in pcs]).astype(np.uint8)
+            puv = np.vstack([p.puv for p in pcs]).astype(np.float32)
+            occ = np.concatenate([p.occ for p in pcs])
+            tris = np.vstack([p.tris + n[k] for k, p in enumerate(pcs)])
+            total += len(tris)
+            at = {"POSITION": self.accessor(pos.astype(np.float32), 5126, "VEC3", 34962, minmax=True),
+                  "NORMAL": self.accessor(nrm.astype(np.float32), 5126, "VEC3", 34962),
+                  "COLOR_0": self.accessor((np.clip(np.hstack([col, alpha]), 0, 1) * 255).round().astype(np.uint8), 5121, "VEC4", 34962, normalized=True),
+                  "_PATTERN": self.accessor(pat4, 5121, "VEC4", 34962),
+                  "_PUV": self.accessor(puv, 5126, "VEC2", 34962),
+                  "_AO": self.accessor((np.clip(occ, 0, 1) * 255).round().astype(np.uint8), 5121, "SCALAR", 34962, normalized=True)}
+            if skinned:
+                at["JOINTS_0"] = self.accessor(np.vstack([p.j for p in pcs]).astype(np.uint8), 5121, "VEC4", 34962)
+                at["WEIGHTS_0"] = self.accessor(quantize_weights(np.vstack([p.w for p in pcs])), 5121, "VEC4", 34962, normalized=True)
+            idx = tris.reshape(-1)
+            big = idx.max() >= 65535
+            ind = self.accessor(idx.astype(np.uint32 if big else np.uint16), 5125 if big else 5123, "SCALAR", 34963)
+            spec = MATERIALS[mat]
+            m = {"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": spec["metalness"],
+                                                        "roughnessFactor": spec["roughness"]}}
+            if spec.get("emissive"):
+                m["emissiveFactor"] = [1, 1, 1]
+            names = [x["name"] for x in self.j["materials"]]
+            if mat not in names:
+                self.j["materials"].append(m)
+                names.append(mat)
+            prims.append({"attributes": at, "indices": ind, "material": names.index(mat)})
+        return prims, total
+
+    def write(self, path, rig, groups, info, props=None, frames=None):
+        """The skinned body as mesh 0 on node 0, the bones as nodes 1..n (node b+1 = bone b), and
+        each prop as an unskinned mesh on its own root node (extras.prop = its name)."""
+        self.j["asset"]["generator"] = "The Unlit Fallows sculpt.py"
         self.j["nodes"].append({"name": info["name"], "mesh": 0, "skin": 0})
         for b in range(rig.n):
-            p = rig.parent[b]
             nd = {"name": rig.names[b], "translation": rig.offs[b].round(6).tolist()}
             kids = [c + 1 for c in range(rig.n) if rig.parent[c] == b]
             if kids:
@@ -813,39 +1167,20 @@ class Writer(BA.GlbWriter):
             ibm[b] = np.linalg.inv(M)
         self.j["skins"].append({"joints": list(range(1, rig.n + 1)), "skeleton": 1,
                                 "inverseBindMatrices": self.accessor(ibm.transpose(0, 2, 1).reshape(rig.n, 16).astype(np.float32), 5126, "MAT4")})
-        prims = []
-        total = 0
-        for mat, pcs in groups.items():
-            n = np.cumsum([0] + [len(p.pos) for p in pcs])
-            pos = np.vstack([p.pos for p in pcs])
-            nrm = normalize(np.vstack([p.nrm for p in pcs]))
-            col = srgb(np.vstack([p.col for p in pcs]))
-            pat4 = np.vstack([p.pattern for p in pcs]).astype(np.uint8)
-            puv = np.vstack([p.puv for p in pcs]).astype(np.float32)
-            occ = np.concatenate([p.occ for p in pcs])
-            jj = np.vstack([p.j for p in pcs])
-            ww = np.vstack([p.w for p in pcs])
-            tris = np.vstack([p.tris + n[k] for k, p in enumerate(pcs)])
-            total += len(tris)
-            at = {"POSITION": self.accessor(pos.astype(np.float32), 5126, "VEC3", 34962, minmax=True),
-                  "NORMAL": self.accessor(nrm.astype(np.float32), 5126, "VEC3", 34962),
-                  "COLOR_0": self.accessor((np.clip(np.hstack([col, np.ones((len(col), 1))]), 0, 1) * 255).round().astype(np.uint8), 5121, "VEC4", 34962, normalized=True),
-                  "_PATTERN": self.accessor(pat4, 5121, "VEC4", 34962),
-                  "_PUV": self.accessor(puv, 5126, "VEC2", 34962),
-                  "_AO": self.accessor((np.clip(occ, 0, 1) * 255).round().astype(np.uint8), 5121, "SCALAR", 34962, normalized=True),
-                  "JOINTS_0": self.accessor(jj.astype(np.uint8), 5121, "VEC4", 34962),
-                  "WEIGHTS_0": self.accessor(quantize_weights(ww), 5121, "VEC4", 34962, normalized=True)}
-            idx = tris.reshape(-1)
-            big = idx.max() >= 65535
-            ind = self.accessor(idx.astype(np.uint32 if big else np.uint16), 5125 if big else 5123, "SCALAR", 34963)
-            spec = MATERIALS[mat]
-            m = {"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": spec["metalness"],
-                                                        "roughnessFactor": spec["roughness"]}}
-            if spec.get("emissive"):
-                m["emissiveFactor"] = [1, 1, 1]
-            self.j["materials"].append(m)
-            prims.append({"attributes": at, "indices": ind, "material": len(self.j["materials"]) - 1})
+        prims, total = self.primitives(groups, True)
         self.j["meshes"].append({"name": info["name"], "primitives": prims})
+        roots = [0, 1]
+        prop_tris = {}
+        for name, pg in (props or {}).items():
+            pp, pt = self.primitives(pg, False, frames[name])
+            self.j["meshes"].append({"name": name, "primitives": pp})
+            self.j["nodes"].append({"name": "prop:" + name, "mesh": len(self.j["meshes"]) - 1, "extras": {"prop": name}})
+            roots.append(len(self.j["nodes"]) - 1)
+            prop_tris[name] = pt
+        self.j["scenes"] = [{"nodes": roots}]
+        for name, pt in prop_tris.items():
+            info["props"][name]["triangles"] = int(pt)
+        total += sum(prop_tris.values())
         info = {**info, "triangles": int(total), "bones": rig.names}
         self.j["extras"] = {"hollowHarvest": info}
         for k in ("images", "textures", "extensionsUsed", "extensionsRequired"):

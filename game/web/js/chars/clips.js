@@ -17,8 +17,8 @@
 // Everything here is pure (plain arrays, no three.js) and allocates nothing per frame.
 
 import {
-  DEG, TAU, bump, clamp, clamp01, easeIn, easeOut, frac, hermite, keyed, lerp, overshoot, pulse, ring, smax, smin, smooth, smoothstep,
-  qarc, qbasis, qcopy, qident, qmirror, qmul, qmulInv, qrot, qrotInv, qset, qslerp, qx, qy, qypr,
+  DEG, TAU, bump, clamp, clamp01, easeIn, frac, hermite, keyed, lerp, pulse, ring, smax, smin, smooth, smoothstep,
+  qbasis, qcopy, qmirror, qmul, qmulInv, qrot, qrotInv, qset, qslerp, qx, qy, qypr,
   vcopy, vcross, vdot, vlen, vmadd, vnorm, vreject, vset, vsub,
 } from "./quat.js";
 
@@ -560,10 +560,11 @@ const dwell = (x, e) => {
  * Build the clip set for one character.
  *   const clips = makeClips(rig, profile)
  *   clips.names                    every clip name
- *   clips.get(name)                { name, loop, duration, speed, gait, marks }
+ *   clips.get(name)                { name, loop, duration, speed, gait, air, start, marks }
  *   clips.sample(name, t, pose)    fill `pose` for time t (seconds; loops wrap, one-shots hold)
- * `speed` is the ground speed (m/s) at which a gait's planted foot stands still; `marks` are
- * named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled).
+ * `speed` is the ground speed (m/s) at which a gait's planted foot stands still; `air` marks
+ * the airborne loop (fall); `start` is where a gait begins when set off from a standstill;
+ * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled).
  */
 export function makeClips(rig, P) {
   const L = rig.leg, pos = P.posture, tempo = P.tempo;
@@ -571,7 +572,7 @@ export function makeClips(rig, P) {
   const st = puppet.st, rest = puppet.rest;
   const clips = {};
   const add = (name, loop, duration, fill, extra) => {
-    clips[name] = { name, loop, duration, speed: 0, gait: false, marks: {}, fill, ...extra };
+    clips[name] = { name, loop, duration, speed: 0, gait: false, air: false, start: 0, marks: {}, fill, ...extra };
   };
 
   // -- Gaits --
@@ -601,7 +602,12 @@ export function makeClips(rig, P) {
     add(name, true, G.period, (t) => {
       rest();
       gaitState(rig, P, G, frac(t / G.period), st);
-    }, { speed: G.speed, gait: true, marks: { stepL: 0, stepR: G.period / 2 }, stride: G.stride });
+    }, {
+      speed: G.speed, gait: true, marks: { stepL: 0, stepR: G.period / 2 }, stride: G.stride,
+      // Setting off from a standstill: the left foot under the body, the right one swinging
+      // through, which is the stride pose nearest to standing (the least sliding in a fade).
+      start: G.period * G.duty * 0.5,
+    });
   }
 
   // -- Idle: breathing, shifting weight from leg to leg, glancing about; never still --
@@ -742,10 +748,11 @@ export function makeClips(rig, P) {
     st.pelvis[0] += 4 + 2 * sn;
     st.pelvis[1] -= 8;
     st.pelvis[2] += 3 * cs;
-    st.spine[0] += 4 - 3 * Math.sin(th - 0.6);
+    // The rush of air straightens a hunch and lifts the chin a little.
+    st.spine[0] += 4 - 3 * Math.sin(th - 0.6) - 0.4 * Math.max(0, pos.spine);
     st.spine[1] += 10 + 4 * Math.cos(th - 0.4);
-    st.chest[0] -= 4;
-    st.neck[0] += 7; st.head[0] += 10 + 3 * Math.sin(th - 1.2);
+    st.chest[0] -= 4 + 0.4 * Math.max(0, pos.chest);
+    st.neck[0] += 7 - 0.4 * Math.max(0, pos.neck); st.head[0] += 10 + 3 * Math.sin(th - 1.2);
     st.head[1] -= 4;
     st.head[2] += 4 * Math.cos(th - 1);
     for (let i = 0; i < 2; i++) {
@@ -783,7 +790,7 @@ export function makeClips(rig, P) {
       }
     }
     st.jaw = 0.3;
-  });
+  }, { air: true });
 
   // -- Land: squash on impact, the head and arms arriving late, up again with a small overshoot --
   const La = P.land, lTime = La.time / tempo;
@@ -840,16 +847,17 @@ export function makeClips(rig, P) {
     st.spine[1] -= Hu.twist * chest;
     st.spine[2] += 6 * chest;
     st.chest[0] -= Hu.back * 0.3 * chest;
-    st.neck[0] -= 16 * whip;
-    st.head[0] -= 22 * whip;
+    st.neck[0] -= 12 * Hu.back / 22 * whip;
+    st.head[0] -= 18 * Hu.back / 22 * whip;
     st.head[1] -= 12 * whip;
     st.head[2] -= 8 * flop;
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
-      a.fwd += (30 + 16 * s) * fling;
-      a.out += (34 - 10 * s) * Math.abs(fling);
-      a.elbow += 34 * Math.max(chest, 0) - 16 * fling;
-      a.in = lerp(a.in, -30, clamp01(fling));
+      // Thrown forward and up by the jolt, elbows loose and the hands flopping after them.
+      a.fwd += (34 + 14 * s) * fling;
+      a.out += (30 - 8 * s) * Math.abs(fling);
+      a.elbow += 30 * Math.max(chest, 0) + 22 * Math.abs(fling);
+      a.in = lerp(a.in, 10, clamp01(fling));
       a.shrug += 13 * Math.max(hit, 0);
       a.hang = lerp(a.hang, 0.35, clamp01(Math.abs(chest)));
       a.hand[2] += 32 * flop;
@@ -873,8 +881,8 @@ export function makeClips(rig, P) {
     const toes = up * (0.7 + 0.3 * pump);
     st.drop += 0.11 * L * dip - Ch.hop * 4 * L * toes + 0.02 * L * Math.max(0, -pump) * up;
     st.pelvis[0] += 7 * dip - 3 * up;
-    st.spine[0] += 15 * dip - 12 * upLate;
-    st.chest[0] -= 7 * upLate + 2 * pump;
+    st.spine[0] += 15 * dip - 6 * upLate;
+    st.chest[0] -= 4 * upLate + 2 * pump;
     st.spine[2] += 4 * pumpLate;
     st.px += 0.012 * L * pumpLate;
     st.neck[0] -= 9 * upLater;
@@ -885,11 +893,13 @@ export function makeClips(rig, P) {
       f.pitch = 30 * toes;
       const raise = i ? upLate : up, p_ = i ? pumpLate : pump; // one arm leads, the other answers
       a.out += (Ch.arms - pos.arms.out - 6 * s) * raise - 12 * dip + 6 * p_ * raise;
-      a.fwd += 6 * raise - 28 * dip * (1 - raise);
+      // Raised past level, a negative `fwd` brings the arm forward: the V is held a little in
+      // front of the head, not behind it.
+      a.fwd += -22 * raise - 28 * dip * (1 - raise);
       a.elbow = lerp(a.elbow + 24 * dip, 22 - 16 * p_, raise);
       a.in = lerp(a.in, -60, raise);
       a.shrug += 15 * raise;
-      a.hang = lerp(a.hang, 0.15, raise);
+      a.hang = lerp(a.hang, 0.6, raise); // up toward the sky, whatever the chest is doing
       a.hand[2] += -10 * raise + 22 * upLater * p_;
     }
     st.jaw = 0.5 * up;

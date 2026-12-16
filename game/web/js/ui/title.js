@@ -1,0 +1,83 @@
+// The title screen: the whole moonlit set from afar with the three of them standing in the
+// line-up, each idling in its own time, while the camera drifts slowly over the field. The name
+// is cut from paper (logo.js); two big buttons lead to the cast gallery and the stroll.
+// Android's back button closes the app from here (onBack returns false).
+
+import { STAGE_VIEWS } from "../world/stage.js";
+import { h, cut, sketch, press } from "./dom.js";
+import { logo } from "./logo.js";
+
+/** Which line-up spot each CAST index takes: the hero in the middle, the count left, the werewolf right. */
+export const LINEUP_SLOT = [1, 0, 2];
+
+/** How much nearer than the stage's wide view the title camera sits (m): the three read as the stars. */
+const CLOSER = 2.6;
+
+/**
+ * @param {object} ctx  the app context from main.js
+ */
+export function createTitle(ctx) {
+  const { stage, troupe, director, version } = ctx;
+  const meet = press(h("button", { class: "btn big", type: "button" }, "Meet the cast"), () => ctx.go("cast"));
+  const stroll = press(h("button", { class: "btn big primary", type: "button" }, "Take a stroll"), () => ctx.go("stroll"));
+  cut(meet, 11);
+  cut(stroll, 23);
+  sketch(meet, 31);
+  sketch(stroll, 47);
+  const el = h(
+    "section",
+    { class: "screen title", "data-for": "title", "aria-label": "Title" },
+    h("header", { class: "head" }, logo("Hollow Harvest"), h("p", { class: "tagline" }, cut(h("span", {}, "Three odd souls, one long harvest night"), 5, 3))),
+    h("nav", { class: "actions" }, meet, stroll),
+    h("p", { class: "version" }, `v${version} · cast preview`),
+  );
+
+  const wide = STAGE_VIEWS.wide;
+  const pos = { x: 0, y: 0, z: 0 }, look = { x: 0, y: 0, z: 0 };
+  let t = 0;
+
+  /** Send everyone to their line-up spot (walking unless `now`), facing the camera. */
+  function lineUp(now) {
+    for (const a of troupe.actors) {
+      const spot = stage.spots.lineup[LINEUP_SLOT[a.index] ?? a.index];
+      a.showClip = null;
+      a.dimTarget = 1;
+      a.cancel();
+      a.control = "auto";
+      if (now) a.place(spot.x, spot.z, 0);
+      else a.goTo(spot.x, spot.z, { face: 0 });
+    }
+  }
+
+  return {
+    name: "title",
+    el,
+    enter(params, from) {
+      t = params.driftFrom ?? t;
+      lineUp(!from || from === "stroll");
+      if (!from || from === "stroll") {
+        aim();
+        director.snap();
+      }
+    },
+    exit() {},
+    update(dt) {
+      t += dt;
+      aim();
+    },
+    onBack: () => false,
+    meetButton: meet,
+    strollButton: stroll,
+  };
+
+  /** The wide view, drifting: a slow figure-of-eight dolly and a gentle sway of the aim. */
+  function aim(smooth = 1.1) {
+    pos.x = wide.position[0] + 0.9 * Math.sin(t * 0.083);
+    pos.y = wide.position[1] - 0.12 + 0.12 * Math.sin(t * 0.131 + 1.1);
+    pos.z = wide.position[2] - CLOSER + 0.55 * Math.cos(t * 0.061);
+    look.x = wide.target[0] + 0.35 * Math.sin(t * 0.083 - 0.7);
+    look.y = wide.target[1] - 0.22 + 0.06 * Math.sin(t * 0.11);
+    look.z = wide.target[2];
+    director.aim(pos, look, wide.fov, { smooth });
+  }
+}

@@ -1,0 +1,369 @@
+// The cast gallery: one character at a time, centre stage, while the other two step back into
+// the shadows. Drag on the stage to turn the character (a turntable with inertia), pinch, wheel
+// or slide to zoom from the whole figure to the face, and change character with the arrows, the
+// dots, a swipe across the card, or the arrow keys: the camera travels to them. The card (right
+// in landscape, a bottom sheet in portrait) has who they are and buttons that play their moves
+// through the animator (walk, run and sneak in place). "Game size" pulls the camera back to the
+// stroll's framing and turns them side-on, to see how they read in play.
+//
+// body[data-character] = the selected key, body[data-yaw] = its turntable angle (degrees),
+// body[data-clip] = the clip it is playing, body[data-game-size] = "1" | "0",
+// body[data-arrived] = "1" once the chosen one stands in its spot (the turntable works then).
+
+import { CAST } from "../chars/cast.js";
+import { STAGE_VIEWS } from "../world/stage.js";
+import { trackGestures, onSwipe, haptic } from "../engine/input.js";
+import { wrapAngle } from "./troupe.js";
+import { h, cut, sketch, press, ICONS } from "./dom.js";
+import { LINEUP_SLOT } from "./title.js";
+
+/**
+ * A carousel: the chosen one front and centre (clear of the lantern post at x 2.6 and the
+ * pumpkin at x -2.25 in front of the lane), the rest in a back row, the next one on the right.
+ */
+const FRONT_X = 0, FRONT_Z = 0.55, BACK_X = 1.7, BACK_STEP = 1.4, BACK_Z = -1.6;
+/** How dark the two in the back row get (1 = fully lit). */
+const DIMMED = 0.12;
+/** The moves on the card: label → clip, and how each plays. */
+const MOVES = [
+  { label: "Idle", clip: "idle", kind: "loop" },
+  { label: "Walk", clip: "walk", kind: "loop" },
+  { label: "Run", clip: "run", kind: "loop" },
+  { label: "Jump", clip: "jump", kind: "jump" },
+  { label: "Cheer", clip: "cheer", kind: "once" },
+  { label: "Signature", clip: "signature", kind: "once" },
+  { label: "Sneak", clip: "sneak", kind: "loop" },
+];
+const SIGNATURE_NAMES = { hatTip: "Tips his hat", capeSwirl: "Swirls his cape", howl: "Howls at the moon" };
+/** Turntable: radians per CSS pixel dragged, and how quickly a fling slows (1/s). */
+const TURN_PER_PX = 0.011, FRICTION = 2.6;
+
+/**
+ * @param {object} ctx  the app context from main.js
+ */
+export function createGallery(ctx) {
+  const { troupe, director, view } = ctx;
+  const actors = troupe.actors;
+  // The carousel's order (as in the title's line-up, left to right), for the arrows and the dots.
+  const order = CAST.map((_, i) => i).sort((a, b) => (LINEUP_SLOT[a] ?? a) - (LINEUP_SLOT[b] ?? b));
+
+  // ---- the DOM ----
+  const back = press(h("button", { class: "btn icon back", type: "button", "aria-label": "Back", html: ICONS.back }), () => ctx.back());
+  const sizeBtn = press(h("button", { class: "btn chip toggle", type: "button", "aria-pressed": "false", html: `${ICONS.size}<span>Game size</span>` }), () => setGameSize(!gameSize));
+  cut(back, 5);
+  cut(sizeBtn, 9);
+  sketch(back, 13);
+  sketch(sizeBtn, 17);
+  const prevBtn = press(h("button", { class: "btn icon nav prev", type: "button", "aria-label": "Previous character", html: ICONS.prev }), () => step(-1));
+  const nextBtn = press(h("button", { class: "btn icon nav next", type: "button", "aria-label": "Next character", html: ICONS.next }), () => step(1));
+  const dots = h("div", { class: "dots", role: "tablist", "aria-label": "Characters" });
+  const dotFor = [];
+  for (const i of order) {
+    const d = press(h("button", { class: "dot", type: "button", role: "tab", "aria-label": CAST[i].name }), () => select(i));
+    dotFor[i] = d;
+    dots.append(d);
+  }
+  const slider = h("input", { type: "range", min: "0", max: "100", step: "1", value: "0", "aria-label": "Zoom from the whole figure to the face" });
+  slider.addEventListener("input", () => (zoom = Number(slider.value) / 100));
+  const zoomBox = h("div", { class: "zoom" }, h("span", { class: "zi", html: ICONS.body }), slider, h("span", { class: "zi", html: ICONS.face }));
+  const stagebar = h("div", { class: "stagebar" }, dots, zoomBox);
+  const topbar = h("div", { class: "topbar" }, back, sizeBtn);
+
+  const nameEl = h("h2", { class: "name" });
+  const roleEl = h("p", { class: "role" });
+  const blurbEl = h("p", { class: "blurb" });
+  const abilitiesEl = h("ul", { class: "abilities", "aria-label": "Abilities" });
+  const heightEl = h("p", { class: "height" });
+  const moveBtns = MOVES.map((m, k) => {
+    const b = press(h("button", { class: "btn move", type: "button", "data-clip": m.clip }, m.label), () => playMove(m));
+    cut(b, 60 + k, 1.6);
+    return b;
+  });
+  const card = h("div", { class: "card" }, h("header", {}, nameEl, roleEl), blurbEl, abilitiesEl, heightEl);
+  const panel = h("aside", { class: "panel", "aria-live": "polite" }, card, h("div", { class: "moves", role: "group", "aria-label": "Moves" }, moveBtns));
+  cut(panel, 3, 3);
+  sketch(panel, 71, { jitter: 2.2, over: 7 });
+  onSwipe(panel, (dir) => step(-dir));
+
+  const el = h("section", { class: "screen cast", "data-for": "cast", "aria-label": "The cast" }, topbar, prevBtn, nextBtn, stagebar, panel);
+
+  // ---- state ----
+  let sel = 0, yaw = 0, yawVel = 0, dragging = false, zoom = 0, gameSize = false, loop = "idle";
+  let area = { shiftX: 0, shiftY: 0, w: 1, h: 1 }; // the part of the screen not under the card
+  let active = false;
+  // Each character's face (world x, y, z), followed slowly, and the head's size from its rest pose.
+  const face = actors.map(() => ({ x: 0, y: 0, z: 0, live: false }));
+  const headSize = actors.map((a) => {
+    let y = 0;
+    for (const b of ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head"]) y += a.figure.rest[b]?.y ?? 0;
+    return Math.max(0.12, a.height - y * a.scale);
+  });
+  const pos = { x: 0, y: 0, z: 0 }, look = { x: 0, y: 0, z: 0 };
+
+  // Drag to turn, pinch and wheel to zoom: only on the open stage (the canvas).
+  trackGestures(ctx.canvas, {
+    onDragStart() {
+      if (!active) return;
+      dragging = true;
+      yawVel = 0;
+      yaw = actors[sel].yaw; // pick it up the way it faces now
+    },
+    onDrag(dx) {
+      if (!active || !dragging || gameSize) return;
+      yaw += dx * TURN_PER_PX;
+    },
+    onDragEnd(vx) {
+      if (!active) return;
+      dragging = false;
+      if (!gameSize) yawVel = Math.max(-14, Math.min(14, vx * TURN_PER_PX));
+    },
+    onPinch(scale) {
+      if (!active || gameSize) return;
+      setZoom(zoom + Math.log(scale) * 1.7);
+    },
+    onWheel(dy) {
+      if (!active || gameSize) return;
+      setZoom(zoom - dy * 0.0015);
+    },
+  });
+
+  function setZoom(z) {
+    zoom = Math.max(0, Math.min(1, z));
+    slider.value = String(Math.round(zoom * 100));
+  }
+
+  function setGameSize(on) {
+    if (gameSize && !on) yaw = 0; // back from game size: face the camera again
+    gameSize = on;
+    sizeBtn.setAttribute("aria-pressed", String(on));
+    document.body.dataset.gameSize = on ? "1" : "0";
+    slider.disabled = on;
+    zoomBox.classList.toggle("off", on);
+    yawVel = 0;
+  }
+
+  /** Fill the card for CAST[i]. */
+  function fillCard(i) {
+    const c = CAST[i], a = actors[i];
+    nameEl.textContent = c.name;
+    roleEl.textContent = c.role;
+    blurbEl.textContent = c.blurb;
+    abilitiesEl.replaceChildren(...c.abilities.map((t, k) => cut(h("li", { class: "chip" }, t), 90 + i * 3 + k, 1.4)));
+    heightEl.textContent = `Height ${a.height.toFixed(2)} m${a.figure.fallback ? " · test puppet standing in" : ""}`;
+    const sig = SIGNATURE_NAMES[a.anim.profile.signature];
+    moveBtns[5].title = sig || "Signature move";
+    moveBtns[5].setAttribute("aria-description", sig || "Signature move");
+    panel.style.setProperty("--rim", `#${c.rim.toString(16).padStart(6, "0")}`);
+    card.classList.remove("swap");
+    void card.offsetWidth; // restart the fade-in
+    card.classList.add("swap");
+    for (const j of order) dotFor[j].setAttribute("aria-selected", String(j === i));
+    document.body.dataset.character = c.key;
+  }
+
+  function markMove(clip) {
+    for (const b of moveBtns) b.classList.toggle("on", b.dataset.clip === clip);
+  }
+
+  function playMove(m) {
+    const a = actors[sel];
+    if (m.kind === "loop") {
+      loop = m.clip;
+      a.showClip = m.clip === "idle" ? null : m.clip;
+      a.cancel();
+      markMove(m.clip);
+    } else if (m.kind === "jump") {
+      if (a.jump(4.3)) markMove("jump");
+    } else if (a.act(m.clip)) markMove(m.clip);
+  }
+
+  /** Pick character i: it steps forward, the others step back into the dark. */
+  function select(i) {
+    if (i === sel || !CAST[i]) return;
+    arrange(i, false);
+    layout(); // the new card may be taller or shorter
+  }
+
+  /** Arrange the stage for character i (now = place everyone at once instead of walking). */
+  function arrange(i, now) {
+    sel = i;
+    yaw = 0;
+    yawVel = 0;
+    loop = "idle";
+    const n = order.length, k = order.indexOf(i);
+    for (const a of actors) {
+      // Steps to the right of the chosen one round the carousel, in (-n/2, n/2].
+      let rel = (order.indexOf(a.index) - k + n) % n;
+      if (rel > n / 2) rel -= n;
+      const front = rel === 0, far = Math.abs(rel) - 1;
+      a.cancel();
+      a.showClip = null;
+      a.control = "auto";
+      a.dimTarget = front ? 1 : DIMMED;
+      const x = front ? FRONT_X : Math.sign(rel) * (BACK_X + BACK_STEP * far);
+      const z = front ? FRONT_Z : BACK_Z - 0.35 * far;
+      if (now) {
+        a.place(x, z, 0);
+        a.dim = a.dimTarget;
+        a.applyLook();
+      } else a.goTo(x, z, { face: 0 });
+    }
+    markMove("idle");
+    fillCard(i);
+  }
+
+  /** The next character to the right (+1) or left (-1) on the stage, wrapping round. */
+  function step(dir) {
+    const k = order.indexOf(sel);
+    select(order[(k + dir + order.length) % order.length]);
+    haptic(10);
+  }
+
+  /**
+   * Measure the part of the screen the card and the controls leave free (on enter and on
+   * resize): the character is framed in it, centred by a lens shift.
+   */
+  function layout() {
+    const W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight);
+    const portrait = H > W;
+    el.classList.toggle("portrait", portrait);
+    const card = panel.getBoundingClientRect();
+    // Portrait: the stage bar sits on top of the bottom sheet, whatever its height.
+    if (portrait && card.height) el.style.setProperty("--sheet-h", `${Math.round(H - card.top)}px`);
+    else el.style.removeProperty("--sheet-h");
+    const bar = stagebar.getBoundingClientRect(), tb = topbar.getBoundingClientRect();
+    const top = Math.max(6, (tb.bottom || 0) + 4);
+    const bottom = Math.max(top + 80, (bar.top || H) - 6);
+    const right = portrait ? W : Math.max(W * 0.4, card.left || W);
+    area = { w: right, h: bottom - top, shiftX: right / 2 / W - 0.5, shiftY: 0.5 - (top + bottom) / 2 / H };
+    el.style.setProperty("--stage-mid", `${Math.round((top + bottom) / 2)}px`);
+  }
+
+  function aim(smooth) {
+    const a = actors[sel];
+    const H = Math.max(1, window.innerHeight);
+    if (gameSize) {
+      // The stroll's camera, on this character.
+      const v = STAGE_VIEWS.side;
+      pos.x = a.x + v.position[0];
+      pos.y = v.position[1];
+      pos.z = v.position[2];
+      look.x = a.x + v.target[0];
+      look.y = v.target[1];
+      look.z = v.target[2];
+      director.aim(pos, look, v.fov, { shiftX: area.shiftX, shiftY: area.shiftY, smooth });
+      return;
+    }
+    // From the whole figure to the face: frame a box of height hb around the aim point, wide
+    // enough for wb; the aim slides from the middle of the body to the face as it zooms.
+    const fov = 34 - 8 * zoom, t = Math.tan((fov * Math.PI) / 360);
+    const bodyH = a.height * 1.2, faceH = Math.max(0.42, a.height * 0.3);
+    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * zoom);
+    const wb = Math.max(0.85, a.height * 0.5) * (hb / bodyH);
+    const f = face[a.index], k = Math.min(1, zoom * 1.15);
+    const cx = a.x + (f.x - a.x) * k, cy = a.height * 0.52 + (f.y - a.height * 0.52) * k, cz = a.z + (f.z - a.z) * k;
+    const d = Math.max(hb / (2 * t * (area.h / H)), wb / (2 * t * (area.w / H)));
+    pos.x = cx;
+    pos.y = cy + d * 0.07;
+    pos.z = cz + d;
+    look.x = cx;
+    look.y = cy;
+    look.z = cz;
+    director.aim(pos, look, fov, { shiftX: area.shiftX, shiftY: area.shiftY, smooth });
+  }
+
+  /** Where each face is: a little above the head joint (by the head's own size), followed slowly. */
+  function trackFace(dt) {
+    for (const a of actors) {
+      const f = face[a.index], head = a.figure.bones.Head;
+      let x = a.x, y = a.height * 0.88, z = a.z;
+      if (head) {
+        head.updateWorldMatrix(true, false);
+        const e = head.matrixWorld.elements;
+        x = e[12];
+        y = e[13] - a.y + headSize[a.index] * 0.45;
+        z = e[14];
+      }
+      const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1;
+      f.x += (x - f.x) * k;
+      f.y += (y - f.y) * k;
+      f.z += (z - f.z) * k;
+      f.live = true;
+    }
+  }
+
+  return {
+    name: "cast",
+    el,
+    layout,
+    enter(params = {}, from) {
+      active = true;
+      setGameSize(false);
+      setZoom(0);
+      const i = Number.isInteger(params.c) && CAST[params.c] ? params.c : sel;
+      arrange(i, !from || from === "stroll");
+      layout();
+      trackFace(0);
+      aim(0.9);
+      if (!from || from === "stroll") director.snap();
+    },
+    exit() {
+      active = false;
+      dragging = false;
+      yawVel = 0;
+      delete document.body.dataset.character;
+      delete document.body.dataset.yaw;
+      delete document.body.dataset.clip;
+      delete document.body.dataset.arrived;
+      delete document.body.dataset.gameSize;
+      for (const a of actors) {
+        a.showClip = null;
+        a.cancel();
+      }
+    },
+    update(dt) {
+      const keys = ctx.keys;
+      if (keys.take("ArrowRight", "KeyD")) step(1);
+      if (keys.take("ArrowLeft", "KeyA")) step(-1);
+      if (keys.take("KeyG")) setGameSize(!gameSize);
+      if (keys.held("Equal", "NumpadAdd")) setZoom(zoom + dt * 0.8);
+      if (keys.held("Minus", "NumpadSubtract")) setZoom(zoom - dt * 0.8);
+      const a = actors[sel];
+      // The turntable: free spin with friction; game size turns them to face right.
+      if (gameSize) {
+        yaw += wrapAngle(Math.PI / 2 - yaw) * (1 - Math.exp(-dt * 5));
+      } else if (!dragging) {
+        yaw += yawVel * dt;
+        yawVel *= Math.exp(-FRICTION * dt);
+        if (Math.abs(yawVel) < 0.02) yawVel = 0;
+      }
+      if (a.arrived && a.mode !== "air") {
+        if (dragging || yawVel) {
+          // In the hand: it turns exactly with the finger.
+          a.faceYaw = null;
+          a.yaw = wrapAngle(yaw);
+        } else a.faceYaw = wrapAngle(yaw); // let go: it settles there by itself (eased)
+      }
+      // The button that is lit follows what is actually playing.
+      if (!a.action && a.mode === "ground") markMove(loop);
+      trackFace(dt);
+      aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);
+      document.body.dataset.yaw = String(Math.round((wrapAngle(a.yaw) * 180) / Math.PI));
+      document.body.dataset.clip = a.anim.current || "";
+      document.body.dataset.arrived = a.arrived ? "1" : "0";
+    },
+    /** Usable once the chosen character has stepped forward. */
+    ready: () => actors[sel].arrived,
+    onBack() {
+      ctx.go("title");
+      return true;
+    },
+    /** For tests and the debug hook. */
+    get state() {
+      return { sel, key: CAST[sel].key, name: CAST[sel].name, yaw: (wrapAngle(actors[sel].yaw) * 180) / Math.PI, zoom, gameSize, clip: actors[sel].anim.current, distance: Math.hypot(director.now.position[0] - actors[sel].x, director.now.position[2] - actors[sel].z) };
+    },
+    next: () => step(1),
+    prev: () => step(-1),
+    select,
+  };
+}

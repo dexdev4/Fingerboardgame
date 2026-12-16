@@ -15,6 +15,13 @@
 //   &speed=1                playback speed (travel scales with it)
 //   &live=1                 play in real time with buttons for every clip and profile; the
 //                           figure walks across a striped floor at anim.speedOf() so sliding shows
+//   &seq=idle:0.5,walk:1.4,run:1,jump:0.4,fall:0.5,land:0.8
+//                           a strip of the animator itself over a scripted run of clips (name:
+//                           seconds; play() with &fade=0.2), travelling at the clips' speeds, to
+//                           check the cross-fades, holds and springs between clips
+//   &rig=stubby|lanky       re-proportion the skeleton (short legs and a wide frame, or long thin
+//                           limbs) to check the clips' maths; the mesh's rigid pieces follow their
+//                           bones but keep their sizes, so look at it with &bones=1
 // Sets body[data-ready] when drawn, and data-calls / data-triangles (one figure, one view).
 
 import * as THREE from "three";
@@ -72,6 +79,27 @@ const floor = new THREE.Group();
 
 const figure = await makeFigure(key);
 scene.add(figure.root);
+/** Made-up proportions (the same as tests/unit/animator.test.js), left side; the right mirrors it. */
+const RIGS = {
+  stubby: {
+    Hips: [0, 0.5, 0], Spine: [0, 0.12, 0], Spine1: [0, 0.13, 0], Spine2: [0, 0.12, 0], Neck: [0, 0.08, 0], Head: [0, 0.09, 0],
+    LeftShoulder: [0.09, 0.08, 0], LeftArm: [0.15, 0, 0], LeftForeArm: [0.2, 0, 0], LeftHand: [0.17, 0, 0],
+    LeftUpLeg: [0.15, -0.05, 0], LeftLeg: [0, -0.2, 0], LeftFoot: [0, -0.19, 0], LeftToeBase: [0, -0.035, 0.1],
+  },
+  lanky: {
+    Hips: [0, 1.17, 0], Spine: [0, 0.13, 0], Spine1: [0, 0.13, 0], Spine2: [0, 0.13, 0], Neck: [0, 0.16, 0], Head: [0, 0.1, 0],
+    LeftShoulder: [0.035, 0.12, 0], LeftArm: [0.1, 0, 0], LeftForeArm: [0.4, 0, 0], LeftHand: [0.37, 0, 0],
+    LeftUpLeg: [0.065, -0.04, 0], LeftLeg: [0, -0.53, 0], LeftFoot: [0, -0.53, 0], LeftToeBase: [0, -0.05, 0.16],
+  },
+};
+if (RIGS[q.get("rig")]) {
+  for (const [name, [x, y, z]] of Object.entries(RIGS[q.get("rig")])) {
+    for (const [bone, sx] of name.startsWith("Left") ? [[name, 1], ["Right" + name.slice(4), -1]] : [[name, 1]]) {
+      figure.bones[bone]?.position.set(sx * x, y, z);
+      figure.rest[bone]?.set(sx * x, y, z);
+    }
+  }
+}
 if (clay) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xcfcabd, roughness: 0.8 });
   for (const m of figure.meshes) m.material = mat;
@@ -178,7 +206,8 @@ function strip() {
   const t0 = Number(q.get("t0") || 0) * info.duration, t1 = Number(q.get("t1") || 1) * info.duration;
   const times = [];
   for (let i = 0; i < frames; i++) times.push(t0 + ((t1 - t0) * i) / (info.loop && !q.has("t1") ? frames : Math.max(1, frames - 1)));
-  const speed = info.speed * playSpeed, step = 1 / 120;
+  // The feet stand still at info.speed metres per second of the clip's own time.
+  const speed = info.speed, step = 1 / 120;
   // Settle first (the springs find their swing), then walk the clip sample by sample.
   let dist = 0, t = 0;
   const advance = (to) => {
@@ -220,7 +249,7 @@ function strip() {
       renderer.info.reset();
       renderer.render(scene, camera);
     });
-    label(0, 0, `${key} · ${profileKey} · ${clipName} · ${speed.toFixed(2)} m/s · ${info.duration.toFixed(2)} s`);
+    label(0, 0, `${key} · ${profileKey} · ${clipName} · ${(speed * playSpeed).toFixed(2)} m/s · ${info.duration.toFixed(2)} s`);
   } else {
     const cols = Math.ceil(frames / rows), w = Math.floor(W / cols), h = Math.floor(H / rows);
     times.forEach((time, i) => {
@@ -234,6 +263,50 @@ function strip() {
       drawTile(cx * w, cy * h, w, h);
       label(cx * w, (rows - 1 - cy) * h, `${i === 0 ? `${profileKey} ${clipName} ` : ""}${time.toFixed(2)}s`);
     });
+  }
+  document.body.dataset.calls = String(renderer.info.render.calls);
+  document.body.dataset.triangles = String(renderer.info.render.triangles);
+  document.body.dataset.ready = "1";
+}
+
+/** The animator over a scripted run of clips, `frames` tiles evenly over the whole of it. */
+function sequence() {
+  const steps = q.get("seq").split(",").map((part) => {
+    const [name, secs] = part.split(":");
+    if (!anim.info(name)) throw new Error(`No clip "${name}" (have: ${anim.clips.join(", ")})`);
+    return { name, secs: Number(secs || 1) };
+  });
+  const total = steps.reduce((sum, st) => sum + st.secs, 0), fade = Number(q.get("fade") ?? 0.2);
+  place(0);
+  anim.play("idle", { fade: 0, restart: true });
+  for (let i = 0; i < 60; i++) anim.update(1 / 60);
+  let t = 0, dist = 0, v = 0, k = -1, next = 0;
+  const advance = (to) => {
+    while (t < to - 1e-9) {
+      if (k + 1 < steps.length && t >= next - 1e-9) {
+        k++;
+        anim.play(steps[k].name, { fade, speed: playSpeed });
+        next += steps[k].secs;
+      }
+      const dt = Math.min(1 / 120, to - t, k + 1 < steps.length ? Math.max(next - t, 1e-6) : 1);
+      t += dt;
+      // The ground speed eases toward the playing clip's, as a game's would over a fade.
+      v += (anim.speedOf(anim.current) * anim.speed - v) * Math.min(1, dt / Math.max(fade, 1e-3));
+      dist += v * dt;
+      place(dist);
+      anim.update(dt);
+    }
+  };
+  const W = renderer.domElement.width, H = renderer.domElement.height;
+  const cols = Math.ceil(frames / rows), w = Math.floor(W / cols), h = Math.floor(H / rows);
+  for (let i = 0; i < frames; i++) {
+    const time = (total * i) / Math.max(1, frames - 1);
+    advance(time);
+    const cx = i % cols, cy = rows - 1 - Math.floor(i / cols);
+    aim(w, h, view === "side" ? dist : 0);
+    if (view !== "side") figure.root.position.set(0, 0, 0);
+    drawTile(cx * w, cy * h, w, h);
+    label(cx * w, (rows - 1 - cy) * h, `${i === 0 ? profileKey + " " : ""}${anim.current} ${time.toFixed(2)}s`);
   }
   document.body.dataset.calls = String(renderer.info.render.calls);
   document.body.dataset.triangles = String(renderer.info.render.triangles);
@@ -295,12 +368,15 @@ function runLive() {
     place(view === "side" ? dist : 0);
     if (view !== "side") floor.position.x = 0;
     anim.update(dt);
+    // Draw above the button panel so the feet are never hidden behind it.
     const W = renderer.domElement.width, H = renderer.domElement.height;
-    aim(W, H, view === "side" ? dist : 0);
+    const below = Math.min(H * 0.5, Math.round(panel.offsetHeight * renderer.getPixelRatio()));
+    aim(W, H - below, view === "side" ? dist : 0);
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
     renderer.setClearColor(BG);
     renderer.clear();
+    renderer.setViewport(0, below, W, H - below);
     updateOverlay();
     renderer.info.reset();
     renderer.render(scene, camera);
@@ -314,4 +390,5 @@ function runLive() {
 }
 
 if (live) runLive();
+else if (q.has("seq")) sequence();
 else strip();

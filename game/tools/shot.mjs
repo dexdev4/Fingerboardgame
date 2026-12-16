@@ -2,6 +2,7 @@
 //
 //   node game/tools/shot.mjs <key[,key2...]> [--out file.png] [--draft] [--clay] [--sil] [--studio]
 //        [--tiles front:bind,q:t,...] [--cols 4] [--zoom head|upper|lower|full] [--size 1600x1000] [--gap 0.2]
+//        [--patches 3] (earned patch slots shown, a bit mask) [--bounce 1] (the inner light's strength)
 //
 // Default sheet: front, three-quarter, side and back in the sculpting pose, then four test poses.
 // Views: front q qL side (facing right, as in the game) sideL back backq top. Poses: bind t down stride reach crouch twist extras extras2.
@@ -31,7 +32,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
 const [w, h] = opt("size", "1600x1000").split("x").map(Number);
 const out = resolve(opt("out", `${keys.replace(/,/g, "_")}.png`));
 const qs = new URLSearchParams({ c: keys });
-for (const k of ["tiles", "cols", "zoom", "gap"]) if (opt(k)) qs.set(k, opt(k));
+for (const k of ["tiles", "cols", "zoom", "gap", "patches", "bounce"]) if (opt(k)) qs.set(k, opt(k));
 for (const k of ["draft", "clay", "sil", "studio"]) if (flag(k)) qs.set(k, "1");
 
 const server = await startServer(0, root);

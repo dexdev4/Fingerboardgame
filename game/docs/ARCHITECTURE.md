@@ -15,20 +15,32 @@ at game size). Gameplay comes next and builds on the same modules.
 game/web/index.html            the app: canvas + UI root, import map (three, three/addons/)
 game/web/css/game.css          all UI styling (tokens at the top)
 game/web/js/main.js            boot: renderer, stage, cast, screens; window.game hooks for Android
-game/web/js/engine/renderer.js createRenderer(canvas): WebGLRenderer, tone mapping, dynamic resolution
-game/web/js/engine/loop.js     createLoop(update, render): requestAnimationFrame, clamped dt, pause
-game/web/js/engine/input.js    pointer/touch/keyboard helpers (drag, swipe, held buttons)
+game/web/js/engine/renderer.js createRenderer(canvas, opts): WebGLRenderer, tier guess, tone mapping,
+                               dynamic resolution, context loss/restore, renderer.info stats
+game/web/js/engine/loop.js     createLoop(update, render, opts): requestAnimationFrame, clamped dt,
+                               pause reasons (hidden tab, app paused, context lost), ?still=1
+game/web/js/engine/input.js    haptic, createKeys, holdButton, trackGestures (drag/fling/pinch/wheel), onSwipe
 game/web/js/render/materials.js   character materials + pattern shader      (exists)
 game/web/js/render/palette.js     the world's colours as one object
-game/web/js/chars/cast.js      CAST metadata, loadModel, makeFigure           (exists)
+game/web/js/chars/cast.js      CAST (array: key, name, role, profile, blurb, abilities, rim, standIn),
+                               castEntry, loadModel, makeFigure (falls back to "dummy" with a warning)
 game/web/js/chars/testposes.js sculpt-check poses                              (exists)
 game/web/js/chars/quat.js      quaternion/vector helpers on plain arrays (pure, runs in node)
 game/web/js/chars/clips.js     procedural animation clips (pure, runs in node)
 game/web/js/chars/profiles.js  per-character animation personality (pure data)
 game/web/js/chars/animator.js  createAnimator(figure, profile): blends clips, drives bones, springs
 game/web/js/world/stage.js     createStage(opts): the moonlit diorama
-game/web/js/ui/*.js            title, gallery, stroll screens (DOM over the canvas)
+game/web/js/ui/dom.js          h() element builder, hand-cut shapes (cut), sketched frames, icons
+game/web/js/ui/logo.js         the paper-cut "Hollow Harvest" logo (SVG)
+game/web/js/ui/troupe.js       createTroupe: an Actor per cast member (walk/run/jump/turn, dimming,
+                               blob shadows) driven by the screens
+game/web/js/ui/director.js     createDirector(camera): critically damped camera moves + lens shift
+game/web/js/ui/overlay.js      loading lantern, notices (context lost), the curtain between screens
+game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, two buttons)
+game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size)
+game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
+game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK)
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, vendor.mjs, serve.mjs
 game/tests/unit/*.test.js      node --test (npm run game:test)
 game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test:browser)

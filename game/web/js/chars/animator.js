@@ -11,7 +11,9 @@
 //
 // This file imports nothing from three.js: it only calls `.set(...)` on the bones' `quaternion`
 // and `position` and reads `figure.root`'s transform, so a plain object of the same shape works
-// (that is how the unit tests run it). update() allocates nothing.
+// (that is how the unit tests run it). update() creates no arrays, objects or closures: every
+// pose, vector and spring state is made once here and reused (the unit test checks this with
+// V8's sampling heap profiler).
 
 import { B, BONES, blendPose, copyPose, makeClips, makeFK, makePose, makeRig, poseFK } from "./clips.js";
 import { DEG, clamp, qarc, qcopy, qmul, qrot, qrotInv, qset, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
@@ -142,13 +144,15 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *       cross-fades to a clip over `fade` seconds. One-shot clips (jump, land, hurt, cheer,
  *       signature) play once and hold their last frame unless `once: false`; `once: true` plays a
  *       loop a single time. At the end `onDone(anim)` is called (start the next clip there), or
- *       with `resume: true` the animator returns to the loop that was playing before. Playing the
- *       current clip again only updates its speed and options, unless `restart` is set.
+ *       with `resume: true` the animator returns to the last grounded loop that was playing
+ *       (idle, walk, run, sneak; so "jump" → "fall" → "land" with resume goes back to the walk).
+ *       Playing the current clip again only updates its speed and options, unless `restart` is
+ *       set. A gait set off from a standstill starts at its passing pose (`restart` starts it at 0).
  *   anim.update(dt)                advance by dt seconds, pose the bones, run the springs
  *   anim.speedOf(name)             ground speed (m/s) that matches a gait's feet at speed 1 (else 0)
  *   anim.speed                     playback speed of the current clip (read/write: e.g. the
  *                                  character's actual speed / anim.speedOf("walk"))
- *   anim.info(name)                { name, loop, duration, speed, gait, marks } (marks: named times in s)
+ *   anim.info(name)                { name, loop, duration, speed, gait, air, start, marks } (marks: named times in s)
  *   anim.time, anim.phase, anim.done   where the current clip is (s, 0..1, a one-shot has ended)
  *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
@@ -181,7 +185,8 @@ export function createAnimator(figure, profile) {
         const r = figure.rest?.[name] || bone.position || [0, 0, 0];
         const off = Array.isArray(r) ? r : [r.x, r.y, r.z];
         index.set(name, extras.length);
-        extras.push({ name, bone, parent, rule, off, spring: null });
+        // joint/world: where the bone is and how it is turned this frame (for bones hanging off it).
+        extras.push({ name, bone, parent, rule, off, spring: null, joint: [0, 0, 0], world: [0, 0, 0, 1] });
         progress = true;
       }
       left = later;
@@ -231,9 +236,10 @@ export function createAnimator(figure, profile) {
     } else {
       fadeT = fadeDur = 0;
     }
-    // Gait to gait: keep the same foot forward.
-    const time = clip.gait && cur.clip?.gait && !restart ? (cur.time / cur.clip.duration) * clip.duration : 0;
-    if (cur.clip?.loop && !cur.once) lastLoop = cur.clip.name;
+    // Gait to gait: keep the same foot forward. From a standstill: the stride pose nearest it.
+    const time = restart || !clip.gait ? 0 : cur.clip?.gait ? (cur.time / cur.clip.duration) * clip.duration : clip.start;
+    // The loop to go back to after a one-shot (`resume`): never an airborne one.
+    if (cur.clip?.loop && !cur.once && !cur.clip.air) lastLoop = cur.clip.name;
     cur.clip = clip; cur.time = time; cur.speed = speed; cur.once = playOnce; cur.onDone = onDone; cur.resume = resume; cur.done = false;
     return api;
   }
@@ -262,24 +268,30 @@ export function createAnimator(figure, profile) {
     qset(rootRot, r.x, r.y, r.z, r.w);
     for (let i = 0; i < extras.length; i++) {
       const e = extras[i];
-      if (!e.spring) {
-        // The jaw: opened by the clip.
-        qset(jawRot, Math.sin((pose.jaw * e.rule.jaw * DEG) / 2), 0, 0, Math.cos((pose.jaw * e.rule.jaw * DEG) / 2));
-        e.bone.quaternion.set(jawRot[0], jawRot[1], jawRot[2], jawRot[3]);
-        continue;
-      }
+      // The parent's place in the world: a rig bone (from the pose) or an extra done before this one.
       if (e.parent >= 0) {
         qrot(wPos, rootRot, fk.pos[e.parent]);
         vset(wPos, rootPos[0] + wPos[0] * scale, rootPos[1] + wPos[1] * scale, rootPos[2] + wPos[2] * scale);
         qmul(wRot, rootRot, fk.rot[e.parent]);
       } else {
-        const ps = extras[-1 - e.parent].spring;
-        if (!ps) continue;
-        vcopy(wPos, ps.joint);
-        qcopy(wRot, ps.world);
+        const pe = extras[-1 - e.parent];
+        vcopy(wPos, pe.joint);
+        qcopy(wRot, pe.world);
+      }
+      if (!e.spring) {
+        // The jaw: opened by the clip (a positive turn about X drops the chin).
+        const half = (pose.jaw * e.rule.jaw * DEG) / 2;
+        qset(jawRot, Math.sin(half), 0, 0, Math.cos(half));
+        e.bone.quaternion.set(jawRot[0], jawRot[1], jawRot[2], jawRot[3]);
+        qrot(e.joint, wRot, e.off);
+        vset(e.joint, wPos[0] + e.joint[0] * scale, wPos[1] + e.joint[1] * scale, wPos[2] + e.joint[2] * scale);
+        qmul(e.world, wRot, jawRot);
+        continue;
       }
       const s = stepSpring(e.spring, dt, wPos, wRot, scale);
       e.bone.quaternion.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
+      vcopy(e.joint, s.joint);
+      qcopy(e.world, s.world);
     }
   }
 

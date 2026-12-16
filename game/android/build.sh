@@ -25,7 +25,14 @@ rm -rf "$OUT" && mkdir -p "$OUT/assets" "$OUT/classes"
 cp -r "$ROOT/game/web" "$OUT/assets/web"
 # Development-only files stay out of the app.
 rm -rf "$OUT/assets/web/assets/characters/draft" "$OUT/assets/web/preview.html" "$OUT/assets/web/js/preview.js" \
-       "$OUT/assets/web/assets/characters/dummy.glb"
+       "$OUT/assets/web/stage-test.html" "$OUT/assets/web/anim-test.html" "$OUT/assets/web/js/dev"
+# The test puppet stands in for any cast member whose model is not baked yet (makeFigure's
+# fallback), so it only leaves the app once every CAST key has its own .glb.
+missing=0
+for key in $(grep -oE 'key: "[a-z0-9_-]+"' "$ROOT/game/web/js/chars/cast.js" | cut -d'"' -f2); do
+  [ -f "$ROOT/game/web/assets/characters/$key.glb" ] || { echo "note: no $key.glb yet, the test puppet stands in"; missing=1; }
+done
+[ "$missing" = 1 ] || rm -f "$OUT/assets/web/assets/characters/dummy.glb"
 
 echo "== compile Java"
 javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -Xlint:-options -encoding UTF-8 \

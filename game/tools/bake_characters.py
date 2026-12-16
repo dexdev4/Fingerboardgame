@@ -31,14 +31,9 @@ def bake(key):
     ch = mod.build()
     ch.bake_ao()
     lo, hi = ch.bounds()
-    # Stand the character on the floor: the lowest point of the mesh at y = 0.
+    # Stand the character on the floor: the body's lowest point at y = 0.
     if abs(lo[1]) > 1e-4 and not sculpt.ONLY:
-        for pc in ch.pieces:
-            pc.pos[:, 1] -= lo[1]
-        ch.rig.offs[0][1] -= lo[1]
-        ch.rig.J[:, 1] -= lo[1]
-        ch.rig.E[:, 1] -= lo[1]
-        ch.rig.T[:, 1] -= lo[1]
+        ch.shift_y(-lo[1])
         if abs(lo[1]) > 0.003:
             print(f"  note: moved {'down' if lo[1] > 0 else 'up'} {abs(lo[1]) * 1000:.0f} mm to stand on the floor")
     info = {"name": key, "version": 1, **getattr(ch, "info", {})}

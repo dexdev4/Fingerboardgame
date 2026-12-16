@@ -1,8 +1,9 @@
 // The field's shape and surface. The lane the cast walks on is dead flat (y = 0 for |z| ≤
 // LANE_HALF, all the way along x); behind it the ploughed field swells gently and climbs towards
 // the back, with a churchyard mound on the left, and in front it falls away a little so that
-// nothing near the camera hides anyone's feet. The lane, the rows and the ruts are painted by
-// the ground material; this file gives the heights, the mesh and the stubble on the ridges.
+// nothing near the camera hides anyone's feet. The lane, the rows, the ruts and the rough verge
+// in front are painted by the ground material; this file gives the heights, the mesh, the
+// stubble on the ridges and the tussocks on the verge.
 
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
@@ -124,7 +125,7 @@ export function plantVerge(strands, rand, { density = 1, keep } = {}) {
   const G = PALETTE.ground;
   const dark = new THREE.Color(G.weed), pale = new THREE.Color(G.stubble), straw = new THREE.Color(G.straw);
   const a = new THREE.Color(), b = new THREE.Color();
-  const count = Math.round(900 * density);
+  const count = Math.round(700 * density);
   for (let i = 0; i < count; i++) {
     const zz = lerp(1.75, 11, rand() ** 1.6);
     const xx = rand.range(-34, 34);

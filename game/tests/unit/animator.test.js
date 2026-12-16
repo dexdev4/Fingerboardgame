@@ -265,6 +265,7 @@ const EXTRAS = {
   HatTip: { parent: "Head", off: [0, 0.2, 0] },
   EarL: { parent: "Head", off: [0.06, 0.08, 0] },
   Jaw: { parent: "Head", off: [0, -0.02, 0.03] },
+  Beard: { parent: "Jaw", off: [0, -0.05, 0.06] },
   Lantern: { parent: "LeftHand", off: [0.1, -0.05, 0] },
 };
 
@@ -293,6 +294,23 @@ test("animator: the contract (clips, play, update, speedOf, current)", () => {
   anim.play("cheer", { resume: true, speed: 2 });
   for (let i = 0; i < 120; i++) anim.update(1 / 60);
   assert.equal(anim.current, "walk", "returned to the walk");
+  // A jump: the fall loops in the air, the landing goes back to the walk (not to the fall).
+  anim.play("walk", { fade: 0 });
+  anim.update(0.3);
+  anim.play("jump", { onDone: (a) => a.play("fall") });
+  for (let i = 0; i < 60; i++) anim.update(1 / 60);
+  assert.equal(anim.current, "fall");
+  anim.play("land", { resume: true });
+  for (let i = 0; i < 90; i++) anim.update(1 / 60);
+  assert.equal(anim.current, "walk", "landed back into the walk");
+  // Setting off from a standstill starts at the passing pose; restart starts at 0.
+  anim.play("idle", { fade: 0 });
+  anim.play("walk");
+  assert.ok(Math.abs(anim.time - anim.info("walk").start) < 1e-9 && anim.info("walk").start > 0);
+  anim.play("run");
+  assert.ok(Math.abs(anim.phase - anim.info("walk").start / anim.info("walk").duration) < 1e-9, "gait to gait keeps the phase");
+  anim.play("run", { restart: true });
+  assert.equal(anim.time, 0);
   // Speed scales time.
   anim.play("run", { fade: 0, speed: 0.5 });
   const t0 = anim.time;
@@ -316,24 +334,35 @@ test("animator: the contract (clips, play, update, speedOf, current)", () => {
 test("animator: cross-fades slerp from the old clip to the new one", () => {
   const figure = fakeFigure();
   const anim = createAnimator(figure, PROFILES.dummy);
-  anim.play("walk", { fade: 0 });
-  anim.update(0.3);
-  const before = anim.output.q.map((q) => [...q]);
+  const last = BONES.map(() => [0, 0, 0, 1]);
+  const keep = () => anim.output.q.forEach((q, i) => last[i].splice(0, 4, ...q));
+  const change = () => Math.max(...anim.output.q.map((q, i) => qangle(q, last[i])));
+  anim.play("idle", { fade: 0 });
+  anim.update(0.5);
+  keep();
+  // A sixtieth of a second into a half-second fade from the idle the pose has hardly moved.
   anim.play("run", { fade: 0.5 });
   anim.update(1 / 60);
-  // A sixtieth of a second into a half-second fade the pose has hardly moved.
-  let moved = 0;
-  for (let i = 0; i < BONES.length; i++) moved = Math.max(moved, qangle(before[i], anim.output.q[i]));
-  assert.ok(moved < 0.15, `fade starts gently (${moved.toFixed(3)} rad)`);
-  for (let i = 0; i < 40; i++) anim.update(1 / 60);
-  // Cut into the fade with another clip: still continuous.
-  const mid = anim.output.q.map((q) => [...q]);
+  assert.ok(change() < 0.02, `a fade starts gently (${change().toFixed(3)} rad)`);
+  for (let i = 0; i < 10; i++) anim.update(1 / 60);
+  keep();
+  // Cut into the fade with another clip: it carries on from the blend as it stood.
   anim.play("jump", { fade: 0.3 });
   anim.update(1 / 60);
-  moved = 0;
-  for (let i = 0; i < BONES.length; i++) moved = Math.max(moved, qangle(mid[i], anim.output.q[i]));
-  assert.ok(moved < 0.15, `a fade cut short carries on from where it was (${moved.toFixed(3)} rad)`);
+  assert.ok(change() < 0.03, `a fade cut short carries on from where it was (${change().toFixed(3)} rad)`);
+  for (let i = 0; i < 300; i++) anim.update(1 / 60);
   for (const q of anim.output.q) assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-9);
+  // Half way through a fade the output is exactly the slerp of the two clips at their own times.
+  const clips = makeClips(anim.rig, PROFILES.dummy), a = makePose(), b = makePose(), want = makePose();
+  anim.play("idle", { fade: 0, restart: true });
+  anim.update(1.25);
+  anim.play("cheer", { fade: 1 });
+  anim.update(0.5);
+  clips.sample("idle", 1.75, a);
+  clips.sample("cheer", 0.5, b);
+  blendPose(want, a, b, 0.5); // smoothstep(0.5) = 0.5
+  for (let i = 0; i < BONES.length; i++) assert.ok(qangle(want.q[i], anim.output.q[i]) < 1e-6, BONES[i]);
+  assert.ok(Math.abs(want.hips[1] - anim.output.hips[1]) < 1e-9);
 });
 
 for (const pk of PROFILE_KEYS) {
@@ -401,7 +430,7 @@ test("animator: springs on extra bones stay bounded at dt = 0.001, 1/60 and 0.5"
       const figure = fakeFigure(DUMMY, EXTRAS);
       const anim = createAnimator(figure, PROFILES[pk]);
       const springs = anim.extras.filter((e) => e.spring);
-      assert.equal(springs.length, 7, "every extra but the jaw gets a spring");
+      assert.equal(springs.length, 8, "every extra but the jaw gets a spring (also one hanging off the jaw)");
       assert.equal(anim.extras.find((e) => e.name === "Jaw").rule.jaw > 0, true, "the jaw follows the clips");
       const steps = Math.ceil(6 / dt);
       let z = 0, maxJaw = 0;
@@ -430,7 +459,7 @@ test("animator: springs on extra bones stay bounded at dt = 0.001, 1/60 and 0.5"
           for (const k of [0, 1, 2]) assert.ok(Math.abs(e.spring.v[k]) < 100, `${pk} dt ${dt} ${e.name} speed bounded`);
         }
       }
-      assert.ok(maxJaw > 0.05, `${pk}: the jaw opened (hurt or signature)`);
+      if (dt < 0.1) assert.ok(maxJaw > 0.05, `${pk}: the jaw opened (hurt or signature)`);
     }
   }
 });

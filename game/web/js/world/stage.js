@@ -5,14 +5,21 @@
 //
 //   const stage = createStage({ quality });   // "high" | "low" (no shadow map, less of everything)
 //   scene.add(...) is not needed: stage.scene has the sky, moon, lights, fog, ground and props
-//   stage.update(dt, camera) every frame: wind, mist, candles, fireflies, lights that follow the camera
+//   stage.update(dt, camera) every frame: wind, mist, candles, embers, fireflies, bats, the
+//     windmill, and the lights and shadow box that follow the camera (no allocations)
 //   stage.spots.lineup / .hero, stage.walk: where the cast stands and walks (y = 0 there)
 //   stage.frame(camera, "front" | "side" | "wide", x): the three composed views
 //
 // Layout (metres; the camera always looks from +Z): the lane is z in -1.3..1.3 and dead flat;
-// props in front of it are z 1.6..4 and dark; props behind are z -1.6..-12; the ground ends at
-// z = -14.6 and the paper layers stand at z = -15..-82. The look is tuned for ACES filmic tone
-// mapping at exposure 1.15 (STAGE_RENDER), like the character preview.
+// in front of it a rough dark verge with low props (z 1.6..4, kept under the stroll camera's
+// view of the cast's feet); props behind are z -1.6..-12; the ground ends at z = -14.6 and the
+// paper layers stand at z = -15..-82. Mist thickens behind the lane so the band behind the cast
+// stays calm and lighter than they are. The look is tuned for ACES filmic tone mapping at
+// exposure 1.15 (STAGE_RENDER), like the character preview.
+//
+// Cost (high tier): ~45k triangles in 16 meshes; a view draws 12-14 calls / 35-44k triangles,
+// and the moon's shadow pass adds 4 calls / 16-22k. The low tier has no shadow map, fewer
+// mist cards, fireflies, bats and less stubble.
 
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";

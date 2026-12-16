@@ -79,8 +79,13 @@ figures.forEach((f, i) => {
   group.add(f.root);
   if (clay || sil) {
     const mat = sil ? new THREE.MeshBasicMaterial({ color: 0x14121a }) : new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.85 });
-    for (const m of f.meshes) m.material = mat;
+    f.root.traverse((o) => {
+      if (o.isMesh && o.userData.slot !== "shadow") o.material = mat;
+    });
   }
+  // Inner light on, hems folding on the floor, earned patches as asked (?patches=63).
+  f.dress?.setBounce(Number(q.get("bounce") ?? 1));
+  f.dress?.setPatches(Number(q.get("patches") || 0));
 });
 figures.forEach((f) => (f.root.position.x = f.x - x / 2));
 
@@ -119,6 +124,7 @@ tiles.forEach(([view, pose = "bind"], i) => {
   for (const f of figures) {
     applyTestPose(THREE, f, pose);
     f.root.rotation.y = keys.length > 1 ? 0 : ((YAW[view] ?? Number(view) ?? 0) * Math.PI) / 180;
+    f.dress?.setGround(0);
   }
   group.rotation.y = keys.length > 1 ? ((YAW[view] ?? Number(view) ?? 0) * Math.PI) / 180 : 0;
   frame(view, pose);

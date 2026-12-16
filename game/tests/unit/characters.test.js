@@ -1,6 +1,7 @@
 // The sculpted character models (game/web/assets/characters/*.glb, made by
 // game/tools/bake_characters.py): every file must be a clean skinned mesh on the shared rig, so
-// the game can pose any character with the same animation code.
+// the game can pose any character with the same animation code, plus its props (rigid meshes on
+// sockets) and the shading tables the shader reads (render/materials.js).
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -11,7 +12,8 @@ import { fileURLToPath } from "node:url";
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "assets", "characters");
 const RIG = ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm",
   "RightForeArm", "RightHand", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"];
-const PATTERNS = 16; // ids below this are known to the shader (render/materials.js)
+const MAX_REGIONS = 16, MAX_PALETTE = 32, MAX_SLOTS = 8, MAX_GLOW = 8, MAX_EXTRAS = 12; // render/materials.js, tools/sculpt.py
+const BASES = 11, OVERLAYS = 3;
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 
@@ -49,7 +51,16 @@ function load(file) {
     puv: read(p.attributes._PUV), ao: read(p.attributes._AO),
     joints: read(p.attributes.JOINTS_0), weights: read(p.attributes.WEIGHTS_0), index: read(p.indices),
   }));
-  return { json, names, parent, rest, ibm, prims, info: json.extras?.hollowHarvest || {} };
+  // Props: unskinned meshes on root nodes of their own (extras.prop), in the prop's frame.
+  const props = json.nodes.filter((n) => n.extras?.prop).map((n) => {
+    const mesh = json.meshes[n.mesh];
+    return {
+      name: n.extras.prop, node: n, materials: mesh.primitives.map((p) => json.materials[p.material].name),
+      skinned: mesh.primitives.some((p) => "JOINTS_0" in p.attributes) || "skin" in n,
+      triangles: mesh.primitives.reduce((t, p) => t + json.accessors[p.indices].count / 3, 0),
+    };
+  });
+  return { json, names, parent, rest, ibm, prims, props, info: json.extras?.hollowHarvest || {} };
 }
 
 /** A vertex's position with every bone at its T-pose (identity rotations): Σ w · (T_bone · IBM_bone · p). */
@@ -74,7 +85,7 @@ for (const file of files) {
 
   test(`${key}: skinned to the shared rig`, () => {
     assert.deepEqual(m.names.slice(0, 22), RIG, "the first 22 joints are the rig, in order");
-    assert.ok(m.names.length <= 30, `at most 8 extra bones (${m.names.slice(22).join(", ")})`);
+    assert.ok(m.names.length <= 22 + MAX_EXTRAS, `at most ${MAX_EXTRAS} extra bones (${m.names.slice(22).join(", ")})`);
     assert.equal(new Set(m.names).size, m.names.length, "bone names are unique");
     assert.deepEqual(m.info.bones, m.names, "extras list the bones");
     for (const [l, r] of [["LeftArm", "RightArm"], ["LeftForeArm", "RightForeArm"], ["LeftUpLeg", "RightUpLeg"], ["LeftLeg", "RightLeg"], ["LeftFoot", "RightFoot"]]) {
@@ -95,8 +106,9 @@ for (const file of files) {
 
   test(`${key}: clean mesh data`, () => {
     let tris = 0;
+    const regions = m.info.shading.table.length, glows = Object.keys(m.info.glow || {}).length;
     for (const p of m.prims) {
-      assert.ok(["body", "gloss", "metal", "glow"].includes(p.material), `material slot ${p.material}`);
+      assert.ok(["body", "gloss", "metal", "glow", "shadow"].includes(p.material), `material slot ${p.material}`);
       assert.equal(p.index.count % 3, 0);
       tris += p.index.count / 3;
       let maxIndex = 0;
@@ -110,7 +122,9 @@ for (const file of files) {
           assert.ok(p.joints.data[v * 4 + k] < m.names.length, "joint index in range");
         }
         assert.equal(sum, 255, "weights sum to one");
-        assert.ok(p.pat.data[v * 4] < PATTERNS, "known pattern id");
+        assert.ok(p.pat.data[v * 4] < regions, "region id within the region table");
+        assert.ok(p.pat.data[v * 4 + 2] <= 1, "flags: only the ground clamp");
+        assert.ok(p.pat.data[v * 4 + 3] <= glows && (p.material === "glow" || p.pat.data[v * 4 + 3] === 0), "glow channels only on glowing parts");
         const u = p.puv.data[v * 2], w = p.puv.data[v * 2 + 1];
         assert.ok((u === -1000 && w === -1000) || (Math.abs(u) < 20 && Math.abs(w) < 20), "surface coordinates in metres, or none");
         const n = Math.hypot(p.nrm.data[v * 3], p.nrm.data[v * 3 + 1], p.nrm.data[v * 3 + 2]);
@@ -122,6 +136,7 @@ for (const file of files) {
       assert.equal(p.puv.count, p.pos.count, "_PUV per vertex");
       assert.equal(p.ao.count, p.pos.count, "_AO per vertex");
     }
+    for (const p of m.props) tris += p.triangles;
     assert.equal(tris, m.info.triangles, "triangle count in the extras");
     assert.ok(tris <= 32000, `${tris} triangles: within the budget`);
   });
@@ -149,5 +164,74 @@ for (const file of files) {
     // vertices sit beside the hand joint (same height, further out), not down by the hip.
     assert.ok(Math.abs(hand.y / hand.n - hj[1]) < 0.08, `hand at shoulder height in the T-pose (${(hand.y / hand.n).toFixed(2)} vs ${hj[1].toFixed(2)})`);
     assert.ok(hand.x / hand.n > hj[0] - 0.02, "hand beyond the wrist along +X");
+  });
+
+  test(`${key}: shading tables`, () => {
+    const sh = m.info.shading;
+    assert.ok(sh && Array.isArray(sh.table) && sh.table.length >= 1 && sh.table.length <= MAX_REGIONS, "1 to 16 regions");
+    assert.equal(sh.regions.length, sh.table.length, "a name per region");
+    assert.ok(sh.palette.length <= MAX_PALETTE, "at most 32 palette colours");
+    for (const c of sh.palette) assert.ok(c.length === 3 && c.every((x) => x >= 0 && x <= 1), "linear colours 0..1");
+    const colour = (i) => i === -1 || (Number.isInteger(i) && i >= 0 && i < sh.palette.length);
+    const slots = sh.slots || [];
+    assert.ok(slots.length <= MAX_SLOTS, "at most 8 earned patches");
+    let claimed = 0;
+    sh.table.forEach((row, r) => {
+      assert.equal(row.length, 16, `region ${sh.regions[r]}: 16 numbers`);
+      assert.ok(row.every(Number.isFinite), "finite");
+      const [base, overlay, scale] = row;
+      assert.ok(Number.isInteger(base) && base >= 0 && base < BASES, `region ${sh.regions[r]}: known base`);
+      assert.ok(Number.isInteger(overlay) && overlay >= 0 && overlay < OVERLAYS, `region ${sh.regions[r]}: known overlay`);
+      assert.ok(scale > 0, "positive scale");
+      assert.ok(colour(row[4]), "stripe colour");
+      if (overlay === 1) {
+        const [first, count] = [row[10], row[11]];
+        assert.ok(count === 0 || colour(first), "patch tints");
+        if (count > 0) for (let k = 0; k < count; k++) assert.ok(first + k < sh.palette.length, "patch tints in the palette");
+        assert.ok(row[13] === 0 || (row[12] >= 0 && row[12] + row[13] <= slots.length), "earned patches in the slot table");
+        claimed += row[13];
+        assert.ok(colour(row[14]), "stitch colour");
+      }
+      if (overlay === 2) for (const k of [8, 9, 10]) assert.ok(colour(row[k]), "threadbare colours");
+    });
+    assert.equal(claimed, slots.length, "every earned patch belongs to one patchwork region");
+    for (const s of slots) {
+      assert.equal(s.length, 12, "12 numbers per earned patch");
+      assert.ok(colour(s[3]) && s[3] >= 0, "patch tint in the palette");
+      assert.ok(s[4] > 0 && s[5] > 0 && s[6] > 0 && s[7] >= 0, "patch size");
+      assert.ok(Math.abs(Math.hypot(s[8], s[9], s[10], s[11]) - 1) < 1e-3, "unit quaternion");
+    }
+    if (m.info.glow) {
+      const ch = Object.values(m.info.glow);
+      assert.ok(ch.length < MAX_GLOW && new Set(ch).size === ch.length && ch.every((c) => c >= 1 && c < MAX_GLOW), "glow channels 1..7");
+    }
+    if (m.info.bounce) {
+      assert.ok(m.info.bounce.radius > 0 && m.info.bounce.rest.length === 3 && m.info.bounce.colour.length === 3, "inner light");
+    }
+  });
+
+  test(`${key}: props, sockets and anchors`, () => {
+    const bone = (b) => m.names.includes(b);
+    const sockets = m.info.sockets || {};
+    for (const [name, s] of Object.entries(sockets)) {
+      assert.ok(bone(s.bone), `socket ${name} on a rig bone`);
+      assert.equal(s.position.length, 3);
+      assert.ok(Math.abs(Math.hypot(...s.quaternion) - 1) < 1e-3, `socket ${name}: unit quaternion`);
+    }
+    for (const [name, a] of Object.entries(m.info.anchors || {})) {
+      assert.equal(a.rest.length, 3, `anchor ${name}: rest position`);
+      if (a.bone) assert.ok(bone(a.bone) && a.position.length === 3, `anchor ${name} on a rig bone`);
+    }
+    const props = m.info.props || {};
+    assert.deepEqual(m.props.map((p) => p.name).sort(), Object.keys(props).sort(), "a mesh per prop");
+    for (const p of m.props) {
+      assert.ok(!p.skinned, `${p.name}: rigid, not skinned`);
+      assert.ok(sockets[props[p.name].socket], `${p.name}: sits on a socket`);
+      assert.equal(props[p.name].triangles, p.triangles, `${p.name}: triangle count`);
+      assert.ok(p.materials.every((x) => ["body", "gloss", "metal", "glow"].includes(x)), `${p.name}: material slots`);
+      assert.ok(m.json.scenes[0].nodes.includes(m.json.nodes.indexOf(p.node)), `${p.name}: a root node of the scene`);
+    }
+    assert.equal(m.json.meshes[0].primitives.every((p) => "JOINTS_0" in p.attributes), true, "mesh 0 is the skinned body");
+    if (m.prims.some((p) => p.material === "shadow")) assert.equal(m.info.shadow, "proxy", "a shadow proxy is flagged");
   });
 }

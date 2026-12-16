@@ -193,13 +193,13 @@ export const PROFILES = {
     walk: {
       period: 1.16, step: 0.97, duty: 0.6, strike: 26, toeOff: 58, swingPitch: 34, lift: 0.11, liftPeak: 0.4, stance: 0.55, toeOut: 14, kneeOut: 3, back: 0.03,
       drop: 0.008, bounce: 0, down: 0.085, asym: 0.25, sway: 0.03, yaw: 11, roll: 5, lean: 5, twist: 11, nod: 3.5, surge: 0.014,
-      arms: { swing: 34, back: 1.05, out: 2, outSwing: 5, elbow: 2, flex: 26, lag: 0.12, drag: 0.13, flop: 34, shoulder: 0.3, bounce: 4, hang: 1 },
+      arms: { swing: 25, back: 1.25, out: 2, outSwing: 5, elbow: 8, flex: 30, lag: 0.12, drag: 0.13, flop: 34, shoulder: 0.3, bounce: 4, hang: 1 },
       head: { steady: 0.5, nod: 4, lag: 0.13, wobble: 5 },
     },
     run: {
       period: 0.7, step: 1.45, duty: 0.34, flight: 0.1, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
       drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 13, roll: 5, lean: 17, twist: 15, nod: 4, surge: 0.015,
-      arms: { swing: 50, back: 1.3, out: 12, outSwing: 10, elbow: 40, flex: 44, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 0.85 },
+      arms: { swing: 40, back: 1.2, out: 12, outSwing: 10, elbow: 66, flex: 36, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 0.85 },
       head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 7 },
     },
     sneak: {
@@ -240,18 +240,18 @@ export const PROFILES = {
     idle: { period: 10, breaths: 4, breath: 2.4, shift: 0.35, hipDrop: 2, look: 16, nod: 2, tiltSwing: 3, armSway: 2, fidget: 7, accent: "preen" },
     walk: {
       period: 0.6, step: 0.72, duty: 0.6, strike: 14, toeOff: 36, swingPitch: 12, lift: 0.1, liftPeak: 0.45, circ: 0.07, stance: 1.35, toeOut: 24, kneeOut: 4, back: 0,
-      drop: 0.03, bounce: 0.008, down: 0.08, asym: 0.08, sway: 0.1, yaw: 9, roll: 0, rock: 8, lean: -3, twist: 5, nod: 1.5, surge: 0.006,
+      drop: 0.03, bounce: 0.008, down: 0.08, asym: 0.08, sway: 0.1, yaw: 9, roll: 0, rock: 17, lean: -3, twist: 5, nod: 1.5, surge: 0.006,
       arms: { swing: 9, back: 1, out: 4, outSwing: 5, elbow: 0, flex: 8, lag: 0.07, drag: 0.08, flop: 10, shoulder: 0.5, bounce: 5, hang: 0.25 },
       head: { steady: 0.85, nod: 1.5, lag: 0.06, wobble: 0 },
     },
     run: {
       period: 0.36, step: 0.95, duty: 0.42, flight: 0.035, strike: 6, toeOff: 40, swingPitch: 24, lift: 0.2, liftPeak: 0.4, circ: 0.06, stance: 1.2, toeOut: 20, kneeOut: 4, back: 0.08,
-      drop: 0.04, bounce: 0.004, down: 0.2, asym: 0.08, sway: 0.07, yaw: 9, roll: 0, rock: 6, lean: 3, twist: 7, nod: 2, surge: 0.006,
+      drop: 0.04, bounce: 0.004, down: 0.2, asym: 0.08, sway: 0.07, yaw: 9, roll: 0, rock: 9, lean: 3, twist: 7, nod: 2, surge: 0.006,
       arms: { swing: 20, back: 1, out: 8, outSwing: 6, elbow: -10, flex: 14, lag: 0.06, drag: 0.07, flop: 12, shoulder: 0.5, bounce: 7, hang: 0.25 },
       head: { steady: 0.9, nod: 2, lag: 0.06, wobble: 0 },
     },
     sneak: {
-      period: 1.25, step: 0.62, lift: 0.26, drop: 0.12, lean: 20, stance: 1.3, toeOut: 26, kneeOut: 10, sway: 0.1, circ: 0.05,
+      period: 1.25, step: 0.62, lift: 0.26, drop: 0.12, lean: 20, stance: 1.3, toeOut: 22, kneeOut: 6, sway: 0.1, circ: 0.05,
       arms: { swing: 6, flex: 8, lag: 0.08, drag: 0.08, flop: 18, hang: 0.3, pose: { out: 30, fwd: 16, elbow: 124, in: 46 }, hand: -50 },
       head: { steady: 0.5, nod: 3, lag: 0.08, wobble: 0, scan: 20 },
     },
@@ -280,7 +280,7 @@ export const PROFILES = {
     tempo: 0.78,
     posture: {
       pelvis: 5, spine: 15, chest: 9, neck: 17, head: -13, tilt: 2, turn: 0, shrug: 10, slump: 16, crouch: 0.05, stance: 1.35, toeOut: 13, kneeOut: 5, lead: 0.03,
-      arms: { out: 13, fwd: 12, elbow: 26, in: 48, hang: 1 },
+      arms: { out: 13, fwd: 3, elbow: 24, in: 48, hang: 1 },
       hand: [0, 0, -20],
     },
     body: { width: 1.5, depth: 1.35, forward: 0.2 },
@@ -288,13 +288,13 @@ export const PROFILES = {
     walk: {
       period: 1.42, step: 0.7, duty: 0.66, strike: 16, toeOff: 44, swingPitch: 18, lift: 0.08, liftPeak: 0.45, circ: 0.035, stance: 1.05, toeOut: 12, kneeOut: 5, back: 0.07,
       drop: 0.05, bounce: 0.02, down: 0.11, asym: 0.1, sway: 0.06, yaw: 8, roll: 4, rock: 2.5, lean: 9, twist: 9, nod: 5, surge: 0.014,
-      arms: { swing: 22, back: 0.7, out: 3, outSwing: 4, elbow: 0, flex: 14, lag: 0.09, drag: 0.1, flop: 20, shoulder: 0.45, bounce: 7, hang: 1 },
+      arms: { swing: 22, back: 1.1, out: 3, outSwing: 4, elbow: 0, flex: 16, lag: 0.09, drag: 0.1, flop: 20, shoulder: 0.45, bounce: 7, hang: 1 },
       head: { steady: 0.6, nod: 5, lag: 0.11, wobble: 0 },
     },
     run: {
       period: 0.86, step: 1.15, duty: 0.42, flight: 0.05, strike: 6, toeOff: 52, swingPitch: 34, lift: 0.2, liftPeak: 0.38, circ: 0.03, stance: 0.9, toeOut: 8, kneeOut: 4, back: 0.17,
       drop: 0.07, bounce: 0.02, down: 0.21, asym: 0.1, sway: 0.04, yaw: 10, roll: 4, rock: 2, lean: 22, twist: 13, nod: 6, surge: 0.016,
-      arms: { swing: 40, back: 0.8, out: 8, outSwing: 6, elbow: 24, flex: 26, lag: 0.08, drag: 0.09, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.9 },
+      arms: { swing: 34, back: 1.1, out: 8, outSwing: 6, elbow: 46, flex: 28, lag: 0.08, drag: 0.09, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.9 },
       head: { steady: 0.7, nod: 6, lag: 0.1, wobble: 0 },
     },
     sneak: {
