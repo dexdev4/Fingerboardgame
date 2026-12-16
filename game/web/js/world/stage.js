@@ -1,0 +1,190 @@
+// The moonlit stage: a harvested field on the edge of a crooked village, under a huge low moon.
+// It is the backdrop of the title screen, the cast gallery and the stroll, built like a
+// stop-motion set: a lane to walk on, hand-made props either side of it, the distance as
+// paper-cut layers, and a painted sky. Everything is generated here; there are no asset files.
+//
+//   const stage = createStage({ quality });   // "high" | "low" (no shadow map, less of everything)
+//   scene.add(...) is not needed: stage.scene has the sky, moon, lights, fog, ground and props
+//   stage.update(dt, camera) every frame: wind, mist, candles, fireflies, lights that follow the camera
+//   stage.spots.lineup / .hero, stage.walk: where the cast stands and walks (y = 0 there)
+//   stage.frame(camera, "front" | "side" | "wide", x): the three composed views
+//
+// Layout (metres; the camera always looks from +Z): the lane is z in -1.3..1.3 and dead flat;
+// props in front of it are z 1.6..4 and dark; props behind are z -1.6..-12; the ground ends at
+// z = -14.6 and the paper layers stand at z = -15..-82. The look is tuned for ACES filmic tone
+// mapping at exposure 1.15 (STAGE_RENDER), like the character preview.
+
+import * as THREE from "three";
+import { PALETTE } from "../render/palette.js";
+import { Batch, Strands, rng } from "./build.js";
+import { buildGround, plantStubble, heightAt, LANE_HALF } from "./ground.js";
+import { buildProps, PLACES } from "./props.js";
+import { buildSky, buildStars, buildFlats, MOON } from "./backdrop.js";
+import { buildFog, buildGlints, scatterFireflies } from "./atmosphere.js";
+import { litMaterial, groundMaterial, glowMaterial, flatsMaterial, swayAt, flickerAt } from "./shading.js";
+
+/** What the renderer should be set to for the stage to look as designed. */
+export const STAGE_RENDER = { toneMapping: "ACESFilmic", exposure: 1.15, shadowMapSize: 1024 };
+
+/** The composed camera views: vertical field of view, where the camera is and what it looks at (x follows). */
+export const STAGE_VIEWS = {
+  front: { fov: 34, position: [0, 1.25, 6.2], target: [0, 0.95, 0] }, // the gallery: the line-up from the front
+  side: { fov: 34, position: [0, 1.5, 9], target: [0, 1.05, 0] }, // the stroll: slides along x
+  wide: { fov: 40, position: [0.4, 2.3, 13.5], target: [0, 1.7, 0] }, // the title: the whole set
+};
+
+const FOG_DENSITY = 0.02;
+const MOON_LIGHT = new THREE.Vector3(-0.52, 0.66, -0.54).normalize(); // towards the light: upper back-left
+const LAMP = { intensity: 5, distance: 9, decay: 1.7 };
+const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow edges do not crawl
+
+/**
+ * Build the stage.
+ * @param {{ quality?: "high" | "low" }} [options]
+ * @returns {{ scene: THREE.Scene, update(dt: number, camera?: THREE.Camera): void,
+ *   spots: { lineup: THREE.Vector3[], hero: THREE.Vector3, pole: THREE.Vector3, tree: THREE.Vector3, gate: THREE.Vector3 },
+ *   walk: { minX: number, maxX: number, z: number, halfDepth: number }, dispose(): void, quality: string,
+ *   lights: { moon: THREE.DirectionalLight, fill: THREE.HemisphereLight, lamps: THREE.PointLight[] },
+ *   frame(camera: THREE.PerspectiveCamera, view: string, x?: number): void, heightAt(x: number, z: number): number,
+ *   stats: { triangles: number, meshes: number } }}
+ */
+export function createStage({ quality = "high" } = {}) {
+  const low = quality === "low";
+  const time = { value: 0 };
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(PALETTE.sky.horizon);
+  scene.fog = new THREE.FogExp2(PALETTE.fog, FOG_DENSITY);
+
+  const owned = [];
+  let triangles = 0;
+  const add = (object, { cast = false, receive = false } = {}) => {
+    object.castShadow = cast;
+    object.receiveShadow = receive;
+    object.matrixAutoUpdate = false;
+    object.updateMatrix();
+    scene.add(object);
+    owned.push(object);
+    const g = object.geometry;
+    triangles += ((g.index ? g.index.count : g.attributes.position.count) / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : 1);
+    return object;
+  };
+
+  // Sky and distance.
+  add(buildSky(time));
+  const stars = add(buildStars(time, low ? 220 : 420));
+  triangles -= stars.geometry.attributes.position.count / 3; // points, not triangles
+  const flats = buildFlats();
+  const flatsMat = flatsMaterial(time);
+  add(new THREE.Mesh(flats.geometry, flatsMat));
+  const rotor = add(new THREE.Mesh(flats.rotor.geometry, flatsMat));
+  rotor.position.copy(flats.rotor.position);
+  rotor.matrixAutoUpdate = true;
+
+  // The field and what stands in it.
+  add(new THREE.Mesh(buildGround(), groundMaterial()), { receive: true });
+  const c = { lit: new Batch(), glow: new Batch({ chunked: false }), strands: new Strands(), glints: [], sources: [], clear: [] };
+  buildProps(c);
+  plantStubble(c.strands, rng(99), { density: low ? 0.55 : 1, keep: (x, z) => !c.clear.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) });
+  const lit = litMaterial(time);
+  for (const g of c.lit.build()) add(new THREE.Mesh(g, lit), { cast: true, receive: true });
+  add(new THREE.Mesh(c.strands.build(), lit), { receive: true });
+  for (const g of c.glow.build()) add(new THREE.Mesh(g, glowMaterial(time)));
+
+  // The air.
+  add(buildFog(time, low));
+  scatterFireflies(c.glints, low ? 22 : 46);
+  add(buildGlints(time, c.glints));
+
+  // Light: the moon from the upper back-left (it rims the cast), a violet fill from the sky,
+  // and a few warm lamps that are handed to whichever lanterns and candles are near the camera.
+  const fill = new THREE.HemisphereLight(PALETTE.light.sky, PALETTE.light.ground, 1.45);
+  const moon = new THREE.DirectionalLight(PALETTE.light.moon, 2.5);
+  moon.castShadow = !low;
+  moon.shadow.mapSize.set(STAGE_RENDER.shadowMapSize, STAGE_RENDER.shadowMapSize);
+  moon.shadow.bias = -0.0006;
+  moon.shadow.normalBias = 0.03;
+  Object.assign(moon.shadow.camera, { left: -12, right: 12, bottom: -8, top: 12.5, near: 18, far: 56 });
+  moon.shadow.camera.updateProjectionMatrix();
+  scene.add(fill, moon, moon.target);
+  const sources = c.sources.sort((a, b) => a.x - b.x);
+  const lamps = Array.from({ length: low ? 2 : 3 }, () => new THREE.PointLight(PALETTE.light.lantern, 0, LAMP.distance, LAMP.decay));
+  const groups = lamps.map((_, i) => sources.filter((_, k) => k % lamps.length === i));
+  const lanternColour = new THREE.Color(PALETTE.light.lantern), candleColour = new THREE.Color(PALETTE.light.candle);
+  for (const lamp of lamps) scene.add(lamp);
+
+  let shadowX = NaN;
+  const offset = new THREE.Vector3();
+
+  function update(dt, camera) {
+    time.value += dt;
+    const t = time.value, cx = camera ? camera.position.x : 0;
+
+    // The sails creak round, surging and hanging back.
+    rotor.rotation.z = 0.4 + t * 0.05 + 0.14 * Math.sin(t * 0.41);
+
+    // The shadow box follows the camera along the lane.
+    const sx = Math.round(cx / SHADOW_STEP) * SHADOW_STEP;
+    if (sx !== shadowX) {
+      shadowX = sx;
+      moon.target.position.set(sx, 0, -2);
+      moon.position.copy(moon.target.position).addScaledVector(MOON_LIGHT, 40);
+      moon.target.updateMatrixWorld();
+    }
+
+    // Each lamp takes the nearest source of its own set and dims to nothing at the point
+    // where it would change to the next one, so the hand-over is never seen.
+    for (let i = 0; i < lamps.length; i++) {
+      const set = groups[i], lamp = lamps[i];
+      let best = null, d1 = Infinity, d2 = Infinity;
+      for (let k = 0; k < set.length; k++) {
+        const d = Math.abs(set[k].x - cx);
+        if (d < d1) (d2 = d1), (d1 = d), (best = set[k]);
+        else if (d < d2) d2 = d;
+      }
+      if (!best) continue;
+      const share = Math.min(1, (d2 - d1) / 2.5);
+      swayAt(offset, best.sway, best.phase, t);
+      lamp.position.set(best.x + offset.x, best.y, best.z + offset.z);
+      lamp.color.copy(best.candle > 0.2 ? candleColour : lanternColour);
+      lamp.intensity = LAMP.intensity * best.power * share * share * (3 - 2 * share) * (1 - best.candle * flickerAt(t, best.phase));
+    }
+  }
+
+  /** Put a camera on one of STAGE_VIEWS, following x along the lane. */
+  function frame(camera, view = "front", x = 0) {
+    const v = STAGE_VIEWS[view] || STAGE_VIEWS.front;
+    camera.fov = v.fov;
+    camera.position.set(v.position[0] + x, v.position[1], v.position[2]);
+    camera.lookAt(v.target[0] + x, v.target[1], v.target[2]);
+    camera.updateProjectionMatrix();
+  }
+
+  function dispose() {
+    const materials = new Set();
+    for (const o of owned) {
+      o.geometry.dispose();
+      materials.add(o.material);
+    }
+    for (const m of materials) m.dispose();
+    moon.shadow.map?.dispose();
+    scene.clear();
+  }
+
+  const lineup = [new THREE.Vector3(-1.3, 0, -0.1), new THREE.Vector3(0, 0, 0.2), new THREE.Vector3(1.3, 0, -0.1)];
+  const spot = ([x, z]) => new THREE.Vector3(x, heightAt(x, z), z);
+  update(0, null);
+
+  return {
+    scene,
+    update,
+    spots: { lineup, hero: lineup[1], pole: spot(PLACES.pole), tree: spot(PLACES.tree), gate: spot(PLACES.gate) },
+    walk: { minX: -14, maxX: 14, z: 0, halfDepth: LANE_HALF },
+    dispose,
+    quality,
+    lights: { moon, fill, lamps },
+    moon: MOON,
+    frame,
+    heightAt,
+    stats: { triangles: Math.round(triangles), meshes: owned.length },
+  };
+}

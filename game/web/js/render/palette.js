@@ -1,0 +1,64 @@
+// The world's colours as one object (0xRRGGBB, as seen on screen). Everything in the stage takes
+// its colour from here, and screens that sit on top of it can borrow the accents. No three.js in
+// this file, so node tests and the UI can read it too.
+//
+// The look: a moonlit night that is blue-violet above and misty teal-grey near the ground, a
+// bone-white moon, and only three warm things (pumpkin, candle, lantern) plus a pinch of sickly
+// green. The sky, the mist and the paper-cut backdrop are drawn unlit, so they show exactly
+// these values; the lit props are tone mapped by the renderer and come out a little deeper.
+
+export const PALETTE = Object.freeze({
+  // Sky from straight up down to the horizon. `horizon` is also the fog colour, so the far
+  // ground, the backdrop's feet and the sky's edge melt into one another.
+  sky: { zenith: 0x05051a, upper: 0x120e36, mid: 0x261d58, low: 0x403f7c, horizon: 0x5e6e98 },
+  moon: { disc: 0xf4eddb, shade: 0xc7c2ab, halo: 0xaebfe6, haloTint: 0xb9d6b4, cloud: 0x2b2856, cloudLit: 0x98a2cf },
+  stars: [0xffffff, 0xc9d4ff, 0xffe7c2, 0xcfeec8],
+
+  fog: 0x5e6e98, // = sky.horizon
+  mist: 0x8e9ec0, // drifting ground fog: a little lighter than the air behind it
+
+  // Lights. The moon is the key (cool, from the upper back-left), the hemisphere a violet fill.
+  light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a },
+
+  ground: {
+    lane: 0x7d7a80, // the trodden strip the cast walks on
+    field: 0x55696c, // desaturated teal-grey earth
+    furrow: 0x3e5156,
+    front: 0x2a3338, // the earth nearest the camera, kept dark so it frames the picture
+    stubble: 0x9a9673,
+    straw: 0xbfa862,
+    weed: 0x2b3033,
+    stone: 0x727b8a,
+    moss: 0x5d7a4c, // the sickly green, low on stones and graves
+  },
+  wood: { bark: 0x2b2431, dark: 0x2e2734, mid: 0x4b4252, pale: 0x7a7482, rope: 0x9a8a68 },
+  iron: 0x14141e,
+  cloth: 0x8a5632, // the scrap of the hero's old coat left on the pole
+  crow: 0x0c0c14,
+  crowEye: 0xdfe6ff,
+  pumpkin: { skin: 0xd9661d, deep: 0x7d3210, pale: 0xc99a3a, ghost: 0x9aa58a, stem: 0x47552f },
+
+  // Things that give light of their own.
+  glow: {
+    candle: 0xffc24e,
+    hot: 0xfff2c0,
+    ember: 0xff7a1e,
+    lantern: 0xffb04a,
+    firefly: 0xb9ea6c,
+    wisp: 0x8ee8b4,
+    window: 0xffb14a,
+    windowGreen: 0xb7df7c,
+    eyes: 0xc9f27a,
+  },
+
+  // Paper-cut backdrop layers, nearest first: each one lighter and bluer than the one before.
+  flats: [0x17163a, 0x21214f, 0x2c3064, 0x3a4379, 0x4a568b],
+  flatsMist: 0x61719b, // what the foot of every layer fades into
+
+  shadow: 0x0b0a16, // for blob shadows under characters on the low tier
+});
+
+/** "#rrggbb" for a palette entry (for CSS and canvas code). */
+export function cssColor(hex) {
+  return "#" + hex.toString(16).padStart(6, "0");
+}

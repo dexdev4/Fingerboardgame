@@ -1,0 +1,363 @@
+// The animator: plays the procedural clips (clips.js) on a figure. It cross-fades between
+// clips, writes the 22 rig bones' rotations and the hips' position, and gives every extra bone
+// (tail, cape, ears, hat tip, jaw...) secondary motion with a cheap spring, so those parts trail
+// behind the body and settle.
+//
+//   const anim = createAnimator(figure, profile);     // figure from makeFigure(), profile from profiles.js
+//   anim.play("walk");                                // cross-fades from whatever was playing
+//   anim.play("jump", { onDone: () => anim.play("fall") });
+//   each frame: anim.update(dt);
+//   move the figure at anim.speedOf("walk") × the speed you play it at and its feet don't slide.
+//
+// This file imports nothing from three.js: it only calls `.set(...)` on the bones' `quaternion`
+// and `position` and reads `figure.root`'s transform, so a plain object of the same shape works
+// (that is how the unit tests run it). update() allocates nothing.
+
+import { B, BONES, blendPose, copyPose, makeClips, makeFK, makePose, makeRig, poseFK } from "./clips.js";
+import { DEG, clamp, qarc, qcopy, qmul, qrot, qrotInv, qset, smooth, vcopy, vlen, vnorm, vset } from "./quat.js";
+
+/** Longest spring sub-step (s) and the most simulated time one update may cover (a pause). */
+const SPRING_STEP = 1 / 90, SPRING_MAX_DT = 0.1, SPRING_MAX_SPEED = 25;
+const FALLBACK_SPRING = { stiffness: 16, damping: 0.45, drag: 0.08, gravity: 0.05, limit: 45 };
+
+/** The spring rule for an extra bone: the profile's first matching pattern, else its default. */
+export function springFor(profile, name) {
+  for (const rule of profile.springs || []) if (new RegExp(rule.match, "i").test(name)) return rule;
+  return profile.spring || FALLBACK_SPRING;
+}
+
+/**
+ * One spring-driven bone: its tip is a particle pulled toward where the bone's rest pose puts it
+ * (stiffness = natural frequency in rad/s, damping = ratio, 1 stops without ringing), held back
+ * by the air (drag = radians it trails per m/s of travel) and by gravity (gravity = how far it
+ * sags, as a part of its length), and kept on the bone's length within `limit` degrees of the
+ * rest direction. `off` = the joint's offset in the parent's frame, `dir` = the bone's
+ * rest direction there (unit), `len` = joint to tip.
+ */
+export function makeSpring(cfg, off, dir, len) {
+  return {
+    cfg, off: [off[0], off[1], off[2]], dir: vnorm([0, 0, 0], dir), len,
+    p: [0, 0, 0], v: [0, 0, 0], target: [0, 0, 0], joint: [0, 0, 0],
+    rot: [0, 0, 0, 1], world: [0, 0, 0, 1], live: false,
+  };
+}
+
+const _j = [0, 0, 0], _d = [0, 0, 0], _t = [0, 0, 0], _o = [0, 0, 0];
+/**
+ * Advance a spring by dt given its parent's world position, rotation and scale, and leave the
+ * bone's local rotation in `s.rot` (and its world rotation in `s.world`, for a chain's next
+ * link). Stable for any dt: long steps are cut into sub-steps, a pause simulates at most
+ * SPRING_MAX_DT, and the tip can never leave its cone.
+ */
+export function stepSpring(s, dt, parentPos, parentRot, scale = 1) {
+  const c = s.cfg, len = s.len * scale;
+  qrot(_o, parentRot, s.off);
+  vset(_j, parentPos[0] + _o[0] * scale, parentPos[1] + _o[1] * scale, parentPos[2] + _o[2] * scale);
+  qrot(_d, parentRot, s.dir);
+  vset(_t, _j[0] + _d[0] * len, _j[1] + _d[1] * len, _j[2] + _d[2] * len);
+  const jump = Math.hypot(_t[0] - s.target[0], _t[1] - s.target[1], _t[2] - s.target[2]);
+  if (!s.live || !(dt > 0) || jump > Math.max(2, 12 * len)) {
+    // First frame, a stopped clock or a teleport: start at rest.
+    if (!s.live || jump > Math.max(2, 12 * len)) {
+      vcopy(s.p, _t);
+      vset(s.v, 0, 0, 0);
+    }
+    s.live = true;
+  } else {
+    const sim = Math.min(dt, SPRING_MAX_DT);
+    const n = Math.max(1, Math.ceil(sim / SPRING_STEP)), h = sim / n;
+    // drag and gravity are given as angles (see profiles.js), so they scale with the bone.
+    const w = c.stiffness, k = w * w, damp = 2 * c.damping * w, drag = c.drag * len * k, g = c.gravity * len * k;
+    // The target's speed, for damping against the body rather than against the world.
+    const tvx = (_t[0] - s.target[0]) / dt, tvy = (_t[1] - s.target[1]) / dt, tvz = (_t[2] - s.target[2]) / dt;
+    const cosLimit = Math.cos(c.limit * DEG), sinLimit = Math.sin(c.limit * DEG);
+    for (let i = 1; i <= n; i++) {
+      // The target and the joint arrive gradually over the sub-steps.
+      const f = (i - n) / n;
+      const tx = _t[0] + (_t[0] - s.target[0]) * f * (sim / dt), ty = _t[1] + (_t[1] - s.target[1]) * f * (sim / dt), tz = _t[2] + (_t[2] - s.target[2]) * f * (sim / dt);
+      const jx = _j[0] + (_j[0] - s.joint[0]) * f * (sim / dt), jy = _j[1] + (_j[1] - s.joint[1]) * f * (sim / dt), jz = _j[2] + (_j[2] - s.joint[2]) * f * (sim / dt);
+      const p = s.p, v = s.v;
+      const px = p[0], py = p[1], pz = p[2];
+      v[0] += (-k * (px - tx) - damp * (v[0] - tvx) - drag * v[0]) * h;
+      v[1] += (-k * (py - ty) - damp * (v[1] - tvy) - drag * v[1] - g) * h;
+      v[2] += (-k * (pz - tz) - damp * (v[2] - tvz) - drag * v[2]) * h;
+      const sp = vlen(v);
+      if (sp > SPRING_MAX_SPEED * scale) {
+        const r = (SPRING_MAX_SPEED * scale) / sp;
+        v[0] *= r; v[1] *= r; v[2] *= r;
+      }
+      // Onto the bone's length, inside its cone.
+      let dx = px + v[0] * h - jx, dy = py + v[1] * h - jy, dz = pz + v[2] * h - jz;
+      let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (l < 1e-9) {
+        dx = _d[0]; dy = _d[1]; dz = _d[2];
+        l = 1;
+      }
+      dx /= l; dy /= l; dz /= l;
+      const along = dx * _d[0] + dy * _d[1] + dz * _d[2];
+      if (along < cosLimit) {
+        let ex = dx - _d[0] * along, ey = dy - _d[1] * along, ez = dz - _d[2] * along;
+        const el = Math.sqrt(ex * ex + ey * ey + ez * ez);
+        if (el < 1e-9) {
+          dx = _d[0]; dy = _d[1]; dz = _d[2];
+        } else {
+          ex /= el; ey /= el; ez /= el;
+          dx = _d[0] * cosLimit + ex * sinLimit; dy = _d[1] * cosLimit + ey * sinLimit; dz = _d[2] * cosLimit + ez * sinLimit;
+        }
+      }
+      p[0] = jx + dx * len; p[1] = jy + dy * len; p[2] = jz + dz * len;
+      // What the constraint took away is gone from the speed too (no energy is stored up).
+      v[0] = (p[0] - px) / h; v[1] = (p[1] - py) / h; v[2] = (p[2] - pz) / h;
+    }
+  }
+  vcopy(s.target, _t);
+  vcopy(s.joint, _j);
+  // The bone's local rotation: from its rest direction to where the tip is now.
+  vset(_o, s.p[0] - _j[0], s.p[1] - _j[1], s.p[2] - _j[2]);
+  vnorm(_o, _o);
+  qrotInv(_o, parentRot, _o);
+  qarc(s.rot, s.dir, _o);
+  qmul(s.world, parentRot, s.rot);
+  return s;
+}
+
+const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 }, IDENT_SCALE = { x: 1, y: 1, z: 1 };
+
+/**
+ * Create the animator for a figure ({ root, bones, rest, info }) and a profile (PROFILES[key]).
+ *
+ *   anim.clips                     names of the clips it can play
+ *   anim.current                   the clip being played
+ *   anim.play(name, { fade = 0.2, speed = 1, once, onDone, resume = false, restart = false })
+ *       cross-fades to a clip over `fade` seconds. One-shot clips (jump, land, hurt, cheer,
+ *       signature) play once and hold their last frame unless `once: false`; `once: true` plays a
+ *       loop a single time. At the end `onDone(anim)` is called (start the next clip there), or
+ *       with `resume: true` the animator returns to the loop that was playing before. Playing the
+ *       current clip again only updates its speed and options, unless `restart` is set.
+ *   anim.update(dt)                advance by dt seconds, pose the bones, run the springs
+ *   anim.speedOf(name)             ground speed (m/s) that matches a gait's feet at speed 1 (else 0)
+ *   anim.speed                     playback speed of the current clip (read/write: e.g. the
+ *                                  character's actual speed / anim.speedOf("walk"))
+ *   anim.info(name)                { name, loop, duration, speed, gait, marks } (marks: named times in s)
+ *   anim.time, anim.phase, anim.done   where the current clip is (s, 0..1, a one-shot has ended)
+ *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
+ *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
+ *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else)
+ */
+export function createAnimator(figure, profile) {
+  const rig = makeRig(figure.rest, figure.info || {});
+  const set = makeClips(rig, profile);
+  const bones = BONES.map((n) => figure.bones[n] || null);
+  const root = figure.root || {};
+
+  // Extra bones → springs (or the jaw), parents before children.
+  const extras = [];
+  {
+    const names = (figure.info?.bones || Object.keys(figure.bones)).filter((n) => !(n in B) && figure.bones[n]);
+    const index = new Map();
+    let left = names.slice(), progress = true;
+    while (left.length && progress) {
+      progress = false;
+      const later = [];
+      for (const name of left) {
+        const bone = figure.bones[name];
+        const parentName = figure.parents?.[name] ?? bone.parent?.name;
+        const parent = parentName in B ? B[parentName] : index.has(parentName) ? -1 - index.get(parentName) : null;
+        if (parent === null) {
+          later.push(name);
+          continue;
+        }
+        const rule = springFor(profile, name);
+        const r = figure.rest?.[name] || bone.position || [0, 0, 0];
+        const off = Array.isArray(r) ? r : [r.x, r.y, r.z];
+        index.set(name, extras.length);
+        extras.push({ name, bone, parent, rule, off, spring: null });
+        progress = true;
+      }
+      left = later;
+    }
+    // A bone points at its child, else where the model or its rule says, else straight on from its parent.
+    for (const e of extras) {
+      if (e.rule.jaw !== undefined) continue;
+      const child = extras.find((c) => c.parent < 0 && extras[-1 - c.parent] === e);
+      const tip = figure.info?.tips?.[e.name] || (child ? child.off : null) || e.rule.dir || (vlen(e.off) > 1e-4 ? e.off : [0, 1, 0]);
+      const len = figure.info?.tips?.[e.name] || child ? vlen(tip) : Math.max(0.06, vlen(e.off));
+      e.spring = makeSpring(e.rule, e.off, tip, len);
+    }
+  }
+
+  const fk = makeFK();
+  const poseOut = makePose(), poseA = makePose(), poseB = makePose(), poseHeld = makePose();
+  const rootPos = [0, 0, 0], rootRot = [0, 0, 0, 1], wPos = [0, 0, 0], wRot = [0, 0, 0, 1], jawRot = [0, 0, 0, 1];
+
+  // What is playing, and what it is fading in from (a live clip, or a held pose when a fade was cut short).
+  const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false };
+  const from = { clip: null, time: 0, speed: 1, once: false, held: false };
+  let fadeT = 0, fadeDur = 0, lastLoop = "idle", posed = false;
+
+  function sampleLayer(layer, pose) {
+    set.sample(layer.clip.name, layer.time, pose);
+  }
+
+  function play(name, { fade = 0.2, speed = 1, once, onDone = null, resume = false, restart = false } = {}) {
+    const clip = set.get(name);
+    if (!clip) throw new Error(`Unknown clip "${name}" (have: ${set.names.join(", ")})`);
+    const playOnce = once === undefined ? !clip.loop : !!once;
+    if (cur.clip === clip && !restart && !cur.done) {
+      cur.speed = speed; cur.once = playOnce; cur.onDone = onDone; cur.resume = resume;
+      return api;
+    }
+    if (cur.clip && fade > 0 && posed) {
+      if (fadeT < fadeDur) {
+        // Cut into a fade: carry on from the blend as it stands.
+        copyPose(poseHeld, poseOut);
+        from.held = true;
+      } else {
+        from.held = false;
+        from.clip = cur.clip; from.time = cur.time; from.speed = cur.speed; from.once = cur.once || !cur.clip.loop;
+      }
+      fadeT = 0;
+      fadeDur = fade;
+    } else {
+      fadeT = fadeDur = 0;
+    }
+    // Gait to gait: keep the same foot forward.
+    const time = clip.gait && cur.clip?.gait && !restart ? (cur.time / cur.clip.duration) * clip.duration : 0;
+    if (cur.clip?.loop && !cur.once) lastLoop = cur.clip.name;
+    cur.clip = clip; cur.time = time; cur.speed = speed; cur.once = playOnce; cur.onDone = onDone; cur.resume = resume; cur.done = false;
+    return api;
+  }
+
+  function marksPassed(clip, t0, t1) {
+    if (!api.onMark) return;
+    for (const k in clip.marks) {
+      const m = clip.marks[k];
+      if ((t0 < m && m <= t1) || (t1 < t0 && (m > t0 || m <= t1)) || (t0 === 0 && m === 0 && t1 > 0)) api.onMark(k, clip.name);
+    }
+  }
+
+  function writeBones(pose) {
+    for (let i = 0; i < bones.length; i++) {
+      const b = bones[i], q = pose.q[i];
+      if (b) b.quaternion.set(q[0], q[1], q[2], q[3]);
+    }
+    if (bones[0]) bones[0].position.set(pose.hips[0], pose.hips[1], pose.hips[2]);
+  }
+
+  function runExtras(pose, dt) {
+    if (!extras.length) return;
+    poseFK(rig, pose, fk);
+    const p = root.position || IDENT_POS, r = root.quaternion || IDENT_QUAT, scale = (root.scale || IDENT_SCALE).x;
+    vset(rootPos, p.x, p.y, p.z);
+    qset(rootRot, r.x, r.y, r.z, r.w);
+    for (let i = 0; i < extras.length; i++) {
+      const e = extras[i];
+      if (!e.spring) {
+        // The jaw: opened by the clip.
+        qset(jawRot, Math.sin((pose.jaw * e.rule.jaw * DEG) / 2), 0, 0, Math.cos((pose.jaw * e.rule.jaw * DEG) / 2));
+        e.bone.quaternion.set(jawRot[0], jawRot[1], jawRot[2], jawRot[3]);
+        continue;
+      }
+      if (e.parent >= 0) {
+        qrot(wPos, rootRot, fk.pos[e.parent]);
+        vset(wPos, rootPos[0] + wPos[0] * scale, rootPos[1] + wPos[1] * scale, rootPos[2] + wPos[2] * scale);
+        qmul(wRot, rootRot, fk.rot[e.parent]);
+      } else {
+        const ps = extras[-1 - e.parent].spring;
+        if (!ps) continue;
+        vcopy(wPos, ps.joint);
+        qcopy(wRot, ps.world);
+      }
+      const s = stepSpring(e.spring, dt, wPos, wRot, scale);
+      e.bone.quaternion.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
+    }
+  }
+
+  function update(dt) {
+    dt = dt > 0 ? dt : 0;
+    if (!cur.clip) play("idle", { fade: 0 });
+    // Advance; a one-shot that reaches its end holds there and reports once.
+    const before = cur.time;
+    cur.time += dt * cur.speed;
+    const d = cur.clip.duration;
+    if (cur.once) {
+      if (cur.time >= d) {
+        cur.time = d;
+        marksPassed(cur.clip, before, d);
+        if (!cur.done) {
+          cur.done = true;
+          const cb = cur.onDone;
+          cur.onDone = null;
+          if (cur.resume) play(lastLoop);
+          if (cb) cb(api);
+        }
+      } else marksPassed(cur.clip, before, cur.time);
+    } else {
+      if (cur.time >= d) cur.time -= Math.floor(cur.time / d) * d;
+      marksPassed(cur.clip, before, cur.time);
+    }
+    sampleLayer(cur, poseA);
+    if (fadeT < fadeDur) {
+      fadeT += dt;
+      const w = smooth(fadeT / fadeDur);
+      if (from.held) blendPose(poseOut, poseHeld, poseA, w);
+      else {
+        from.time += dt * from.speed;
+        const fd = from.clip.duration;
+        if (from.once) from.time = clamp(from.time, 0, fd);
+        else if (from.time >= fd) from.time -= Math.floor(from.time / fd) * fd;
+        sampleLayer(from, poseB);
+        blendPose(poseOut, poseB, poseA, w);
+      }
+    } else copyPose(poseOut, poseA);
+    posed = true;
+    writeBones(poseOut);
+    runExtras(poseOut, dt);
+  }
+
+  const api = {
+    clips: set.names,
+    rig, profile,
+    /** The pose last written to the bones (read only). */
+    output: poseOut,
+    onMark: null,
+    play,
+    update,
+    speedOf: (name) => set.get(name)?.speed || 0,
+    info: (name) => set.get(name),
+    get current() {
+      return cur.clip ? cur.clip.name : null;
+    },
+    get time() {
+      return cur.time;
+    },
+    get phase() {
+      return cur.clip ? cur.time / cur.clip.duration : 0;
+    },
+    get done() {
+      return cur.done;
+    },
+    get speed() {
+      return cur.speed;
+    },
+    set speed(v) {
+      cur.speed = v;
+    },
+    /** Pose the figure from one clip at one time, with no blending; springs rest unless `dt` is given. */
+    pose(name, t, dt = 0) {
+      set.sample(name, t, poseOut);
+      posed = true;
+      writeBones(poseOut);
+      runExtras(poseOut, dt);
+      return poseOut;
+    },
+    /** Settle every spring at rest where the figure stands now. */
+    reset() {
+      for (const e of extras) if (e.spring) e.spring.live = false;
+    },
+    /** The spring-driven bones (name, rule and state), for debugging and tests. */
+    extras,
+  };
+  play("idle", { fade: 0 });
+  return api;
+}
