@@ -119,7 +119,7 @@ export async function makeFigure(key, opts = {}) {
     model = await loadModel(key, opts);
   } catch (err) {
     if (key === FALLBACK_MODEL) throw err;
-    console.warn(`Hollow Harvest: no model for "${key}" (${err?.message || err}); the "${FALLBACK_MODEL}" puppet stands in.`);
+    console.warn(`The Unlit Fallows: no model for "${key}" (${err?.message || err}); the "${FALLBACK_MODEL}" puppet stands in.`);
     model = await loadModel(FALLBACK_MODEL, { base: opts.base });
     fallback = true;
   }

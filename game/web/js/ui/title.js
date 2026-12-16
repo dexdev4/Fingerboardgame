@@ -27,7 +27,7 @@ export function createTitle(ctx) {
   const el = h(
     "section",
     { class: "screen title", "data-for": "title", "aria-label": "Title" },
-    h("header", { class: "head" }, logo("Hollow Harvest"), h("p", { class: "tagline" }, cut(h("span", {}, "Three odd souls, one long harvest night"), 5, 3))),
+    h("header", { class: "head" }, logo("The Unlit Fallows"), h("p", { class: "tagline" }, cut(h("span", {}, "Three odd souls, one long harvest night"), 5, 3))),
     h("nav", { class: "actions" }, meet, stroll),
     h("p", { class: "version" }, `v${version} · cast preview`),
   );

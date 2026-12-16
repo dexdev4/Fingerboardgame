@@ -1,4 +1,4 @@
-# Hollow Harvest: how the game is put together
+# The Unlit Fallows: how the game is put together
 
 A dark, gothic-whimsical 3D side-scroller for Android phones. It is a web app (`game/web`,
 three.js, plain ES modules with an import map, no bundler, no framework) inside a small Java
@@ -34,7 +34,7 @@ game/web/js/chars/animator.js  createAnimator(figure, profile): blends clips, dr
 game/web/js/world/stage.js     createStage(opts): the moonlit diorama (backdrop, ground, props, atmosphere)
 game/web/js/world/props.js     the set dressing; GATE_X = the field gates that close the lane's ends
 game/web/js/ui/dom.js          h() element builder, hand-cut shapes (cut), sketched frames, icons
-game/web/js/ui/logo.js         the paper-cut "Hollow Harvest" logo (SVG)
+game/web/js/ui/logo.js         the paper-cut "The Unlit Fallows" logo (SVG; a short first word is set small above)
 game/web/js/ui/troupe.js       createTroupe: an Actor per cast member (walk/run/jump/turn, dimming,
                                blob shadows) driven by the screens
 game/web/js/ui/director.js     createDirector(camera): critically damped camera moves + lens shift

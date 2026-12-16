@@ -1,4 +1,4 @@
-// Hollow Harvest: boot and run the app. One WebGL canvas shows the moonlit stage with the three
+// The Unlit Fallows: boot and run the app. One WebGL canvas shows the moonlit stage with the three
 // characters on it; three screens of DOM over it (title, cast gallery, stroll) move the camera
 // and the cast around that one stage. This file wires it together:
 //   renderer (engine/renderer.js) → stage (world/stage.js) → the cast's figures (chars/cast.js,

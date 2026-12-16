@@ -5,4 +5,4 @@ import { fileURLToPath } from "node:url";
 import { startServer } from "../../tools/serve.mjs";
 
 const port = Number(process.env.PORT || 8090);
-startServer(port, join(dirname(fileURLToPath(import.meta.url)), "..", "web")).then(() => console.log(`Hollow Harvest at http://localhost:${port}`));
+startServer(port, join(dirname(fileURLToPath(import.meta.url)), "..", "web")).then(() => console.log(`The Unlit Fallows at http://localhost:${port}`));

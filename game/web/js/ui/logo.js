@@ -3,8 +3,9 @@
 // card shadow sits behind each letter, a faint lantern glow behind the lot, a few stitched
 // tears across them, and a small crow with a sickly green eye on the last T.
 //
-//   title.append(logo("Hollow Harvest"))   → an <svg class="logo" role="img"> (aria-label = the text)
-// Only the letters H O L W A R V E S T exist (all the title needs); any other character is a gap.
+//   title.append(logo("The Unlit Fallows"))   → an <svg class="logo" role="img"> (aria-label = the text)
+// A short leading word ("The") is set small above the start of the name, like a tag pinned on.
+// Only the letters A E F H I L N O R S T U V W exist; any other character is a gap.
 
 import { seeded } from "./dom.js";
 
@@ -21,10 +22,14 @@ const GLYPHS = {
   E: [34, [0, 2, 33, 0, 31, 13.5, 13, 14.5, 13.5, 42, 28, 41, 29, 55, 13.5, 56, 14, 85, 34, 84, 33, 100, 1, 98]],
   S: [37, [35, 1, 34, 15, 14, 16, 13, 38, 34, 44, 37, 90, 30, 100, 0, 99, 1, 85, 22, 86, 23, 58, 2, 54, 0, 12, 8, 0]],
   T: [42, [0, 0, 42, 3, 40.5, 17, 27, 16, 26, 100, 13.5, 98, 15, 15, 1, 16]],
+  U: [38, [0, 1, 12.5, 0, 13, 76, 15.5, 85.5, 20.5, 88, 25, 83, 26, 2, 38, 3.5, 37, 80, 33, 94, 24, 100, 13, 99.5, 4, 93, 0.5, 80]],
+  N: [40, [0, 2, 11, 0, 27.5, 58, 27.5, 1, 40, 3, 38, 100, 27.5, 98, 13, 36, 13.5, 99, 1, 100]],
+  I: [16, [0, 1, 13.5, 0, 12.5, 51, 15, 99, 1.5, 100, 2.5, 47]],
+  F: [33, [0, 2, 33, 0, 31, 13.5, 13, 14.5, 13.5, 42, 27, 40.5, 28.5, 55, 13.5, 56, 14, 99, 1, 100]],
 };
 
 /** Torn-and-stitched seams: [glyph index in the text, x0, y0, x1, y1] in glyph units. */
-const SEAMS = { O: [4, 58, 37, 52], R: [20, 68, 33, 76], V: [6, 30, 19, 27] };
+const SEAMS = { O: [4, 58, 37, 52], R: [20, 68, 33, 76], V: [6, 30, 19, 27], F: [2, 46, 25, 50], N: [2, 72, 38, 64] };
 
 /** The crow on the last letter's top right: a silhouette 30 × 22 units, feet at y = 22. */
 const CROW =
@@ -37,13 +42,10 @@ const pts = (list) => {
 };
 
 /**
- * Build the logo.
- * @param {string} text   e.g. "Hollow Harvest"
- * @param {{ seed?: number }} [options]
- * @returns {SVGSVGElement}
+ * Lay out one line of glyphs from x = 0, baseline y = 100 (glyph units).
+ * @returns {{ letters: string, shadows: string, seams: string, crow: string, width: number, minY: number, maxY: number }}
  */
-export function logo(text, { seed = 7 } = {}) {
-  const r = seeded(seed);
+function line(text, r, { crow: perch = false, seamsUsed = new Set() } = {}) {
   const gap = 3.2, space = 20;
   let x = 0, letters = "", shadows = "", seams = "", minY = -8, maxY = 108, crow = "";
   const chars = [...text.toUpperCase()];
@@ -64,8 +66,9 @@ export function logo(text, { seed = 7 } = {}) {
     shadows += `<path transform="${tf}" d="${d}" />`;
     letters += `<path transform="${tf}" d="${d}" />`;
     const seam = SEAMS[ch];
-    if (seam && !seams.includes(`data-ch="${ch}"`)) {
+    if (seam && !seamsUsed.has(ch)) {
       // A tear across the letter (a zigzag in the card's dark) with stitches over it.
+      seamsUsed.add(ch);
       const [x0, y0, x1, y1] = seam;
       let tear = `M${x0} ${y0}`;
       const n = 5;
@@ -77,7 +80,7 @@ export function logo(text, { seed = 7 } = {}) {
       }
       seams += `<g data-ch="${ch}" transform="${tf}"><path class="tear" d="${tear}" /><path class="stitch" d="${stitches}" /></g>`;
     }
-    if (i === chars.length - 1) {
+    if (perch && i === chars.length - 1) {
       // The crow perches on the right end of the last letter's top.
       crow = `<g transform="${tf}"><g transform="translate(${w - 22} -21.4)"><path class="crow" d="${CROW}" /><circle class="crow-eye" cx="10.6" cy="6" r="1.15" /></g></g>`;
       minY = Math.min(minY, dy - 34);
@@ -86,7 +89,34 @@ export function logo(text, { seed = 7 } = {}) {
     maxY = Math.max(maxY, 100 + dy + 6);
     x += w * sx + gap;
   });
-  const width = x - gap;
+  return { letters, shadows, seams, crow, width: Math.max(0, x - gap), minY, maxY };
+}
+
+/**
+ * Build the logo.
+ * @param {string} text   e.g. "The Unlit Fallows"
+ * @param {{ seed?: number }} [options]
+ * @returns {SVGSVGElement}
+ */
+export function logo(text, { seed = 7 } = {}) {
+  const r = seeded(seed);
+  const words = text.trim().split(/\s+/);
+  const lead = words.length > 1 && words[0].length <= 3 ? words.shift() : null;
+  const seamsUsed = new Set();
+  const main = line(words.join(" "), r, { crow: true, seamsUsed });
+  let { letters, shadows, seams, minY, maxY } = main;
+  const crow = main.crow;
+  if (lead) {
+    // The small word: 40% size, tilted a little, its baseline just above the first capital's
+    // shoulder and its start tucked in from the name's left edge.
+    const small = line(lead, r, { seamsUsed: new Set(Object.keys(SEAMS)) });
+    const k = 0.4, x0 = 4, y0 = -20 - 100 * k;
+    const tf = `translate(${x0} ${y0}) rotate(-5) scale(${k})`;
+    letters += `<g transform="${tf}">${small.letters}</g>`;
+    shadows += `<g transform="${tf}">${small.shadows}</g>`;
+    minY = Math.min(minY, y0 + small.minY * k - 4);
+  }
+  const width = main.width;
   const vb = `-8 ${minY.toFixed(1)} ${(width + 16).toFixed(1)} ${(maxY - minY).toFixed(1)}`;
   const svg = new DOMParser().parseFromString(
     `<svg xmlns="http://www.w3.org/2000/svg" class="logo" viewBox="${vb}" role="img" aria-label="${text}">
