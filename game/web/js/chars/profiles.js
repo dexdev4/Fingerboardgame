@@ -143,8 +143,11 @@ const BASE = {
     arms: { swing: 9, back: 1, out: 0, outSwing: 0, elbow: 0, flex: 12, lag: 0.1, drag: 0.1, flop: 26, shoulder: 0.2, bounce: 3, hang: 0.55, pose: { out: 14, fwd: 14, elbow: 116, in: 22 }, hand: -55 },
     head: { steady: 0.3, nod: 4, lag: 0.1, wobble: 0, scan: 16 },
   },
-  /** arms: how far the arms are raised out to the sides at the top (90 = level). */
-  jump: { wind: 0.17, push: 0.09, hold: 0.14, crouch: 0.2, bend: 26, arms: 102 },
+  /**
+   * arms: how far the arms are raised out to the sides at the top (90 = level); backL: how far
+   * (degrees) the left arm swings back in the wind-up (the right arm swings back 40).
+   */
+  jump: { wind: 0.17, push: 0.09, hold: 0.14, crouch: 0.2, bend: 26, arms: 102, backL: 56 },
   /** arms: how far out the arms are held (about level, below the head); flail: how far they paddle. */
   fall: { period: 0.9, tuck: 0.14, arms: 72, flail: 25 },
   land: { time: 0.8, squash: 0.24, bend: 26 },
@@ -226,17 +229,24 @@ export const PROFILES = {
       period: 0.7, step: 1.45, duty: 0.3, flight: 0.15, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
       drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 11, roll: 4, lean: 36, twist: 12, nod: 4, surge: 0.015,
       // Pitched about 33° (hips to neck), the free arm trailing: 46° back to 13° forward.
-      arms: { swing: 16, back: 1.4, outSwing: 8, flex: 30, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 1, pose: { out: 14, fwd: -38, elbow: 36, in: 20 } },
+      arms: { swing: 16, back: 1.4, outSwing: 6, flex: 30, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 1, pose: { out: 22, fwd: -28, elbow: 36, in: 20 } },
       head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 5 },
-      // The right hand clapping the hat on.
-      hold: { arm: 1, head: true, at: [-0.15, 1.6, 0.2], out: 85, fwd: 25, elbow: 120, in: 70, hang: 0.4, hand: [0, 0, 30] },
+      // The right hand clapping the hat on: it grips the crown's right side with the fingers
+      // curled over the top, the elbow out to the side and a little down (pole), so the forearm
+      // lies along the brim instead of through the crown. (The hat follows the skull while he
+      // runs, acting.js, so the hand stays put on it.)
+      // Taking hold of the hat and letting go, the hand goes round by his side (via: out from the
+      // shoulder at about its height and behind the face, in reaches from the arm joint, chest
+      // frame), never across his face (clips.js, blendPose).
+      hold: { arm: 1, head: true, at: [-1.0, 1.45, 0.05], pole: [-1, -0.4, 0.3], out: 85, fwd: 25, elbow: 120, in: 70, hang: 0.4, hand: [70, 0, 60], via: { at: [0.9, 0.2, 0.1], pole: [0, -1, -0.5] } },
     },
     sneak: {
       period: 1.8, step: 0.78, lift: 0.3, drop: 0.18, lean: 20, toeOut: 16, kneeOut: 14, sway: 0.07,
       arms: { swing: 12, flex: 16, lag: 0.13, drag: 0.14, flop: 34, hang: 0.5, pose: { out: 16, fwd: 18, elbow: 124, in: 20 }, hand: -62 },
       head: { steady: 0.2, nod: 5, lag: 0.13, wobble: 3, scan: 22 },
     },
-    jump: { wind: 0.16, push: 0.085, hold: 0.14, crouch: 0.24, bend: 30, arms: 106 },
+    // The left arm's wind-up swing back is short (backL), so it stays clear of the slung staff.
+    jump: { wind: 0.16, push: 0.085, hold: 0.14, crouch: 0.24, bend: 30, arms: 106, backL: 36 },
     fall: { period: 0.8, tuck: 0.12, arms: 74, flail: 30 },
     land: { time: 0.86, squash: 0.28, bend: 30 },
     hurt: { time: 0.9, back: 26, twist: 18, pop: 0.12, spin: 360 },

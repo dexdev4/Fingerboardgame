@@ -3,7 +3,8 @@
 // stop-motion set: a lane to walk on, hand-made props either side of it, the distance as
 // paper-cut layers, and a painted sky. Everything is generated here; there are no asset files.
 //
-//   const stage = createStage({ quality });   // "high" | "low" (no shadow map, less of everything)
+//   const stage = createStage({ quality, layout });   // "high" | "low" (no shadow map, less of everything);
+//     layout "stroll" (the title, the gallery and the stroll) or "fallow" (the first level, world/fallow.js)
 //   scene.add(...) is not needed: stage.scene has the sky, moon, lights, fog, ground and props
 //   stage.update(dt, camera) every frame: wind, mist, candles, embers, fireflies, bats, the
 //     windmill, and the lights and shadow box that follow the camera (no allocations)
@@ -14,6 +15,18 @@
 //   stage.keyLight            the direction toward the moon (unit Vector3)
 //   stage.shadowLight         the direction the figures' planar shadows are thrown along (unit
 //     Vector3): the moon's side but from the front, so they fall behind the lane
+//
+// The fallow layout builds the same sky, distance, ground, stubble and verge round the level's
+// props (play/level.js LEVEL1) and adds what the play screen drives:
+//   stage.beacons[i]          { x, z, height, radius, end, lit, k }: the level's lamps
+//   stage.setBeacon(i, k)     0 dead (dark iron, a cold wick) ... 1 relit, up to 1.5 for a flare:
+//     the flame's size, its light (the stage's lamps go to the nearest lit ones) and its halos
+//   stage.gate                { x, open, lift, latch (where his hands go), hinge, ... } or null
+//   stage.setGate(open, lift) the gate's leaf swings open 0..1; while shut, its bar rises 0..1
+//   stage.spots               { start, lamps, posts, decoys, gate, lych, shoe, lineup, hero }
+//   stage.posts               [{ x, z, kind, hook (the hook's throat, world), radius }]
+// The stroll layout has none of these (beacons [], gate null, no-op setters) and is exactly what
+// it always was.
 //
 // Layout (metres; the camera always looks from +Z): the lane is z in -1.3..1.3 and dead flat;
 // in front of it a rough dark verge with low props (z 1.6..4, kept under the stroll camera's
@@ -32,6 +45,8 @@ import { PALETTE } from "../render/palette.js";
 import { Batch, Strands, rng } from "./build.js";
 import { buildGround, plantStubble, plantVerge, heightAt, LANE_HALF } from "./ground.js";
 import { buildProps, PLACES, POLE } from "./props.js";
+import { buildFallow } from "./fallow.js";
+import { LEVEL1 } from "../play/level.js";
 import { buildSky, buildStars, buildFlats, MOON } from "./backdrop.js";
 import { buildFog, buildGlints, buildBats, scatterFireflies } from "./atmosphere.js";
 import { litMaterial, groundMaterial, glowMaterial, flatsMaterial, swayAt, flickerAt } from "./shading.js";
@@ -59,17 +74,26 @@ const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow 
 
 /**
  * Build the stage.
- * @param {{ quality?: "high" | "low" }} [options]
+ * @param {{ quality?: "high" | "low", layout?: "stroll" | "fallow" }} [options]
  * @returns {{ scene: THREE.Scene, update(dt: number, camera?: THREE.Camera): void,
  *   spots: { lineup: THREE.Vector3[], hero: THREE.Vector3, pole: THREE.Vector3, tree: THREE.Vector3, gate: THREE.Vector3,
  *            poleCross: THREE.Box3 (the scarecrow pole's crossbar, what hangs from it and its crow) },
  *   walk: { minX: number, maxX: number, z: number, halfDepth: number }, dispose(): void, quality: string,
  *   lights: { moon: THREE.DirectionalLight, fill: THREE.HemisphereLight, lamps: THREE.PointLight[] },
  *   frame(camera: THREE.PerspectiveCamera, view: string, x?: number): void, heightAt(x: number, z: number): number,
- *   stats: { triangles: number, meshes: number }, keyLight: THREE.Vector3, shadowLight: THREE.Vector3, readonly shadowMoves: number }}
+ *   stats: { triangles: number, meshes: number }, keyLight: THREE.Vector3, shadowLight: THREE.Vector3, readonly shadowMoves: number,
+ *   layout: "stroll" | "fallow",
+ *   beacons: { x: number, z: number, height: number, radius: number, end: boolean, lit: boolean, k: number }[],
+ *   setBeacon(i: number, k: number): void,
+ *   gate: { x: number, z: number, open: number, lift: number, height: number, skew: number, hinge: THREE.Vector3, latch: THREE.Vector3 } | null,
+ *   setGate(open?: number, lift?: number): void,
+ *   posts: { x: number, z: number, kind: string, hook: THREE.Vector3, radius: number }[] }}
+ *   The fallow's spots are { start, lamps, posts, decoys, gate, lych, shoe, lineup, hero } instead
+ *   of the stroll's; its beacons, gate and posts are empty, null and no-ops in the stroll.
  */
-export function createStage({ quality = "high" } = {}) {
+export function createStage({ quality = "high", layout = "stroll" } = {}) {
   const low = quality === "low";
+  const level = layout === "fallow" ? LEVEL1 : null;
   const time = { value: 0 };
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(PALETTE.sky.horizon);
@@ -85,7 +109,7 @@ export function createStage({ quality = "high" } = {}) {
     scene.add(object);
     owned.push(object);
     const g = object.geometry;
-    triangles += ((g.index ? g.index.count : g.attributes.position.count) / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : 1);
+    triangles += ((g.index ? g.index.count : g.attributes.position.count) / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : object.isInstancedMesh ? object.count : 1);
     return object;
   };
 
@@ -103,7 +127,8 @@ export function createStage({ quality = "high" } = {}) {
   // The field and what stands in it.
   add(new THREE.Mesh(buildGround(), groundMaterial()), { receive: true });
   const c = { lit: new Batch(), glow: new Batch({ chunked: false }), strands: new Strands(), glints: [], sources: [], clear: [] };
-  buildProps(c);
+  const fallow = level ? buildFallow(c, level, { low }) : null;
+  if (!fallow) buildProps(c);
   const keep = (x, z) => !c.clear.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r);
   plantStubble(c.strands, rng(99), { density: low ? 0.55 : 1, keep });
   plantVerge(c.strands, rng(77), { density: low ? 0.5 : 1, keep });
@@ -111,11 +136,18 @@ export function createStage({ quality = "high" } = {}) {
   for (const g of c.lit.build()) add(new THREE.Mesh(g, lit), { cast: true, receive: true });
   add(new THREE.Mesh(c.strands.build(), lit), { receive: true });
   for (const g of c.glow.build()) add(new THREE.Mesh(g, glowMaterial(time)));
+  if (fallow) {
+    // The lamps' flames (one instanced draw) and the gate's two moving parts (they cast no
+    // shadow: the shadow map is only redrawn when the shadow box moves).
+    add(fallow.flames(time));
+    for (const part of fallow.gateMeshes(lit)) add(part, { receive: true });
+  }
 
   // The air.
   add(buildFog(time, low));
   scatterFireflies(c.glints, low ? 22 : 46);
-  add(buildGlints(time, c.glints));
+  const glints = add(buildGlints(time, c.glints));
+  if (fallow) fallow.bindGlints(glints.geometry.attributes.iColor);
   const bats = add(buildBats(time, low ? 3 : 5));
   const batCentre = bats.material.uniforms.uCentre.value;
 
@@ -161,16 +193,21 @@ export function createStage({ quality = "high" } = {}) {
     }
 
     // Each lamp takes the nearest source of its own set and dims to nothing at the point
-    // where it would change to the next one, so the hand-over is never seen.
+    // where it would change to the next one, so the hand-over is never seen. Sources without
+    // power (the level's dead lamps) are passed over.
     for (let i = 0; i < lamps.length; i++) {
       const set = groups[i], lamp = lamps[i];
       let best = null, d1 = Infinity, d2 = Infinity;
       for (let k = 0; k < set.length; k++) {
+        if (!(set[k].power > 0)) continue;
         const d = Math.abs(set[k].x - cx);
         if (d < d1) (d2 = d1), (d1 = d), (best = set[k]);
         else if (d < d2) d2 = d;
       }
-      if (!best) continue;
+      if (!best) {
+        lamp.intensity = 0;
+        continue;
+      }
       const share = Math.min(1, (d2 - d1) / 2.5);
       swayAt(offset, best.sway, best.phase, t);
       lamp.position.set(best.x + offset.x, best.y, best.z + offset.z);
@@ -200,16 +237,32 @@ export function createStage({ quality = "high" } = {}) {
   }
 
   const lineup = [new THREE.Vector3(-1.3, 0, -0.1), new THREE.Vector3(0, 0, 0.2), new THREE.Vector3(1.3, 0, -0.1)];
-  const spot = ([x, z]) => new THREE.Vector3(x, heightAt(x, z), z);
-  const pole = spot(PLACES.pole);
-  const poleCross = new THREE.Box3(new THREE.Vector3(pole.x + POLE.cross.x[0], pole.y + POLE.cross.y[0], pole.z - 0.15), new THREE.Vector3(pole.x + POLE.cross.x[1], pole.y + POLE.cross.y[1], pole.z + 0.2));
+  let spots, walk;
+  if (fallow) {
+    const sx = fallow.spots.start.x;
+    for (const p of lineup) p.x += sx + 1.3;
+    spots = { ...fallow.spots, lineup, hero: lineup[1] };
+    walk = { minX: level.lane.minX, maxX: level.lane.maxX, z: level.lane.z, halfDepth: LANE_HALF };
+  } else {
+    const spot = ([x, z]) => new THREE.Vector3(x, heightAt(x, z), z);
+    const pole = spot(PLACES.pole);
+    const poleCross = new THREE.Box3(new THREE.Vector3(pole.x + POLE.cross.x[0], pole.y + POLE.cross.y[0], pole.z - 0.15), new THREE.Vector3(pole.x + POLE.cross.x[1], pole.y + POLE.cross.y[1], pole.z + 0.2));
+    spots = { lineup, hero: lineup[1], pole, poleCross, tree: spot(PLACES.tree), gate: spot(PLACES.gate) };
+    walk = { minX: -14, maxX: 14, z: 0, halfDepth: LANE_HALF };
+  }
   update(0, null);
 
   return {
     scene,
     update,
-    spots: { lineup, hero: lineup[1], pole, poleCross, tree: spot(PLACES.tree), gate: spot(PLACES.gate) },
-    walk: { minX: -14, maxX: 14, z: 0, halfDepth: LANE_HALF },
+    layout: fallow ? "fallow" : "stroll",
+    spots,
+    walk,
+    beacons: fallow ? fallow.beacons : [],
+    setBeacon: fallow ? fallow.setBeacon : () => {},
+    gate: fallow ? fallow.gate : null,
+    setGate: fallow ? fallow.setGate : () => {},
+    posts: fallow ? fallow.posts : [],
     dispose,
     quality,
     lights: { moon, fill, lamps },

@@ -12,6 +12,10 @@
 //
 // Nothing stands on the lane (|z| < 1.5) except the two field gates shut across its ends
 // (x = ±GATE_X), just past where the walk stops (stage.walk: x ±14), so the lane visibly ends.
+//
+// buildProps(c) is the stroll's field (the title, the gallery and the stroll stand in it). The
+// builders are exported for the first level's field (world/fallow.js), which reuses them with
+// its own seeds; their defaults are exactly what buildProps has always drawn.
 
 import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
@@ -29,12 +33,14 @@ const C = {
   pumpkin: hex(P.pumpkin.skin), pumpkinDeep: hex(P.pumpkin.deep), pumpkinRust: hex(P.pumpkin.rust), pumpkinPale: hex(P.pumpkin.pale), pumpkinGhost: hex(P.pumpkin.ghost), stem: hex(P.pumpkin.stem),
   candle: hex(P.glow.candle), hot: hex(P.glow.hot), ember: hex(P.glow.ember),
 };
+/** The props' colours, from the palette (linear, as the lit material takes them). */
+export const COLOURS = C;
 const TAU = Math.PI * 2;
 
 /** matrix × a local placement (see place()). */
 const at = (m, ...local) => m.clone().multiply(place(...local));
 
-function glint(c, kind, x, y, z, size, colour, { strength = 1, flicker = 0, wander = 0, phase = 0, sway = 0, height = size } = {}) {
+export function glint(c, kind, x, y, z, size, colour, { strength = 1, flicker = 0, wander = 0, phase = 0, sway = 0, height = size } = {}) {
   c.glints.push({ kind, x, y, z, w: size, h: height, color: displayCol(colour).multiplyScalar(strength), phase, flicker, wander, sway });
 }
 
@@ -75,7 +81,7 @@ const treeSway = (y, h, amount = 0.05) => (v) => {
 };
 
 /** A bare tree grown from a seed: a trunk and `depth` generations of limbs. */
-function deadTree(c, rand, x, z, h, { lean = 0, girth = 0.2, depth = 3, color = C.bark, gnarl = 0.3 } = {}) {
+export function deadTree(c, rand, x, z, h, { lean = 0, girth = 0.2, depth = 3, color = C.bark, gnarl = 0.3 } = {}) {
   const y = heightAt(x, z);
   const o = { color, gnarl, lift: 0.12, kids: [2, 3], sway: treeSway(y, h), tint: footTint(y, y + 1, C.iron, 0.5) };
   grow(c, rand, new THREE.Vector3(x, y - 0.35, z), new THREE.Vector3(lean, 1, 0), h * 0.5, girth, depth, o);
@@ -138,7 +144,7 @@ function reachingTree(c, x, z) {
 // ---------------------------------------------------------------- crows, pole
 
 /** A crow in profile, facing +X before `yaw`, its feet at (x, y, z). */
-function crow(c, x, y, z, yaw = 0, s = 1) {
+export function crow(c, x, y, z, yaw = 0, s = 1) {
   const m = place(x, y, z, yaw, 0, 0, s);
   c.lit.add(new THREE.SphereGeometry(1, 8, 6), at(m, 0, 0.14, 0, 0, 0, 0.32, [0.19, 0.105, 0.1]), C.crow);
   c.lit.add(new THREE.SphereGeometry(0.064, 7, 5), at(m, 0.14, 0.235, 0), C.crow);
@@ -155,8 +161,14 @@ function crow(c, x, y, z, yaw = 0, s = 1) {
  * is tall: the crossbar and what hangs from it stay above the party's heads (Woolgather's ear
  * tips) in the stroll's camera wherever they stand, so the cross never sits on a head; only the
  * bare post can pass behind one. POLE gives the cross's box for the browser test.
+ *
+ * Options (the defaults are the stroll's pole): `crows` (the two that moved in), `heap` (the
+ * straw he left at the foot), `hook` (metres above the ground: a forged J-hook on the post's
+ * camera side whose throat is at that height, so the hero can hang himself on it to hide).
+ * @returns {{ foot: number[], hook: number[] | null, radius: number }} the post's foot, the hook's
+ *   throat (world) and the post's radius at the hook's height
  */
-function scarecrowPole(c, rand, x, z) {
+export function scarecrowPole(c, rand, x, z, { crows = true, heap = true, hook = 0 } = {}) {
   const y = heightAt(x, z);
   const H = 4.1, lean = 0.05;
   const postX = (h) => x + lean * (h + 0.35) + 0.035 * Math.sin(((h + 0.35) / H) * 5);
@@ -189,15 +201,28 @@ function scarecrowPole(c, rand, x, z) {
   c.strands.quad([sx - 0.02, sy - 0.21, sz, 0.05], [sx + 0.16, sy - 0.15, sz, 0.035], [sx + 0.2, sy, sz, 0], [sx, sy, sz, 0], C.cloth.clone().multiplyScalar(0.6), C.cloth);
   c.strands.quad([sx + 0.03, sy - 0.3, sz, 0.08], [sx + 0.11, sy - 0.19, sz, 0.045], [sx + 0.06, sy - 0.17, sz, 0.04], [sx - 0.02, sy - 0.21, sz, 0.05], C.cloth.clone().multiplyScalar(0.5), C.cloth.clone().multiplyScalar(0.6));
   // The heap of straw he left at the foot.
-  c.lit.add(roughen(new THREE.SphereGeometry(1, 8, 5), 0.12, 5), place(x + 0.1, y - 0.02, z + 0.1, 0, 0, 0, [0.5, 0.13, 0.42]), C.stubble, { tint: footTint(y - 0.1, y + 0.12, C.earth, 0.7) });
-  for (let i = 0; i < 26; i++) {
-    const a = rand.range(0, TAU), r = rand.range(0.1, 0.75);
-    c.strands.blade(x + 0.1 + Math.cos(a) * r, heightAt(x, z) + 0.03, z + 0.15 + Math.sin(a) * r * 0.6, rand.range(-0.2, 0.2), rand.range(0.02, 0.1), 0, 0.022, C.stubble, C.straw, 0.004);
+  if (heap) {
+    c.lit.add(roughen(new THREE.SphereGeometry(1, 8, 5), 0.12, 5), place(x + 0.1, y - 0.02, z + 0.1, 0, 0, 0, [0.5, 0.13, 0.42]), C.stubble, { tint: footTint(y - 0.1, y + 0.12, C.earth, 0.7) });
+    for (let i = 0; i < 26; i++) {
+      const a = rand.range(0, TAU), r = rand.range(0.1, 0.75);
+      c.strands.blade(x + 0.1 + Math.cos(a) * r, heightAt(x, z) + 0.03, z + 0.15 + Math.sin(a) * r * 0.6, rand.range(-0.2, 0.2), rand.range(0.02, 0.1), 0, 0.022, C.stubble, C.straw, 0.004);
+    }
   }
   // The crows have moved in.
-  crow(c, postX(H - 0.35) - 0.02, y + H - 0.35, z + 0.01, 0, 1.05);
-  crow(c, barLeft + 0.5, barY(0.5) + 0.04, barZ, Math.PI, 0.95);
+  if (crows) {
+    crow(c, postX(H - 0.35) - 0.02, y + H - 0.35, z + 0.01, 0, 1.05);
+    crow(c, barLeft + 0.5, barY(0.5) + 0.04, barZ, Math.PI, 0.95);
+  }
   c.clear.push({ x, z, r: 0.7 });
+  // A forged hook driven into the post's camera side: out, down a little, and up into a J whose
+  // throat (where a collar would hang) is `hook` metres above the ground.
+  if (!hook) return { foot: [x, y, z], hook: null, radius: 0 };
+  const t = (hook + 0.35) / H, r = lerp(0.088, 0.06, t);
+  const hx = postX(hook), hz = z + 0.02 * Math.sin(t * 3) + r;
+  const throat = [hx, y + hook, hz + 0.055];
+  c.lit.add(tube([[hx, y + hook + 0.035, hz - 0.03], [hx, y + hook + 0.01, hz + 0.02], [hx, y + hook - 0.012, hz + 0.055], [hx, y + hook + 0.02, hz + 0.08], [hx, y + hook + 0.05, hz + 0.075]], [0.011, 0.011, 0.01, 0.009, 0.007], 5, 8), null, C.iron);
+  c.lit.add(new THREE.BoxGeometry(0.05, 0.05, 0.012), place(hx, y + hook + 0.035, hz - 0.004, 0, 0, 0.785), C.iron); // the plate it is nailed through
+  return { foot: [x, y, z], hook: throat, radius: r };
 }
 
 // ---------------------------------------------------------------- lanterns
@@ -235,7 +260,7 @@ function lantern(c, x, y, z, { swing = 0.03, power = 1, pool = true } = {}) {
 }
 
 /** A crooked post with an arm (pointing dir = ±1 along X) and a lantern on it. */
-function lanternPost(c, rand, x, z, dir, { h = 2.3, color = C.woodDark, power = 1 } = {}) {
+export function lanternPost(c, rand, x, z, dir, { h = 2.3, color = C.woodDark, power = 1 } = {}) {
   const y = heightAt(x, z);
   const pts = [[0, -0.35, 0], [0.05 * dir, 0.7, 0.01], [-0.08 * dir, 1.5, 0.02], [0.03 * dir, h, 0], [0.22 * dir, h + 0.24, 0], [0.48 * dir, h + 0.21, 0], [0.6 * dir, h + 0.06, 0]];
   c.lit.add(tube(pts.map((p) => [x + p[0], y + p[1], z + p[2]]), [0.075, 0.068, 0.058, 0.05, 0.04, 0.032, 0.022], 6, 16), null, color, { tint: footTint(y, y + 0.7, C.iron, 0.5) });
@@ -337,7 +362,7 @@ function pumpkin(c, rand, x, z, r, { face = null, yaw = rand.range(-0.5, 0.5), c
 // ---------------------------------------------------------------- stones, graves, the gate
 
 /** A fieldstone half sunk at (x, z): lumpy, flattened, darker where it meets the earth. */
-function stone(c, rand, x, z, r, color = C.stone) {
+export function stone(c, rand, x, z, r, color = C.stone) {
   const y = heightAt(x, z);
   const g = roughen(new THREE.IcosahedronGeometry(1, r > 0.1 ? 1 : 0), r > 0.1 ? 0.14 : 0.22, rand.int(1, 99));
   c.lit.add(g, place(x, y + r * 0.12, z, rand.range(0, TAU), 0, 0, [r * rand.range(0.9, 1.4), r * rand.range(0.45, 0.7), r]), color, { tint: footTint(y, y + r * 0.8, C.earth, 0.6) });
@@ -352,7 +377,7 @@ const HEADSTONES = {
 };
 
 /** A headstone sunk into the ground at (x, z), tipped back or sideways by `tilt` (radians). */
-function headstone(c, rand, x, z, kind, w, h, { yaw = rand.range(-0.25, 0.25), tilt = [rand.range(-0.16, 0.12), rand.range(-0.2, 0.2)], color = C.stone } = {}) {
+export function headstone(c, rand, x, z, kind, w, h, { yaw = rand.range(-0.25, 0.25), tilt = [rand.range(-0.16, 0.12), rand.range(-0.2, 0.2)], color = C.stone } = {}) {
   const y = heightAt(x, z);
   const d = w * rand.range(0.2, 0.28);
   const m = place(x, y - 0.12, z, yaw, tilt[0], tilt[1]);
@@ -373,13 +398,13 @@ function obelisk(c, rand, x, z, h) {
 }
 
 // An iron bar with a spear tip, standing at the local origin of m.
-function ironBar(c, m, h, lx, lz = 0, roll = 0) {
+export function ironBar(c, m, h, lx, lz = 0, roll = 0) {
   c.lit.add(new THREE.CylinderGeometry(0.013, 0.015, h, 4, 1, true), at(m, lx, h / 2, lz, 0, 0, roll), C.iron);
   c.lit.add(new THREE.ConeGeometry(0.034, 0.15, 4), at(m, lx - Math.sin(roll) * (h / 2 + 0.07), h / 2 + Math.cos(roll) * (h / 2 + 0.07), lz, 0, 0, roll), C.iron);
 }
 
 /** A low crooked stone wall from x0 to x1 along z, with iron railings on top (some bent, some gone). */
-function wall(c, rand, x0, x1, z, { crumbleAt = null } = {}) {
+export function wall(c, rand, x0, x1, z, { crumbleAt = null } = {}) {
   const step = 0.86, n = Math.max(1, Math.round((x1 - x0) / step)), dx = (x1 - x0) / n;
   for (let i = 0; i < n; i++) {
     const cx = x0 + (i + 0.5) * dx, y = heightAt(cx, z), yNext = heightAt(cx + dx, z);
@@ -443,7 +468,7 @@ function gate(c, rand, x, z) {
 // ---------------------------------------------------------------- fences
 
 /** A picket fence from (x0, z0) to (x1, z1): leaning posts, sagging rails, slats missing or askew. */
-function fence(c, rand, x0, z0, x1, z1, { height = 1.05, gone = 0.3, color = C.woodPale } = {}) {
+export function fence(c, rand, x0, z0, x1, z1, { height = 1.05, gone = 0.3, color = C.woodPale } = {}) {
   const len = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(-(z1 - z0), x1 - x0);
   const n = Math.max(1, Math.round(len / 1.7));
   const fx = Math.sin(yaw), fz = Math.cos(yaw); // the fence's front, towards the camera
@@ -481,7 +506,7 @@ export const GATE_X = 14.3;
  * smaller x): two heavy posts just off the lane, five rails and a diagonal brace between them,
  * the gate sagging on its hinges, and a short run of broken fence beyond each post.
  */
-function fieldGate(c, rand, x, side) {
+export function fieldGate(c, rand, x, side) {
   const z0 = -1.55, z1 = 1.55, front = -side; // the face towards the lane
   for (const z of [z0, z1]) {
     const y = heightAt(x, z);
@@ -509,7 +534,7 @@ function fieldGate(c, rand, x, side) {
 // ---------------------------------------------------------------- harvest
 
 /** A round bale lying on its side (its end turned `yaw` from the camera) or a block bale. */
-function bale(c, rand, x, z, { round = true, yaw = 0.5, y = heightAt(x, z), roll = 0 } = {}) {
+export function bale(c, rand, x, z, { round = true, yaw = 0.5, y = heightAt(x, z), roll = 0 } = {}) {
   if (round) {
     const R = 0.62, g = new THREE.CylinderGeometry(R, R, 1.15, 14, 1);
     const pos = g.attributes.position, colour = new Float32Array(pos.count * 3), col = new THREE.Color();
@@ -562,7 +587,7 @@ function bale(c, rand, x, z, { round = true, yaw = 0.5, y = heightAt(x, z), roll
 }
 
 /** A corn shock: stalks stood up together and tied, splaying out above the knot. */
-function shock(c, rand, x, z, h = 1.9) {
+export function shock(c, rand, x, z, h = 1.9) {
   const y = heightAt(x, z);
   const shade = rand.range(0.7, 0.95);
   const a = C.stubble.clone().multiplyScalar(shade * 0.7), b = C.straw.clone().multiplyScalar(shade);
@@ -576,7 +601,7 @@ function shock(c, rand, x, z, h = 1.9) {
 }
 
 /** A clump of dry weeds with seed heads; `dark` ones are foreground silhouettes. */
-function weeds(c, rand, x, z, { n = 7, h = 0.8, color = C.weed, tip = C.stubble, spread = 0.3 } = {}) {
+export function weeds(c, rand, x, z, { n = 7, h = 0.8, color = C.weed, tip = C.stubble, spread = 0.3 } = {}) {
   for (let i = 0; i < n; i++) {
     const px = x + rand.range(-spread, spread), pz = z + rand.range(-spread * 0.6, spread * 0.6), y = heightAt(px, pz);
     const hh = h * rand.range(0.55, 1.1), bend = rand.range(-0.35, 0.35) * hh;

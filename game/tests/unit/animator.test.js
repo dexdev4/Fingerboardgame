@@ -346,12 +346,17 @@ test("animator: cross-fades slerp from the old clip to the new one", () => {
   anim.play("run", { fade: 0.5 });
   anim.update(1 / 60);
   assert.ok(change() < 0.02, `a fade starts gently (${change().toFixed(3)} rad)`);
-  for (let i = 0; i < 10; i++) anim.update(1 / 60);
+  for (let i = 0; i < 9; i++) anim.update(1 / 60);
   keep();
-  // Cut into the fade with another clip: it carries on from the blend as it stood.
+  anim.update(1 / 60);
+  const before = change();
+  keep();
+  // Cut into the fade with another clip: the fade under way carries on underneath the new one,
+  // so the pose neither jumps nor stops dead (it moves on about as it was moving).
   anim.play("jump", { fade: 0.3 });
   anim.update(1 / 60);
-  assert.ok(change() < 0.03, `a fade cut short carries on from where it was (${change().toFixed(3)} rad)`);
+  const after = change();
+  assert.ok(after < 1.3 * before + 0.01 && after > 0.5 * before, `a fade cut short carries on as it was going (${before.toFixed(3)} → ${after.toFixed(3)} rad)`);
   for (let i = 0; i < 300; i++) anim.update(1 / 60);
   for (const q of anim.output.q) assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-9);
   // Half way through a fade the output is exactly the slerp of the two clips at their own times.

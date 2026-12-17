@@ -289,10 +289,12 @@ export function createActing({ figure, rig, extras, clips }) {
       } else if (H.counterRotate !== false) {
         // The hat keeps its own turn in the world and follows the skull a beat late; while the
         // skull is popped off the neck it stays put and the skull spins under it.
-        const popped = smoothstep(0.02, 0.06, Math.abs(pose.headUp));
-        qslerp(hatW, hatW, headW, (1 - Math.exp(-dt * 12)) * (1 - popped));
+        // In the run a hand claps it on (the run's gait hold): then it goes where the skull goes,
+        // or the hand, fixed to the skull, would slide about on a hat that lags behind.
+        const popped = smoothstep(0.02, 0.06, Math.abs(pose.headUp)), clapped = run * (1 - popped);
+        qslerp(hatW, hatW, headW, lerp((1 - Math.exp(-dt * 12)) * (1 - popped), 1, clapped));
         const ang = 2 * Math.acos(Math.min(1, Math.abs(hatW[0] * headW[0] + hatW[1] * headW[1] + hatW[2] * headW[2] + hatW[3] * headW[3])));
-        const max = 14 * DEG + popped * 7;
+        const max = 14 * DEG * (1 - clapped) + popped * 7;
         if (ang > max) qslerp(hatW, headW, hatW, max / ang);
       } else qcopy(hatW, headW);
       const ty = (H.lift ?? 0.08) * Math.max(act[A.air], 0.6 * act[A.startle]) - (H.slamDrop ?? 0.04) * act[A.impact];

@@ -18,7 +18,7 @@
 
 import {
   DEG, TAU, bump, clamp, clamp01, easeIn, frac, hermite, keyed, lerp, pulse, ring, smax, smin, smooth, smoothstep,
-  qbasis, qcopy, qmirror, qmul, qmulInv, qrot, qrotInv, qset, qslerp, qx, qy, qypr,
+  qangle, qbasis, qcopy, qmirror, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qy, qypr,
   vcopy, vcross, vdot, vlen, vmadd, vnorm, vreject, vset, vsub,
 } from "./quat.js";
 
@@ -140,7 +140,10 @@ export const A = Object.fromEntries(ACT.map((n, i) => [n, i]));
  * rest (a fraction of their length: Pomp's Full Height), `headUp` = the head joint raised (m).
  */
 export function makePose() {
-  return { q: BONES.map(() => [0, 0, 0, 1]), hips: [0, 0, 0], jaw: 0, act: new Float64Array(ACT.length), grow: 0, headUp: 0 };
+  return {
+    q: BONES.map(() => [0, 0, 0, 1]), hips: [0, 0, 0], jaw: 0, act: new Float64Array(ACT.length), grow: 0, headUp: 0,
+    via: new Float64Array(2), viaAt: [[0, 0, 0], [0, 0, 0]], viaPole: [[0, 0, 0], [0, 0, 0]],
+  };
 }
 export function copyPose(out, a) {
   for (let i = 0; i < BONES.length; i++) qcopy(out.q[i], a.q[i]);
@@ -149,17 +152,164 @@ export function copyPose(out, a) {
   out.act.set(a.act);
   out.grow = a.grow;
   out.headUp = a.headUp;
+  out.via.set(a.via);
+  for (let i = 0; i < 2; i++) {
+    vcopy(out.viaAt[i], a.viaAt[i]);
+    vcopy(out.viaPole[i], a.viaPole[i]);
+  }
   return out;
 }
-/** out = a blended toward b by t (0..1): slerp per bone, lerp for the hips, the jaw and the rest. */
-export function blendPose(out, a, b, t) {
-  for (let i = 0; i < BONES.length; i++) qslerp(out.q[i], a.q[i], b.q[i], t);
+/** Smooth maximum with continuous curvature (cubic blend over |a − b| < k; smax's is quadratic). */
+const smax2 = (a, b, k) => {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + (h * h * h * k) / 6;
+};
+/** Quintic smoothstep: 0 → 1 with zero slope and zero curvature at both ends. */
+const smootherstep = (e0, e1, x) => {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * t * (t * (6 * t - 15) + 10);
+};
+/**
+ * The arm bones (shoulder to hand): 1 on the left, 2 on the right, 0 elsewhere. Fades can give
+ * them more time than the rest.
+ */
+export const ARM_BONES = new Uint8Array(BONES.length);
+for (const side of ["Left", "Right"]) for (const b of ["Shoulder", "Arm", "ForeArm", "Hand"]) ARM_BONES[B[side + b]] = side === "Left" ? 1 : 2;
+/**
+ * out = a blended toward b by t (0..1): slerp per bone, lerp for the hips, the jaw and the rest.
+ * The arm bones blend by tArms instead when it is given, and arm `viaSide` (0 left, 1 right: the
+ * one that takes hold by way of a waypoint, clips' viaArm) by tVia. With the rig given, an arm
+ * whose hold changes between a and b (pose.via: the run's hand on the hat) goes round by the
+ * hold's waypoint instead of along the slerp (see viaPath below). `out` may be `a` or `b`.
+ */
+export function blendPose(out, a, b, t, tArms = t, rig = null, tVia = tArms, viaSide = -1) {
+  const v0 = rig ? viaEnds(rig, a, b, 0) : false, v1 = rig ? viaEnds(rig, a, b, 1) : false;
+  for (let i = 0; i < BONES.length; i++) {
+    const side = ARM_BONES[i];
+    qslerp(out.q[i], a.q[i], b.q[i], side === 0 ? t : side - 1 === viaSide ? tVia : tArms);
+  }
   for (let k = 0; k < 3; k++) out.hips[k] = a.hips[k] + (b.hips[k] - a.hips[k]) * t;
   out.jaw = a.jaw + (b.jaw - a.jaw) * t;
   for (let k = 0; k < ACT.length; k++) out.act[k] = a.act[k] + (b.act[k] - a.act[k]) * t;
   out.grow = a.grow + (b.grow - a.grow) * t;
   out.headUp = a.headUp + (b.headUp - a.headUp) * t;
+  for (let i = 0; i < 2; i++) {
+    const from = b.via[i] >= a.via[i] ? b : a; // the waypoint belongs to the pose that holds on more
+    if (from !== out) {
+      vcopy(out.viaAt[i], from.viaAt[i]);
+      vcopy(out.viaPole[i], from.viaPole[i]);
+    }
+    out.via[i] = a.via[i] + (b.via[i] - a.via[i]) * (i === viaSide ? tVia : tArms);
+  }
+  if (v0) viaPath(out, 0, viaSide === 0 ? tVia : tArms);
+  if (v1) viaPath(out, 1, viaSide === 1 ? tVia : tArms);
   return out;
+}
+
+// ---- A hand that takes hold or lets go goes round by a waypoint --------------------------------
+//
+// A fade slerps each bone's rotation on its own. For the arm going from the run's hat (the hand on
+// the crown) to a swing at the side, that carried the hand forward and down across the face and
+// then punched it out at chest height. While an arm's hold weight differs between the two poses
+// (pose.via), blendPose instead takes that arm through a waypoint pose:
+//   - the waypoint: the wrist at pose.viaAt (chest frame, from the arm joint: out at his side,
+//     about shoulder high, behind the face) with the elbow toward pose.viaPole, by two-bone IK;
+//   - the upper arm (in the chest's frame) turns the shortest way to the waypoint's and on to the
+//     other end's, at one even speed (each leg takes its share of the time by its angle), the
+//     corner rounded off over ROUND of the way; the forearm's bend does the same; the hand slerps.
+// Both ends are the poses' own rotations, so a fade starts and ends exactly on them. With a
+// partial change of hold (k < 1, a third clip cutting in) the waypoint moves toward the middle
+// of the plain turn, which it equals at k = 0. Everything is in the chest's frame and allocates
+// nothing. The animator gives that arm at least VIA_FADE for the way round (animator.js).
+const ROUND = 0.3;
+const viaEnd = () => ({ Q: [0, 0, 0, 1], bend: 0 });
+const VIA = [0, 1].map(() => ({ k: 0, a: viaEnd(), b: viaEnd(), v: viaEnd(), f: 0.5 }));
+const _vU = [0, 0, 0], _vF = [0, 0, 0], _vP = [0, 0, 0], _vX = [0, 0, 0], _vY = [0, 0, 0], _vZ = [0, 0, 0], _vD = [0, 0, 0];
+const _vQ1 = [0, 0, 0, 1], _vQ2 = [0, 0, 0, 1];
+
+/** The upper arm's frame Q (chest frame, as solveArm builds it) for a wrist at d·l with the elbow toward pole; returns the bend. */
+function viaIK(rig, s, d, l, pole, Q) {
+  const l1 = rig.upperArm, l2 = rig.foreArm, dd = clamp(l, Math.abs(l1 - l2) + 0.01 * (l1 + l2), 0.999 * (l1 + l2));
+  vreject(_vP, pole, d);
+  if (vdot(_vP, _vP) < 1e-8) vreject(_vP, vset(_vP, 0, -1, 0), d);
+  vnorm(_vP, _vP);
+  const cosA = clamp((l1 * l1 + dd * dd - l2 * l2) / (2 * l1 * dd), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
+  vset(_vU, d[0] * cosA + _vP[0] * sinA, d[1] * cosA + _vP[1] * sinA, d[2] * cosA + _vP[2] * sinA);
+  vnorm(_vF, vset(_vF, d[0] * dd - _vU[0] * l1, d[1] * dd - _vU[1] * l1, d[2] * dd - _vU[2] * l1));
+  // X along the arm (mirrored for the right), Z the way the forearm folds.
+  vnorm(_vZ, vreject(_vZ, _vF, _vU));
+  vcross(_vY, _vU, _vZ);
+  vset(_vX, s * _vU[0], s * _vU[1], s * _vU[2]);
+  vset(_vY, -s * _vY[0], -s * _vY[1], -s * _vY[2]);
+  qbasis(Q, _vX, _vY, _vZ);
+  return Math.acos(clamp(vdot(_vU, _vF), -1, 1));
+}
+
+/** One end of a hold change: the upper arm's rotation in the chest's frame, and the forearm's bend. */
+function viaMeasure(pose, i, e) {
+  const s = i ? -1 : 1, sho = i ? B.RightShoulder : B.LeftShoulder, q = pose.q, f = q[sho + 2];
+  qmul(e.Q, q[sho], q[sho + 1]);
+  e.bend = 2 * Math.atan2(-s * f[1], f[3]);
+}
+
+/** Before blending (out may be a or b): set up arm i's way round if its hold changes. */
+function viaEnds(rig, a, b, i) {
+  const V = VIA[i], s = i ? -1 : 1;
+  V.k = clamp01(Math.abs(b.via[i] - a.via[i]));
+  if (V.k < 1e-4) return false;
+  viaMeasure(a, i, V.a);
+  viaMeasure(b, i, V.b);
+  const from = b.via[i] >= a.via[i] ? b : a;
+  const l = vlen(from.viaAt[i]);
+  vnorm(_vD, from.viaAt[i]);
+  const bend = viaIK(rig, s, _vD, l, from.viaPole[i], _vQ1);
+  // k < 1: the waypoint slides toward the middle of the plain turn.
+  qslerp(_vQ2, V.a.Q, V.b.Q, 0.5);
+  qslerp(V.v.Q, _vQ2, _vQ1, V.k);
+  V.v.bend = lerp((V.a.bend + V.b.bend) * 0.5, bend, V.k);
+  const t1 = qangle(V.a.Q, V.v.Q) + 0.5 * Math.abs(V.v.bend - V.a.bend), t2 = qangle(V.v.Q, V.b.Q) + 0.5 * Math.abs(V.b.bend - V.v.bend);
+  V.f = t1 + t2 > 1e-6 ? clamp(t1 / (t1 + t2), 0.15, 0.85) : 0.5;
+  return true;
+}
+
+/** Arm i of `out` along its way round at t (after the plain blend has filled it). */
+function viaPath(out, i, t) {
+  const V = VIA[i], s = i ? -1 : 1, sho = i ? B.RightShoulder : B.LeftShoulder, f = V.f;
+  const lo = Math.max(0, f - ROUND * 0.5), hi = Math.min(1, f + ROUND * 0.5);
+  const w = t <= lo ? 0 : t >= hi ? 1 : smooth((t - lo) / (hi - lo));
+  // Each leg carried on a little past the corner, so the two can be blended across it.
+  const u1 = t / f, u2 = (t - f) / (1 - f);
+  let bend;
+  if (w < 1) qslerpX(_vQ1, V.a.Q, V.v.Q, u1);
+  if (w > 0) qslerpX(_vQ2, V.v.Q, V.b.Q, u2);
+  if (w <= 0) bend = lerp(V.a.bend, V.v.bend, u1);
+  else if (w >= 1) {
+    qcopy(_vQ1, _vQ2);
+    bend = lerp(V.v.bend, V.b.bend, u2);
+  } else {
+    qslerp(_vQ1, _vQ1, _vQ2, w);
+    bend = lerp(lerp(V.a.bend, V.v.bend, u1), lerp(V.v.bend, V.b.bend, u2), w);
+  }
+  qmulInv(_vQ1, out.q[sho], _vQ1);
+  qset(_vQ2, 0, -s * Math.sin(bend / 2), 0, Math.cos(bend / 2));
+  qcopy(out.q[sho + 1], _vQ1);
+  qcopy(out.q[sho + 2], _vQ2);
+}
+
+/** Slerp that may run a little past either end (u outside 0..1), along the shorter way. */
+function qslerpX(o, a, b, u) {
+  let bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  let d = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+  if (d < 0) {
+    d = -d; bx = -bx; by = -by; bz = -bz; bw = -bw;
+  }
+  let wa = 1 - u, wb = u;
+  if (d < 0.9995) {
+    const th = Math.acos(d), sn = Math.sin(th);
+    wa = Math.sin((1 - u) * th) / sn;
+    wb = Math.sin(u * th) / sn;
+  }
+  return qnorm(o, qset(o, a[0] * wa + bx * wb, a[1] * wa + by * wb, a[2] * wa + bz * wb, a[3] * wa + bw * wb));
 }
 
 /** Storage for forward kinematics: joint positions and bone rotations in the figure's own space. */
@@ -216,7 +366,12 @@ export function soleLow(rig, fk, side, out = _soleP) {
 
 // ---- The puppet: intentions in, rotations out -------------------------------------------------
 
-const armSpec = () => ({ out: 0, fwd: 0, elbow: 0, in: 0, hang: 1, shrug: 0, slump: 0, hand: [0, 0, 0], at: [0, 0, 0], atW: 0, atHead: 0, atHips: 0 });
+/**
+ * The fold a raised arm keeps in the air (jump, fall), from straight forward of its swing, in
+ * degrees: a little below (`in = fwd + FOLD_AIR` with keepIn).
+ */
+const FOLD_AIR = 20;
+const armSpec = () => ({ out: 0, fwd: 0, elbow: 0, in: 0, keepIn: 0, hang: 1, shrug: 0, slump: 0, hand: [0, 0, 0], at: [0, 0, 0], atW: 0, atHead: 0, atHips: 0, pole: [0, 0, 0], viaW: 0, viaAt: [0, 0, 0], viaPole: [0, 0, 0] });
 const footSpec = () => ({ x: 0, z: 0, yaw: 0, pitch: 0, lift: 0, curl: 1, plant: 1 });
 
 /** How straight a planted leg may get (part of its length): keeps a soft knee, never a snap. */
@@ -274,7 +429,7 @@ function makePuppet(rig, P) {
       a.out = pos.arms.out; a.fwd = pos.arms.fwd; a.elbow = pos.arms.elbow; a.in = pos.arms.in; a.hang = pos.arms.hang;
       a.shrug = pos.shrug; a.slump = pos.slump;
       vcopy(a.hand, pos.hand);
-      a.atW = 0; a.atHead = 0; a.atHips = 0;
+      a.atW = 0; a.atHead = 0; a.atHips = 0; vset(a.pole, 0, 0, 0); a.keepIn = 0; a.viaW = 0;
       f.x = s * pos.stance * rig.hipX; f.z = s * pos.lead * L * 0.5; f.yaw = pos.toeOut; f.pitch = 0; f.lift = 0; f.curl = 1; f.plant = 1;
       st.kneeOut[i] = pos.kneeOut;
     }
@@ -368,7 +523,12 @@ function makePuppet(rig, P) {
   const bellyFwd = P.body.forward * sh;
   const clearTop = -0.15 * rig.upperArm, clearFade = 0.45 * rig.upperArm;
 
-  /** Push a point (chest frame, relative to the chest joint) out of the trunk. */
+  /**
+   * Push a point (chest frame, relative to the chest joint) out of the trunk. Both the push and its
+   * fade with height have continuous curvature (smax2, smootherstep): with the quadratic smax and
+   * a smoothstep an arm brushing the body changed its acceleration in one frame each time it
+   * crossed the edge of the soft zone, a jerk in every walk and run cycle.
+   */
   function clear(p, s) {
     if (p[1] >= clearTop) return;
     const t = clamp(p[1] / Math.min(hipsInChest[1], -1e-3), 0, 1.6);
@@ -382,7 +542,7 @@ function makePuppet(rig, P) {
       dx = s * 1e-3;
       rho = 1e-3;
     }
-    const k = lerp(1, smax(rho, 1, 0.35) / rho, smoothstep(clearTop, clearTop - clearFade, p[1]));
+    const k = lerp(1, smax2(rho, 1, 0.45) / rho, smootherstep(clearTop, clearTop - clearFade, p[1]));
     p[0] = cx + dx * rx * k;
     p[2] = cz + dz * rz * k;
   }
@@ -416,10 +576,29 @@ function makePuppet(rig, P) {
     const d = clamp(vlen(v3), Math.abs(l1 - l2) + 0.05 * (l1 + l2), (l1 + l2) * 0.995);
     vnorm(v3, v3);
     // The elbow sits off the shoulder-to-hand line on the side away from the way the forearm
-    // folds (a hanging arm folding forward has its elbow behind that line).
+    // folds (a hanging arm folding forward has its elbow behind that line), or toward `pole` when
+    // the reach gives one (a direction in the same frame as `at`; its length, up to 1, is how much
+    // it counts, so a pole faded in with its reach turns the elbow over instead of flipping it).
     vreject(v4, vset(v4, -Bend[0], -Bend[1], -Bend[2]), v3);
     if (vdot(v4, v4) < 1e-6) vreject(v4, vset(v4, 0, -1, 0), v3);
     vnorm(v4, v4);
+    const pk = Math.min(1, vlen(a.pole));
+    if (pk > 0) {
+      if (a.atHead > 0) {
+        qrot(v2, headQ, a.pole);
+        qrot(v2, neckQ, v2);
+      } else if (a.atHips > 0) {
+        qrot(v2, Qh, a.pole);
+        qrotInv(v2, Qc, v2);
+      } else qrot(v2, F, a.pole);
+      vreject(v2, v2, v3);
+      if (vdot(v2, v2) > 1e-6) {
+        vnorm(v2, v2);
+        vset(v4, lerp(v4[0], v2[0], pk), lerp(v4[1], v2[1], pk), lerp(v4[2], v2[2], pk));
+        if (vdot(v4, v4) < 1e-6) vset(v4, v2[0], v2[1], v2[2]); // opposite sides half way: the pole's
+        vnorm(v4, v4);
+      }
+    }
     const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
     vset(v4, v3[0] * cosA + v4[0] * sinA, v3[1] * cosA + v4[1] * sinA, v3[2] * cosA + v4[2] * sinA); // upper arm
     // Forearm: from the elbow to the target.
@@ -444,8 +623,18 @@ function makePuppet(rig, P) {
     const o = a.out * DEG, f = a.fwd * DEG, el = a.elbow * DEG, inn = a.in * DEG;
     vset(U, Math.sin(o), -Math.cos(o) * Math.cos(f), Math.cos(o) * Math.sin(f));
     vset(v0, 0, Math.sin(f), Math.cos(f));
-    vnorm(v1, vreject(v1, vset(v1, -1, 0, 0), U));
-    vnorm(Bend, vset(Bend, v0[0] * Math.cos(inn) + v1[0] * Math.sin(inn), v0[1] * Math.cos(inn) + v1[1] * Math.sin(inn), v0[2] * Math.cos(inn) + v1[2] * Math.sin(inn)));
+    // "In" (toward the body, at right angles to the arm and to v0) turns over as the arm passes
+    // shoulder height: inward-down below, inward-up above, undefined at the horizontal. Its part
+    // fades out across that band (|cos out| < 0.5) and the fold leans on v0 there instead, so a
+    // bent arm swinging up through the horizontal turns its fold smoothly instead of flipping it
+    // (and the upper arm's twist with it) in one frame. Outside the band nothing changes.
+    // keepIn (0..1) switches the band off: "in" then keeps its one continuous direction (toward
+    // the body below the shoulder, away from it above), so an arm swung up through the
+    // horizontal with a fixed `in` keeps its fold where it is relative to the arm, no twist.
+    const co = Math.cos(o), sg = clamp(co / 0.5, -1, 1), kin = lerp(sg * (1.5 - 0.5 * sg * sg), 1, a.keepIn);
+    vset(v1, -co, -Math.sin(o) * Math.cos(f), Math.sin(o) * Math.sin(f)); // = ±(the old reject of −X), continuous
+    const ci = Math.cos(inn), si = Math.sin(inn) * kin, cf = ci + (ci < 0 ? -1 : 1) * (1 - Math.abs(kin));
+    vnorm(Bend, vset(Bend, v0[0] * cf + v1[0] * si, v0[1] * cf + v1[1] * si, v0[2] * cf + v1[2] * si));
     vset(Fd, U[0] * Math.cos(el) + Bend[0] * Math.sin(el), U[1] * Math.cos(el) + Bend[1] * Math.sin(el), U[2] * Math.cos(el) + Bend[2] * Math.sin(el));
     U[0] *= s; Fd[0] *= s; Bend[0] *= s;
     // The frame they are authored in: the chest (hang 0) … upright but turned with the chest (1).
@@ -535,6 +724,12 @@ function makePuppet(rig, P) {
     qcopy(headQ, q[B.Head]);
     solveArm(0, q);
     solveArm(1, q);
+    for (let i = 0; i < 2; i++) {
+      const a = st.arm[i];
+      pose.via[i] = a.viaW;
+      vcopy(pose.viaAt[i], a.viaAt);
+      vcopy(pose.viaPole[i], a.viaPole);
+    }
     pose.jaw = clamp01(st.jaw);
     for (let k = 0; k < ACT.length; k++) pose.act[k] = k === A.look || k === A.draw ? st.act[k] : clamp01(st.act[k]);
     pose.grow = grow;
@@ -562,8 +757,15 @@ function compileGait(rig, P, w) {
   // hips: true in the hips' frame from the hips joint.
   const h = w.hold;
   const hold = h ? {
-    arm: h.arm | 0, head: h.head ? 1 : 0, hips: !h.head && h.hips ? 1 : 0, out: h.out ?? 30, fwd: h.fwd ?? 40, elbow: h.elbow ?? 90, in: h.in ?? 40, hang: h.hang ?? 0.6, hand: h.hand || [0, 0, 0], bob: h.bob || 0,
+    arm: h.arm | 0, head: h.head ? 1 : 0, hips: !h.head && h.hips ? 1 : 0, out: h.out ?? 30, fwd: h.fwd ?? 40, elbow: h.elbow ?? 90, in: h.in ?? 40, hang: h.hang ?? 0.6, hand: h.hand || [0, 0, 0], bob: h.bob || 0, pole: h.pole || null,
     at: h.head ? h.at.map((v) => v * rig.crown) : [h.at[0] * rig.shoulderHalf, h.at[1] * rig.torso, h.at[2] * rig.shoulderHalf],
+    // The waypoint a hand taking hold or letting go goes round by (blendPose): `at` from the arm
+    // joint in the chest's frame, in reaches (upper arm + forearm), and `pole`, the way the elbow
+    // points there; for a left arm (x mirrored for the right).
+    via: h.via ? {
+      at: [(h.arm ? -1 : 1) * h.via.at[0] * (rig.upperArm + rig.foreArm), h.via.at[1] * (rig.upperArm + rig.foreArm), h.via.at[2] * (rig.upperArm + rig.foreArm)],
+      pole: [(h.arm ? -1 : 1) * h.via.pole[0], h.via.pole[1], h.via.pole[2]],
+    } : null,
   } : null;
   // Acting channels the gait holds (e.g. { hitch: 1 }), as [index, value] pairs.
   const act = Object.entries(w.act || {}).filter(([k]) => k in A).map(([k, v]) => [A[k], v]);
@@ -668,7 +870,11 @@ function gaitState(rig, P, G, p, st) {
     const c2 = -s * Math.cos(th - TAU * (g.lag + g.drag));
     const c3 = -s * Math.sin(th - TAU * (g.lag + 2 * g.drag));
     const amp = g.swing * (1 + s * w.asym * 0.6);
-    const sw = c > 0 ? c * amp : c * amp * g.back;
+    // Forward amp, back amp × g.back, with no corner where the swing passes the middle: a kink
+    // there (c > 0 ? c : c × back) changed the arm's speed by ×back in one frame, twice a cycle.
+    // The c² term carries the difference; it keeps the swing one-way for back in [1/3, 3].
+    const bk = clamp(g.back, 1 / 3, 3), held = G.hold && G.hold.arm === i;
+    const sw = held ? 0 : amp * (0.5 * (1 + bk) * c + 0.5 * (1 - bk) * c * c);
     a.out = base.out + (g.pose ? 0 : g.out) + g.outSwing * c * c;
     a.fwd = base.fwd + sw;
     a.elbow = Math.max(2, base.elbow + (g.pose ? 0 : g.elbow) + g.flex * (0.5 + 0.5 * c2));
@@ -695,6 +901,12 @@ function holdAndAct(G, st, bob) {
     a.atHead = h.head;
     a.atHips = h.hips;
     vset(a.at, h.at[0], h.at[1] + h.bob * bob, h.at[2]);
+    if (h.pole) vset(a.pole, h.pole[0], h.pole[1], h.pole[2]);
+    if (h.via) {
+      a.viaW = 1;
+      vcopy(a.viaAt, h.via.at);
+      vcopy(a.viaPole, h.via.pole);
+    }
   }
   for (let k = 0; k < G.act.length; k++) st.act[G.act[k][0]] = G.act[k][1];
 }
@@ -755,7 +967,11 @@ const dwell = (x, e) => {
  * `speed` is the ground speed (m/s) at which a gait's planted foot stands still; `air` marks
  * the airborne loop (fall); `start` is where a gait begins when set off from a standstill;
  * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled;
- * signature: peak, the height of the flourish, when an audience would react). The signature
+ * signature: peak, the height of the flourish, when an audience would react); `snaps` (jump,
+ * hurt) are the windows ([from, to], clip seconds) where the clip snaps the body on purpose: the
+ * jump's push off the ground, the hurt's jolt and first flop (the arms tests do not count turns
+ * there); `viaArm` (gaits) is the arm whose hand holds on by way of a waypoint (the run's hat
+ * hand), else -1. The signature
  * also has `move` (which signature) and `reach` (0..1: how much a framing camera should widen
  * for it, as for a jump; ui/gallery.js); jump and land have `dip`, how far the head (its chin
  * and snout when `head` is given, else its joint) sinks below standing in the crouch or the
@@ -807,6 +1023,9 @@ export function makeClips(rig, P, head = null) {
       gaitState(rig, P, G, frac(t / G.period), st);
     }, {
       speed: G.speed, gait: true, marks: { stepL: 0, stepR: G.period / 2 }, stride: G.stride,
+      // The arm a held hand with a waypoint belongs to (-1: none); the animator gives that
+      // arm's fades more time (animator.js, VIA_FADE).
+      viaArm: G.hold && G.hold.via ? G.hold.arm : -1,
       // Setting off from a standstill: the left foot under the body, the right one swinging
       // through, which is the stride pose nearest to standing (the least sliding in a fade).
       start: G.period * G.duty * 0.5,
@@ -817,13 +1036,47 @@ export function makeClips(rig, P, head = null) {
   const I = P.idle;
   const halfStance = pos.stance * rig.hipX;
   const sh = rig.shoulderHalf, chestFront = (P.body.depth + Math.max(0, P.body.forward)) * sh + rig.armRadius + 0.05 * rig.upperArm;
-  /** Reach one arm (0 left, 1 right) toward a point (metres) in the chest's frame (hang 0) or the head's (head 1), by w. */
-  const reachTo = (i, w, x, y, z, head = 0, hang = 0) => {
+  /**
+   * Reach one arm (0 left, 1 right) toward a point (metres) in the chest's frame (hang 0) or the
+   * head's (head 1), by w; `pole` (optional, same frame) is the way the elbow points.
+   */
+  const rA = [0, 0, 0], rB = [0, 0, 0];
+  const reachTo = (i, w, x, y, z, head = 0, hang = 0, pole = null) => {
     const a = st.arm[i];
+    a.hang = lerp(a.hang, hang, w);
+    if (pole) vset(a.pole, lerp(a.pole[0], pole[0], w), lerp(a.pole[1], pole[1], w), lerp(a.pole[2], pole[2], w));
+    if (a.atW > 0 && a.atHead === head && !a.atHips) {
+      // A reach set earlier this frame in the same frame hands over to this one: its point moves
+      // toward this one by w and the two pulls add up (one fading as the other grows keeps the
+      // hand on its point all the way). Overwriting it made the hand jump when one pulse began
+      // while the other was still at full strength, and a pull that dipped half way let the
+      // authored angles bend the arm back on itself.
+      if (head) vset(a.at, lerp(a.at[0], x, w), lerp(a.at[1], y, w), lerp(a.at[2], z, w));
+      else {
+        // In the chest's frame the point swings round the shoulder (its direction turns, its
+        // distance changes evenly) instead of cutting straight across: from behind the hips to
+        // over the shoulder a straight line passes through the shoulder, where the direction to
+        // the hand turns half a turn in a frame or two and the arm with it.
+        const sho = i ? B.RightShoulder : B.LeftShoulder, o1 = rig.off[sho], o2 = rig.off[sho + 1];
+        const px = o1[0] + o2[0], py = o1[1] + o2[1], pz = o1[2] + o2[2];
+        vset(rA, a.at[0] - px, a.at[1] - py, a.at[2] - pz);
+        vset(rB, x - px, y - py, z - pz);
+        const la = vlen(rA), lb = vlen(rB), len = lerp(la, lb, w);
+        if (la < 1e-6 || lb < 1e-6) vset(a.at, lerp(a.at[0], x, w), lerp(a.at[1], y, w), lerp(a.at[2], z, w));
+        else {
+          const c = clamp(vdot(rA, rB) / (la * lb), -1, 1), th = Math.acos(c), sn = Math.sin(th);
+          const ka = sn < 1e-4 ? 1 - w : Math.sin((1 - w) * th) / sn, kb = sn < 1e-4 ? w : Math.sin(w * th) / sn;
+          vset(rA, (rA[0] / la) * ka + (rB[0] / lb) * kb, (rA[1] / la) * ka + (rB[1] / lb) * kb, (rA[2] / la) * ka + (rB[2] / lb) * kb);
+          vnorm(rA, rA);
+          vset(a.at, px + rA[0] * len, py + rA[1] * len, pz + rA[2] * len);
+        }
+      }
+      a.atW = Math.min(1, a.atW + w);
+      return;
+    }
     a.atW = w;
     a.atHead = head;
     a.atHips = 0;
-    a.hang = lerp(a.hang, hang, w);
     vset(a.at, x, y, z);
   };
   /** The same toward a point in the hips' frame (from the hips joint): it stays with the pelvis. */
@@ -1016,9 +1269,13 @@ export function makeClips(rig, P, head = null) {
     st.chest[0] = lerp(st.chest[0], -5, 0.85 * e);
     st.neck[0] = lerp(st.neck[0] - J.bend * 0.35 * k, -3, 0.85 * head);
     st.head[0] = lerp(st.head[0] - J.bend * 0.35 * k, -10, 0.85 * head);
-    // The forearms fold straight forward (in 0) by the time the arms pass level, where any
-    // sideways fold would flip over (see solveArm); the fold is small up there anyway.
+    // Raised past level, the forearms fold a little below straight forward of the arm's swing
+    // (in = fwd + 20 with keepIn, the same fold the fall's arms keep), so passing level turns no
+    // fold over (see solveArm) and the fade into the fall does not roll the upper arms half a
+    // turn. The swing forward (fwd, fu) is done before the arms pass level, where a change of
+    // fwd would turn the arm about itself; the palms' turn up eases back over the hold.
     const level = smooth(armsUp / 0.6);
+    const fu = smooth(seg(t, jWind * 0.85, jWind + jPush * 1.3)), palms = 1 - smooth(seg(t, jWind + jPush, jWind + jPush + jHold));
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1, a = st.arm[i], f = st.foot[i];
       f.pitch = 62 * e;
@@ -1026,18 +1283,19 @@ export function makeClips(rig, P, head = null) {
       f.lift = 0.02 * L * air;
       st.kneeOut[i] += 6 * k;
       // Raised past level, a positive `fwd` tips the arm back: the V opens behind the head.
-      a.fwd += -(48 + 8 * s) * armsBack * (1 - armsUp) + (50 + 4 * s - pos.arms.fwd) * armsUp;
+      a.fwd += -(i ? 40 : J.backL) * armsBack * (1 - fu) + (50 + 4 * s - pos.arms.fwd) * fu;
       a.out += 12 * armsBack * (1 - armsUp) + (J.arms + 4 * s - pos.arms.out) * armsUp;
       a.elbow = lerp(a.elbow + 28 * armsBack, 18 - 8 * air, armsUp);
-      a.in = lerp(a.in, 0, level);
+      a.keepIn = level;
+      a.in = lerp(a.in, a.fwd + FOLD_AIR, level);
       a.shrug += 12 * armsUp;
       a.hang = lerp(a.hang, 0.35, armsUp);
       a.hand[2] -= 22 * armsUp * (1 - air);
-      a.hand[0] += 40 * armsUp; // palms turned up and out
+      a.hand[0] += 40 * armsUp * palms; // palms turned up and out, then back for the fall
     }
     st.act[A.squat] = k;
     st.act[A.air] = Math.max(air, 0.6 * e);
-  }, { marks: { takeoff: jWind + jPush } });
+  }, { marks: { takeoff: jWind + jPush }, snaps: [[jWind, jWind + jPush + 1 / 60]] });
 
   // -- Fall: dropping through the air. The arms windmill out at shoulder height (one reaching
   //    ahead, one behind, so it reads from the side and the head stays clear above them), the
@@ -1068,9 +1326,6 @@ export function makeClips(rig, P, head = null) {
       f.plant = 0;
       a.hang = 0.4;
       a.shrug += 8 + 3 * k;
-      // The forearms hang down from the elbows: the front arm folds with in 180 and the back
-      // arm with in 0 (both straight down its swing plane; a sideways fold could flip over).
-      a.in = i ? 180 : 0;
       if (i === 0) {
         // Left leg: knee up in front, the shin hanging under it.
         f.z = (0.17 + 0.04 * k) * L;
@@ -1092,6 +1347,11 @@ export function makeClips(rig, P, head = null) {
         a.elbow = 26 + 12 * Math.sin(th + 2);
         a.hand[2] = 22 + 16 * Math.sin(th + 1.2);
       }
+      // The forearms fold a little below straight forward of the swing (in = fwd + 20, kept
+      // through the band where the fold would otherwise fade, keepIn): the jump's arms end on
+      // the same fold, so the fade between the two turns no upper arm over.
+      a.keepIn = 1;
+      a.in = a.fwd + FOLD_AIR;
     }
     st.jaw = 0.3;
     st.act[A.air] = 1;
@@ -1207,7 +1467,7 @@ export function makeClips(rig, P, head = null) {
       }
       st.act[A.hush] = c;
     }
-  });
+  }, { snaps: [[0, 0.15]] });
 
   // -- Cheer: three ways, by the profile's cheer.style --
   //    v:     a dip, then up on the toes with both arms thrown high in a V and pumped
@@ -1240,7 +1500,10 @@ export function makeClips(rig, P, head = null) {
       // front of the head, not behind it.
       a.fwd += -22 * raise - 28 * dip * (1 - raise);
       a.elbow = lerp(a.elbow + 24 * dip, 22 - 16 * p_, raise);
-      a.in = lerp(a.in, -60, raise);
+      // The fold is kept through the band (keepIn) and turns the way that does not flip as the
+      // arms pass level: up top it is the same V as before.
+      a.keepIn = 1;
+      a.in = lerp(a.in, 60, raise);
       a.shrug += 15 * raise;
       a.hang = lerp(a.hang, 0.6, raise); // up toward the sky, whatever the chest is doing
       a.hand[2] += -10 * raise + 22 * upLater * p_;
@@ -1475,6 +1738,9 @@ export function makeClips(rig, P, head = null) {
    * (burst). Then the heel of his left hand pushes the jaw shut, the pips relight (dark falls)
    * and the pole goes back over his shoulder.
    */
+  // The right elbow out and back while the hand is behind the hips (the angles' own elbow side
+  // turns over as the hand passes behind the body).
+  const BEHIND_BACK = [-1, 0, -0.2];
   signatures.strike = {
     time: 5.0,
     peak: 0.52,
@@ -1499,7 +1765,7 @@ export function makeClips(rig, P, head = null) {
       reachTo(1, reach, -0.45 * sh, 1.25 * rig.torso, -1.15 * sh);
       a.out = lerp(a.out, 140, reach); a.fwd = lerp(a.fwd, -10, reach); a.elbow = lerp(a.elbow, 135, reach); a.in = lerp(a.in, 20, reach);
       if (lower > 0) {
-        reachTo(1, lower, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh);
+        reachTo(1, lower, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh, 0, 0, BEHIND_BACK);
         a.out = lerp(a.out, 30, lower); a.fwd = lerp(a.fwd, -55, lower); a.elbow = lerp(a.elbow, 40, lower); a.in = lerp(a.in, 0, lower);
       }
       st.head[1] -= 14 * reach; st.spine[1] -= 8 * reach; st.head[2] -= 6 * reach;
@@ -1530,7 +1796,7 @@ export function makeClips(rig, P, head = null) {
       }
       // Fetching the pole from behind and stowing it over the shoulder.
       if (fetch > 0) {
-        reachTo(1, fetch, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh);
+        reachTo(1, fetch, -0.55 * sh, -0.45 * rig.torso, -1.2 * sh, 0, 0, BEHIND_BACK);
         a.out = lerp(a.out, 30, fetch); a.fwd = lerp(a.fwd, -55, fetch); a.elbow = lerp(a.elbow, 40, fetch); a.in = lerp(a.in, 0, fetch);
       }
       if (stow > 0) {

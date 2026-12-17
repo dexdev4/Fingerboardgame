@@ -36,6 +36,20 @@ const SPRING_STEP = 1 / 90, SPRING_MAX_DT = 0.1, SPRING_MAX_SPEED = 25;
 /** On twos: how long each pose is held (s), and the boil (degrees, at most) on every new pose. */
 export const TWOS_STEP = 1 / 12;
 const BOIL = 0.3;
+/**
+ * The arms' fades: never shorter than ARM_FADE (s), and between two loops on the ground (walk,
+ * run, sneak, idle) ARM_LAG times the body's. A jump (0.08) or a landing (0.05) may snap the legs
+ * and the body into place, but arms that cover a metre in three frames read as a glitch, not a
+ * move; and a hand going from a swing to the hat (or back) that arrives a little after the body
+ * (overlap) reads as a loose limb rather than a switch being thrown. (Not into the air: the jump
+ * and the fall keep the arms' fold, so their fades are short and stay so.)
+ * Taking hold of the hat or letting go of it (the clips' `viaArm` differ), the hand goes round by
+ * his side (clips.js, blendPose) over at least VIA_FADE, and a cut while it is on its way keeps
+ * that length. Out of the air (fall → land) the arms take at least AIR_ARM_FADE, so the landing's
+ * squash does not fling them down in three frames.
+ */
+export const ARM_FADE = 0.2, ARM_LAG = 1.5, VIA_FADE = 0.7, AIR_ARM_FADE = 0.35;
+const SWAP = 0.05;
 const FALLBACK_SPRING = { stiffness: 16, damping: 0.45, drag: 0.08, gravity: 0.05, limit: 45 };
 
 /** The spring rule for an extra bone: the profile's first matching pattern, else its default. */
@@ -327,7 +341,7 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
   }
 
   const fk = makeFK();
-  const poseOut = makePose(), poseA = makePose(), poseB = makePose(), poseHeld = makePose();
+  const poseOut = makePose(), poseA = makePose(), poseB = makePose(), poseC = makePose(), poseHeld = makePose();
   const rootPos = [0, 0, 0], rootRot = [0, 0, 0, 1], wPos = [0, 0, 0], wRot = [0, 0, 0, 1], jawRot = [0, 0, 0, 1];
   // The acting layer, from the figure's info (null when it has nothing to drive), and what it is
   // told each step: the pose, the joints, the root, and how much of a gait, a run or a glide is playing.
@@ -340,7 +354,16 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
   // What is playing, and what it is fading in from (a live clip, or a held pose when a fade was cut short).
   const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false };
   const from = { clip: null, time: 0, speed: 1, once: false, held: false };
-  let fadeT = 0, fadeDur = 0, lastLoop = "idle", posed = false;
+  // A fade cut short by another one carries on underneath it: `under` is the clip that fade was
+  // leaving, still keeping time, and `from` is the clip it was going to.
+  const under = { on: false, clip: null, time: 0, speed: 1, once: false, t: 0, dur: 0, arm: 0, via: 0 };
+  // fadeArm: the arms' fade (at least ARM_FADE); fadeVia: the fade of arm viaSide (the one whose
+  // hand takes hold by way of a waypoint): at least VIA_FADE while its hold changes, else
+  // fadeArm; the fade runs until all are done.
+  let viaSide = -1;
+  for (const n of set.names) if ((set.get(n).viaArm ?? -1) >= 0) viaSide = set.get(n).viaArm;
+  let fadeT = 0, fadeDur = 0, fadeArm = 0, fadeVia = 0, lastLoop = "idle", posed = false;
+  let wFrom = 1, wFromArm = 1, wFromVia = 1; // how far the fade underneath has got (for the gait weights)
   // On twos: time since the pose was last written, time the springs have not been run for, the boil's random state.
   let held = 0, springDt = 0, boilSeed = 0x2f6b;
   const boilQ = [0, 0, 0, 1];
@@ -369,18 +392,41 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       return api;
     }
     if (cur.clip && fade > 0 && posed) {
-      if (fadeT < fadeDur) {
-        // Cut into a fade: carry on from the blend as it stands.
-        copyPose(poseHeld, poseOut);
-        from.held = true;
+      // A hand changing its hold, or still on its way round from the last change (on the ground:
+      // run, walk, stop; into the air it takes the short fade as the other arm does).
+      const ground = clip.loop && !clip.air && cur.clip.loop && !cur.clip.air;
+      const via = (clip.viaArm ?? -1) !== (cur.clip.viaArm ?? -1) || (ground && fadeVia > fadeArm && fadeT < fadeVia);
+      if (fadeT < Math.max(fadeDur, fadeVia) && !from.held && !under.on) {
+        // Cut into a fade: that fade carries on underneath the new one, both of its clips still
+        // moving, so nothing stops dead (freezing it made a swinging arm halt for a frame, then
+        // set off the other way: a corner in its path).
+        under.on = true;
+        under.clip = from.clip; under.time = from.time; under.speed = from.speed; under.once = from.once;
+        under.t = fadeT; under.dur = fadeDur; under.arm = fadeArm; under.via = fadeVia;
+        from.clip = cur.clip; from.time = cur.time; from.speed = cur.speed; from.once = cur.once || !cur.clip.loop;
+      } else if (fadeT < Math.max(fadeDur, fadeVia)) {
+        // A third cut before the second fade is done. If the clip being faded to has hardly shown
+        // yet (under SWAP of the pose: a stop, then a jump or a hit at once), it is swapped for the
+        // new one and the fades under it carry on; the pose moves by that sliver, where freezing
+        // would stop every swinging limb dead. Otherwise carry on from the blend as it stands.
+        const shown = Math.max(fadeT < fadeDur ? smooth(fadeT / fadeDur) : 1, fadeT < fadeArm ? smooth(fadeT / fadeArm) : 1);
+        if (shown >= SWAP) {
+          copyPose(poseHeld, poseOut);
+          from.held = true;
+          under.on = false;
+        }
       } else {
         from.held = false;
+        under.on = false;
         from.clip = cur.clip; from.time = cur.time; from.speed = cur.speed; from.once = cur.once || !cur.clip.loop;
       }
       fadeT = 0;
       fadeDur = fade;
+      fadeArm = Math.max(fade * (ground ? ARM_LAG : 1), ARM_FADE, cur.clip.air ? AIR_ARM_FADE : 0);
+      fadeVia = via ? Math.max(fadeArm, VIA_FADE) : fadeArm;
     } else {
-      fadeT = fadeDur = 0;
+      fadeT = fadeDur = fadeArm = fadeVia = 0;
+      under.on = false;
     }
     // Gait to gait: keep the same foot forward. From a standstill: the stride pose nearest it.
     const time = restart || !clip.gait ? 0 : cur.clip?.gait ? (cur.time / cur.clip.duration) * clip.duration : clip.start;
@@ -480,8 +526,19 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
   function gaitWeights(w) {
     ctx.gait = ctx.run = ctx.glide = 0;
     addGait(cur.clip, w);
-    if (w < 1 && !from.held) addGait(from.clip, 1 - w);
+    if (w < 1 && !from.held) {
+      addGait(from.clip, (1 - w) * wFrom);
+      if (under.on) addGait(under.clip, (1 - w) * (1 - wFrom));
+    }
     ctx.phase = cur.clip?.gait ? cur.time / cur.clip.duration : 0;
+  }
+
+  /** Advance a clip a fade is leaving (one-shots hold their ends, loops wrap). */
+  function keepTime(layer, dt) {
+    layer.time += dt * layer.speed;
+    const d = layer.clip.duration;
+    if (layer.once) layer.time = clamp(layer.time, 0, d);
+    else if (layer.time >= d) layer.time -= Math.floor(layer.time / d) * d;
   }
 
   function update(dt) {
@@ -508,17 +565,23 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       marksPassed(cur.clip, before, cur.time);
     }
     // The fade (and the clip it fades from) keep time whether or not a pose is drawn now.
-    let w = 1;
-    if (fadeT < fadeDur) {
+    let w = 1, wa = 1, wv = 1;
+    if (fadeT < Math.max(fadeDur, fadeVia)) {
       fadeT += dt;
-      w = smooth(fadeT / fadeDur);
-      if (!from.held) {
-        from.time += dt * from.speed;
-        const fd = from.clip.duration;
-        if (from.once) from.time = clamp(from.time, 0, fd);
-        else if (from.time >= fd) from.time -= Math.floor(from.time / fd) * fd;
+      w = fadeT < fadeDur ? smooth(fadeT / fadeDur) : 1;
+      wa = fadeT < fadeArm ? smooth(fadeT / fadeArm) : 1;
+      wv = fadeT < fadeVia ? smooth(fadeT / fadeVia) : 1;
+      if (!from.held) keepTime(from, dt);
+      if (under.on) {
+        under.t += dt;
+        keepTime(under, dt);
+        wFrom = under.t < under.dur ? smooth(under.t / under.dur) : 1;
+        wFromArm = under.t < under.arm ? smooth(under.t / under.arm) : 1;
+        wFromVia = under.t < under.via ? smooth(under.t / under.via) : 1;
+        if (wFrom >= 1 && wFromVia >= 1) under.on = false;
       }
-    }
+    } else under.on = false;
+    if (!under.on) wFrom = wFromArm = wFromVia = 1;
     springDt += dt;
     if (api.twos && posed) {
       held += dt;
@@ -526,11 +589,15 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       held = held - TWOS_STEP < TWOS_STEP ? held - TWOS_STEP : 0;
     }
     sampleLayer(cur, poseA);
-    if (w < 1) {
-      if (from.held) blendPose(poseOut, poseHeld, poseA, w);
+    if (w < 1 || wv < 1) {
+      if (from.held) blendPose(poseOut, poseHeld, poseA, w, wa, rig, wv, viaSide);
       else {
         sampleLayer(from, poseB);
-        blendPose(poseOut, poseB, poseA, w);
+        if (under.on) {
+          sampleLayer(under, poseC);
+          blendPose(poseB, poseC, poseB, wFrom, wFromArm, rig, wFromVia, viaSide);
+        }
+        blendPose(poseOut, poseB, poseA, w, wa, rig, wv, viaSide);
       }
     } else copyPose(poseOut, poseA);
     if (api.twos) boil(poseOut);
