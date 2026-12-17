@@ -1,0 +1,1542 @@
+/* The Unlit Fallows: all UI styling. A game, not a web page: night panels over the stage, bone-white
+   type in the system serif, thin sketched frames and hand-cut shapes (set from JS: ui/dom.js),
+   pumpkin orange for the main action, a sickly green pinch. (The vignette and the stop-motion
+   grain are drawn in WebGL: render/film.js.) Nothing scrolls, nothing is selectable, every
+   control is at least 48 px (the character dots 44 px). Only the screen being shown takes taps:
+   main.js makes the others inert, and pointer-events follow body[data-screen] as well. */
+
+:root {
+  /* Night and bone */
+  --night: rgba(13, 10, 24, 0.78);
+  --night-deep: rgba(8, 6, 15, 0.9);
+  --night-soft: rgba(18, 14, 32, 0.42);
+  --night-solid: #0d0a18;
+  --ink: #0b0812;
+  --bone: #ece3cc;
+  --bone-dim: #b8af9a;
+  --bone-faint: rgba(236, 227, 204, 0.5);
+  --line: rgba(236, 227, 204, 0.58);
+  --line-soft: rgba(236, 227, 204, 0.28);
+  /* The warm things and the green one */
+  --pumpkin: #e0711d;
+  --pumpkin-hot: #ffae55;
+  --pumpkin-deep: #9c3f0c;
+  --pumpkin-line: rgba(255, 190, 112, 0.85);
+  --ember: #ff7a1e;
+  --flame-hot: #fff2c0;
+  --flame: #ffc24e;
+  --sick: #b9ea6c;
+  /* The logo's card */
+  --logo-top: #f7f0dd;
+  --logo-mid: #e4d8ba;
+  --logo-low: #b5a582;
+  --logo-shadow: #07050c;
+  --logo-seam: #2a1d18;
+  --logo-glow: rgba(255, 128, 40, 0.3);
+  --crow: #07060b;
+  /* Type: the system's serif only (no font files) */
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", "Droid Serif", Georgia, serif;
+  /* Safe areas (notches, rounded corners, gesture bars) plus a margin. Android WebView has
+     often reported 0 for env(safe-area-inset-*), so the shell may also pass the display
+     cut-out in as --cut-t/r/b/l (px). */
+  --edge-t: max(12px, env(safe-area-inset-top, 0px), var(--cut-t, 0px));
+  --edge-r: max(14px, env(safe-area-inset-right, 0px), var(--cut-r, 0px));
+  --edge-b: max(12px, env(safe-area-inset-bottom, 0px), var(--cut-b, 0px));
+  --edge-l: max(14px, env(safe-area-inset-left, 0px), var(--cut-l, 0px));
+  /* Thumb controls keep clear of the gesture bar along the bottom edge */
+  --edge-thumb: max(22px, env(safe-area-inset-bottom, 0px), var(--cut-b, 0px));
+  /* The gallery card */
+  --panel-w: clamp(268px, 37vw, 410px);
+  --rim: var(--pumpkin-hot);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--night-solid);
+  color: var(--bone);
+  font-family: var(--serif);
+}
+
+body {
+  position: fixed;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+  overscroll-behavior: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+/* ---------- screens ---------- */
+
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+}
+
+body[data-screen="title"] .screen.title button,
+body[data-screen="cast"] .screen.cast button,
+body[data-screen="cast"] .screen.cast input,
+body[data-screen="cast"] .screen.cast .panel,
+body[data-screen="stroll"] .screen.stroll button,
+body[data-screen="play"] .screen.play button {
+  pointer-events: auto;
+}
+
+body[data-screen="title"] .screen.title,
+body[data-screen="cast"] .screen.cast,
+body[data-screen="stroll"] .screen.stroll,
+body[data-screen="play"] .screen.play {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.55s ease 0.12s, visibility 0s;
+}
+
+/* ---------- the hand-made look ---------- */
+
+.sketched {
+  position: relative;
+}
+
+.sketch {
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+
+.cut {
+  position: relative;
+  isolation: isolate;
+}
+
+.cut::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--night);
+  clip-path: var(--cut);
+  transition: background 0.15s ease;
+}
+
+/* ---------- buttons ---------- */
+
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  outline: none;
+  transition: transform 0.12s ease, color 0.15s ease;
+}
+
+.btn:active,
+.btn.held {
+  transform: translateY(1px) scale(0.965);
+}
+
+.btn:focus-visible .sketch {
+  stroke: var(--pumpkin-hot);
+  stroke-width: 2;
+}
+
+.btn.primary {
+  color: var(--ink);
+  text-shadow: 0 1px 0 rgba(255, 226, 180, 0.35);
+}
+
+.btn.primary.cut::before {
+  background: linear-gradient(172deg, var(--pumpkin-hot) 0%, var(--pumpkin) 48%, var(--pumpkin-deep) 100%);
+}
+
+.btn.primary .sketch {
+  stroke: var(--pumpkin-line);
+}
+
+.btn.big {
+  min-height: 58px;
+  min-width: 196px;
+  padding: 0 28px;
+  font-size: 19px;
+  letter-spacing: 0.06em;
+}
+
+.btn.icon {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+}
+
+.icon {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.btn.chip {
+  min-height: 48px;
+  padding: 0 16px 0 10px;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.btn.chip .icon {
+  width: 26px;
+  height: 26px;
+  stroke-width: 3;
+}
+
+.btn.toggle[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.btn.toggle[aria-pressed="true"].cut::before {
+  background: linear-gradient(172deg, var(--pumpkin-hot), var(--pumpkin));
+}
+
+.topbar {
+  position: absolute;
+  top: var(--edge-t);
+  left: var(--edge-l);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* ---------- title ---------- */
+
+.title .head {
+  position: absolute;
+  top: calc(var(--edge-t) + 2.5vh);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(54vw, 700px, 120vh);
+  text-align: center;
+}
+
+/*
+ * On wide, short screens (about 2:1, such as a 1280×600 window) a full-width logo pushed the
+ * tagline down over the line-up: it hid Stook's hat and the head of his staff. This cap keeps the
+ * tagline above them. The staff tip sits about 48–50% of the way down the screen as the camera
+ * drifts, and the tagline now ends at about 46%. Phones keep their own 32vh cap (below).
+ */
+.title .logo {
+  max-height: 34vh;
+}
+
+.logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 0 16px var(--logo-glow));
+}
+
+.logo-shadow path {
+  fill: var(--logo-shadow);
+  opacity: 0.85;
+}
+
+.logo-letters path {
+  stroke: var(--logo-shadow);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.logo .tear {
+  fill: none;
+  stroke: var(--logo-seam);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: 0.75;
+}
+
+.logo .stitch {
+  fill: none;
+  stroke: var(--logo-seam);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.logo .crow {
+  fill: var(--crow);
+}
+
+.logo .crow-eye {
+  fill: var(--sick);
+}
+
+.tagline {
+  margin: 0.4em 0 0;
+  font-style: italic;
+  font-size: clamp(13px, 1.2vw + 6px, 20px);
+  letter-spacing: 0.14em;
+  color: var(--bone);
+  text-shadow: 0 1px 2px var(--ink);
+}
+
+/* A strip of dark paper under the line, so it reads even across the moon. */
+.tagline span {
+  display: inline-block;
+  padding: 0.3em 1.3em 0.36em;
+}
+
+.tagline span::before {
+  background: var(--night-deep);
+}
+
+.title .actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--edge-b) + 3.5vh);
+  display: flex;
+  justify-content: center;
+  gap: clamp(14px, 3vw, 34px);
+}
+
+.version {
+  position: absolute;
+  right: var(--edge-r);
+  bottom: calc(var(--edge-b) - 4px);
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--bone-faint);
+}
+
+/* ---------- cast gallery ---------- */
+
+.cast .panel {
+  position: absolute;
+  top: 50%;
+  right: var(--edge-r);
+  width: var(--panel-w);
+  max-height: calc(100% - var(--edge-t) - var(--edge-b));
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 20px 18px;
+  touch-action: pan-y;
+}
+
+.cast .panel.cut::before {
+  background: linear-gradient(180deg, var(--night) 0%, var(--night-deep) 100%);
+}
+
+/* The stage-edge band (.stagebar::before) continued under the card's bottom edge to the bottom
+   and the right edge of the screen: exactly to it (run on past that edge, it blanked the stage
+   behind and above the card in Chromium). */
+.cast .panel::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(100% - 6px);
+  bottom: -100vh;
+  left: 0;
+  right: calc(-1 * var(--edge-r));
+  background: var(--night-solid);
+  pointer-events: none;
+}
+
+.cast .card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+
+.cast .card.swap {
+  animation: card-in 0.45s ease both;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cast .name {
+  margin: 0;
+  font-size: clamp(22px, 2.1vw + 8px, 34px);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+  transform: rotate(-1deg);
+  transform-origin: left;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--rim) 35%, transparent);
+}
+
+.cast .role {
+  margin: 5px 0 0;
+  font-size: 12px;
+  font-style: italic;
+  letter-spacing: 0.12em;
+  color: var(--pumpkin-hot);
+}
+
+.cast .blurb {
+  margin: 0;
+  font-size: clamp(12.5px, 0.45vw + 9.5px, 15px);
+  line-height: 1.42;
+  color: var(--bone-dim);
+}
+
+.cast .blurb .short {
+  display: none;
+}
+
+.cast .abilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  position: relative;
+  padding: 6px 11px 7px;
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: var(--bone);
+}
+
+.chip.cut::before {
+  background: color-mix(in srgb, var(--rim) 16%, rgba(40, 30, 52, 0.9));
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.cast .height {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--bone-faint);
+}
+
+.cast .moves {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.btn.move {
+  min-height: 46px;
+  padding: 0 4px;
+  font-size: 13.5px;
+  letter-spacing: 0.02em;
+}
+
+.btn.move.cut::before {
+  background: rgba(46, 36, 62, 0.85);
+}
+
+.btn.move.on {
+  color: var(--ink);
+}
+
+.btn.move.on.cut::before {
+  background: linear-gradient(172deg, var(--pumpkin-hot), var(--pumpkin));
+}
+
+.cast .nav {
+  position: absolute;
+  top: var(--stage-mid, 50%);
+  margin-top: -26px;
+  color: var(--bone);
+}
+
+.cast .nav.prev {
+  left: var(--edge-l);
+}
+
+.cast .nav.next {
+  right: calc(var(--edge-r) + var(--panel-w) + 14px);
+}
+
+.cast .nav.cut::before {
+  background: var(--night-soft);
+}
+
+.cast .stagebar {
+  position: absolute;
+  left: var(--edge-l);
+  right: calc(var(--edge-r) + var(--panel-w) + 14px);
+  bottom: var(--edge-b);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  isolation: isolate;
+}
+
+/* The stage's front edge: the bar stands on a band of night that runs from just above it to the
+   bottom of the screen, under the card's edge, and on below the card to the right edge of the
+   screen (.panel::after), so the world never shows through under the card. The character is
+   framed above it (gallery.js layout), so zoomed in the body passes behind the edge of the stage
+   instead of under the controls. */
+.cast .stagebar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -10px;
+  bottom: -100vh;
+  left: -100vw;
+  right: -18px;
+  background: linear-gradient(to bottom, transparent, var(--night-solid) 12px);
+  pointer-events: none;
+}
+
+.dots {
+  display: flex;
+  gap: 0;
+}
+
+.dot {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.dot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px;
+  border-radius: 45% 55% 50% 48%;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.dot[aria-selected="true"]::after {
+  background: var(--pumpkin-hot);
+  border-color: var(--pumpkin-hot);
+  transform: scale(1.25) rotate(12deg);
+  box-shadow: 0 0 10px var(--ember);
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(330px, 100%);
+  padding: 0 6px;
+  transition: opacity 0.25s;
+}
+
+.zoom.off {
+  opacity: 0.3;
+}
+
+.zoom .zi {
+  display: inline-flex;
+  color: var(--bone-dim);
+}
+
+.zoom .icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 3;
+}
+
+.zoom input {
+  flex: 1;
+  height: 48px;
+  margin: 0;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.zoom input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px 1px 3px 1px;
+  background: linear-gradient(90deg, var(--line), var(--line-soft));
+}
+
+.zoom input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -10px;
+  border: 1.5px solid var(--pumpkin-line);
+  border-radius: 46% 54% 50% 44%;
+  background: var(--pumpkin);
+  box-shadow: 0 0 10px rgba(255, 122, 30, 0.55);
+}
+
+.zoom input::-moz-range-track {
+  height: 3px;
+  background: var(--line);
+}
+
+.zoom input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--pumpkin-line);
+  border-radius: 50%;
+  background: var(--pumpkin);
+}
+
+/* Short landscape screens (phones): tighter card. */
+@media (max-height: 430px) and (orientation: landscape) {
+  .cast .panel {
+    padding: 13px 15px 12px;
+    gap: 10px;
+  }
+  .cast .card {
+    gap: 6px;
+  }
+  .cast .name {
+    font-size: 23px;
+  }
+  .cast .role {
+    margin-top: 3px;
+    font-size: 11.5px;
+  }
+  .cast .blurb {
+    font-size: 12px;
+    line-height: 1.36;
+  }
+  /* The short card text (the same joke, fewer words) instead of cutting the long one off. */
+  .cast .blurb .long {
+    display: none;
+  }
+  .cast .blurb .short {
+    display: inline;
+  }
+  .chip {
+    padding: 5px 9px 6px;
+    font-size: 11.5px;
+  }
+  .cast .height {
+    font-size: 11px;
+  }
+  .btn.move {
+    min-height: 48px;
+    font-size: 12.5px;
+  }
+  .title .head {
+    width: min(48vw, 600px, 118vh);
+  }
+  .title .logo {
+    max-height: 32vh;
+  }
+  .btn.big {
+    min-height: 52px;
+    min-width: 172px;
+    font-size: 17px;
+  }
+}
+
+/* Wide portrait screens (tablets): all the moves on one row. */
+@media (orientation: portrait) and (min-width: 600px) {
+  .cast .moves {
+    grid-template-columns: repeat(7, 1fr);
+  }
+}
+
+/* Portrait (browsers only; the app is locked to landscape): the card becomes a bottom sheet. */
+@media (orientation: portrait) {
+  :root {
+    --panel-w: 0px;
+  }
+  .cast .panel {
+    top: auto;
+    bottom: var(--edge-b);
+    left: var(--edge-l);
+    right: var(--edge-r);
+    width: auto;
+    max-height: 52%;
+    transform: none;
+    padding: 14px 16px 12px;
+  }
+  .cast .blurb .long {
+    display: none;
+  }
+  .cast .blurb .short {
+    display: inline;
+  }
+  .cast .moves {
+    gap: 5px;
+  }
+  .btn.move {
+    min-height: 42px;
+    font-size: 12.5px;
+    padding: 0 2px;
+  }
+  .cast .nav.next {
+    right: var(--edge-r);
+  }
+  .cast .stagebar {
+    right: var(--edge-r);
+    bottom: calc(var(--sheet-h, 52%) + 8px);
+  }
+  .title .head {
+    width: 88vw;
+    top: calc(var(--edge-t) + 6vh);
+  }
+  .title .actions {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+/* ---------- stroll ---------- */
+
+.stroll .hint {
+  position: absolute;
+  top: calc(var(--edge-t) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--bone);
+  background: var(--night-soft);
+  border-radius: 14px 9px 16px 8px / 9px 15px 8px 13px;
+  transition: opacity 0.8s ease, transform 0.8s ease;
+}
+
+.stroll .hint.gone {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-8px);
+}
+
+.ctl {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 78px;
+  padding: 0;
+  border: 1.5px solid var(--line);
+  background: rgba(13, 10, 24, 0.36);
+  color: var(--bone);
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+  transition: transform 0.08s ease, background 0.12s ease;
+}
+
+.ctl .icon {
+  width: 36px;
+  height: 36px;
+}
+
+.ctl.held,
+.ctl:active {
+  background: rgba(255, 140, 50, 0.3);
+  transform: scale(0.94);
+}
+
+.ctl:focus-visible {
+  border-color: var(--pumpkin-hot);
+}
+
+.stroll .pad {
+  position: absolute;
+  left: var(--edge-l);
+  bottom: var(--edge-thumb);
+  display: flex;
+  gap: 14px;
+}
+
+.ctl.dir {
+  border-radius: 44% 56% 52% 48% / 52% 46% 54% 48%;
+}
+
+.ctl.dir .icon {
+  stroke-width: 3.4;
+}
+
+.ctl.dir:first-child {
+  border-radius: 56% 44% 48% 52% / 48% 54% 46% 52%;
+}
+
+.stroll .acts {
+  position: absolute;
+  right: var(--edge-r);
+  bottom: var(--edge-thumb);
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
+}
+
+.ctl.jump {
+  width: 92px;
+  height: 92px;
+  border-radius: 50% 47% 52% 49%;
+  border-color: var(--pumpkin-line);
+  background: rgba(224, 113, 29, 0.32);
+}
+
+.ctl.jump .icon {
+  width: 44px;
+  height: 44px;
+}
+
+.ctl.sig {
+  width: 70px;
+  height: 70px;
+  border-radius: 52% 48% 45% 55%;
+}
+
+.ctl.sig .icon {
+  stroke-width: 2.6;
+}
+
+/* Run: a toggle up in the corner opposite Back, out of the lane the cast walk in. */
+.stroll .run-corner {
+  position: absolute;
+  top: var(--edge-t);
+  right: var(--edge-r);
+}
+
+.ctl.run {
+  width: 64px;
+  height: 58px;
+  border-radius: 14px 10px 16px 9px / 10px 15px 9px 13px;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  gap: 1px;
+}
+
+.ctl.run .icon {
+  width: 28px;
+  height: 24px;
+  stroke-width: 3.6;
+}
+
+.ctl.run[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--pumpkin);
+  border-color: var(--pumpkin-line);
+}
+
+/* ---------- play ---------- */
+
+/* Where the side edges are (cut-outs included), measured by play.js for the edge chevrons. */
+.play .edge-probe {
+  position: absolute;
+  top: 0;
+  left: var(--edge-l);
+  right: var(--edge-r);
+  height: 0;
+  pointer-events: none;
+}
+
+/* The controls (design.md §3.1): each placed by its centre's distance from the physical edges,
+   shifted in by the cut-outs (--edge-l/r already hold a 14 px margin, --edge-thumb 22 px). The
+   hit target is the control plus 4 px all round. */
+.playpad {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Lighter fills than the stroll's controls: the right thumb's arc sits over the ground a few
+   metres ahead of him, where the zombies he is watching stand (the outline and icon still read). */
+.playpad .ctl {
+  position: absolute;
+  pointer-events: auto;
+  background: rgba(13, 10, 24, 0.2);
+}
+
+.playpad .ctl.held,
+.playpad .ctl:active {
+  background: rgba(255, 140, 50, 0.3);
+}
+
+.playpad .ctl::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.playpad .i {
+  display: none;
+  line-height: 0;
+}
+
+.playpad .ctl .icon {
+  width: 34px;
+  height: 34px;
+}
+
+.playpad .ctl.dir {
+  bottom: calc(var(--edge-thumb) - 1px);
+}
+
+.playpad .ctl.dir.left {
+  left: calc(var(--edge-l) + 7px);
+}
+
+.playpad .ctl.dir.right {
+  left: calc(var(--edge-l) + 107px);
+}
+
+.playpad .ctl.dir .i,
+.playpad .ctl.run .i,
+.playpad .ctl.jump .i,
+.playpad .ctl.cup .i,
+.playpad .ctl.staff .i,
+.playpad .ctl.pause .i,
+.playpad[data-mode="explore"] .attack .i-attack,
+.playpad[data-mode="posted"] .attack .i-strike,
+.playpad[data-mode="grabbed"] .attack .i-shake,
+.playpad .dodge .i-dodge,
+.playpad[data-mode="grabbed"] .dodge .i-shake,
+.playpad[data-hands="plant"] .hands .i-plant,
+.playpad[data-hands="lamp"] .hands .i-lamp,
+.playpad[data-hands="latch"] .hands .i-latch,
+.playpad[data-hands="rung"] .hands .i-rung,
+.playpad[data-hands="pull"] .hands .i-pull,
+.playpad[data-hands="drop"] .hands .i-drop {
+  display: block;
+}
+
+.playpad[data-mode="grabbed"] .dodge .i-dodge,
+.playpad[data-mode="posted"] .hands .i,
+.playpad[data-mode="posted"] .hands .i-plant,
+.playpad[data-mode="posted"] .hands .i-lamp,
+.playpad[data-mode="posted"] .hands .i-latch,
+.playpad[data-mode="posted"] .hands .i-rung,
+.playpad[data-mode="posted"] .hands .i-pull {
+  display: none;
+}
+
+.playpad[data-mode="posted"] .hands .i-drop {
+  display: block;
+}
+
+.playpad .ctl.attack {
+  right: calc(var(--edge-r) + 10px);
+  bottom: calc(var(--edge-thumb) + 2px);
+  width: 92px;
+  height: 92px;
+  border-radius: 50% 47% 52% 49%;
+  border-color: var(--pumpkin-line);
+  background: rgba(224, 113, 29, 0.3);
+}
+
+.playpad .ctl.attack .icon {
+  width: 44px;
+  height: 44px;
+}
+
+.playpad .ctl.jump {
+  right: calc(var(--edge-r) + 127px);
+  bottom: calc(var(--edge-thumb) - 9px);
+  width: 78px;
+  height: 78px;
+  border-color: var(--line);
+  border-radius: 48% 52% 50% 47%;
+}
+
+.playpad .ctl.jump .icon {
+  width: 38px;
+  height: 38px;
+}
+
+.playpad .ctl.dodge {
+  right: calc(var(--edge-r) + 13px);
+  bottom: calc(var(--edge-thumb) + 121px);
+  width: 70px;
+  height: 70px;
+  border-radius: 52% 48% 45% 55%;
+}
+
+.playpad .ctl.hands {
+  right: calc(var(--edge-r) + 116px);
+  bottom: calc(var(--edge-thumb) + 103px);
+  width: 70px;
+  height: 70px;
+  border-radius: 46% 54% 50% 49%;
+}
+
+.playpad .ctl.cup {
+  right: calc(var(--edge-r) + 222px);
+  bottom: calc(var(--edge-thumb) + 64px);
+  width: 64px;
+  height: 64px;
+  border-radius: 50% 46% 54% 49%;
+}
+
+.playpad .ctl.cup .icon,
+.playpad .ctl.dodge .icon,
+.playpad .ctl.hands .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.playpad .ctl.staff {
+  right: calc(var(--edge-r) + 18px);
+  bottom: calc(var(--edge-thumb) + 220px);
+  width: 56px;
+  height: 56px;
+  border-radius: 47% 53% 49% 51%;
+}
+
+.playpad .ctl.staff .icon {
+  width: 28px;
+  height: 28px;
+}
+
+.playpad .run-corner {
+  position: absolute;
+  top: var(--edge-t);
+  right: var(--edge-r);
+}
+
+.playpad .pause-corner {
+  position: absolute;
+  top: var(--edge-t);
+  left: var(--edge-l);
+}
+
+.playpad .ctl.run {
+  position: relative;
+}
+
+.playpad .ctl.pause {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px 9px 13px 8px / 9px 12px 8px 11px;
+}
+
+/* Its hit target: 44 + 12 = 56 px. */
+.playpad .ctl.pause::after {
+  inset: -6px;
+}
+
+.playpad .ctl.pause .icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 4;
+}
+
+/* The ring round Attack (the Strike's charge, posted) and round Attack and Dodge (the shake's
+   five presses, grabbed): a conic sweep to --k, cut into a band; grabbed, cut into five pips. */
+.playpad .ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  display: none;
+  pointer-events: none;
+  background: conic-gradient(var(--pumpkin-hot) calc(var(--k, 0) * 360deg), rgba(236, 227, 204, 0.16) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+
+.playpad[data-mode="posted"] .attack .ring,
+.playpad[data-mode="grabbed"] .attack .ring,
+.playpad[data-mode="grabbed"] .dodge .ring {
+  display: block;
+}
+
+.playpad[data-mode="grabbed"] .ring {
+  background:
+    repeating-conic-gradient(transparent 0 64deg, var(--night-solid) 64deg 72deg),
+    conic-gradient(var(--sick) calc(var(--k, 0) * 360deg), rgba(236, 227, 204, 0.16) 0);
+}
+
+/* Posted: the pad dims and cannot be used; Cup, Dodge and Staff hide. */
+.playpad[data-mode="posted"] .pad {
+  opacity: 0.3;
+}
+
+.playpad[data-mode="posted"] .pad .ctl {
+  pointer-events: none;
+}
+
+.playpad[data-mode="posted"] .cup,
+.playpad[data-mode="posted"] .dodge,
+.playpad[data-mode="posted"] .staff {
+  visibility: hidden;
+}
+
+/* Grabbed: only the shake is lit. */
+.playpad[data-mode="grabbed"] .pad,
+.playpad[data-mode="grabbed"] .jump,
+.playpad[data-mode="grabbed"] .hands,
+.playpad[data-mode="grabbed"] .cup,
+.playpad[data-mode="grabbed"] .staff,
+.playpad[data-mode="grabbed"] .run-corner {
+  opacity: 0.3;
+}
+
+/* Dead (the curtain takes over), done (the end card) and paused (the pause card): no controls. */
+.playpad[data-mode="dead"] .ctl,
+.playpad[data-mode="done"] .ctl,
+body[data-paused] .playpad .ctl {
+  visibility: hidden;
+}
+
+/* The lamp-lit line: a strip of dark paper up top, out of the thumbs' way. */
+.play .toast {
+  position: absolute;
+  top: calc(var(--edge-t) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 16px;
+  font-style: italic;
+  letter-spacing: 0.14em;
+  color: var(--pumpkin-hot);
+  text-shadow: 0 1px 2px var(--ink);
+  pointer-events: none;
+}
+
+.play .toast span {
+  display: inline-block;
+  padding: 0.4em 1.4em 0.45em;
+}
+
+.play .toast span::before {
+  background: var(--night-deep);
+}
+
+.play .toast[hidden],
+.play .card[hidden],
+.play .controls[hidden] {
+  display: none;
+}
+
+/* The pause card and the end card: a panel of night in the middle, the stage dimmed behind. */
+.play .card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l);
+  background: rgba(8, 6, 15, 0.62);
+  pointer-events: auto;
+}
+
+.play .card-title {
+  margin: 0;
+  font-size: clamp(20px, 1.6vw + 10px, 30px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: var(--bone);
+  text-shadow: 0 0 18px rgba(255, 128, 40, 0.3);
+}
+
+.play .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px 18px;
+  max-width: 720px;
+}
+
+.play .controls table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--bone-dim);
+}
+
+.play .controls th,
+.play .controls td {
+  padding: 2px 10px;
+  text-align: left;
+}
+
+.play .controls th {
+  font-weight: 600;
+  color: var(--bone);
+  letter-spacing: 0.06em;
+}
+
+@media (max-height: 430px) and (orientation: landscape) {
+  .play .card {
+    gap: 10px;
+  }
+  .play .card-actions .btn.big {
+    min-height: 50px;
+    min-width: 0;
+    padding: 0 20px;
+    font-size: 16px;
+  }
+  .play .controls table {
+    font-size: 11px;
+  }
+  .play .controls th,
+  .play .controls td {
+    padding: 1px 8px;
+  }
+}
+
+/* The controls diagram replaces the buttons' second row while it shows. */
+.play .card.pause:has(.controls:not([hidden])) .card-title {
+  display: none;
+}
+
+/* Fine pointers (desktop): the touch controls step back a little, and buttons answer the
+   pointer. (Only here: on a touch screen a tapped button would keep its hover look.) */
+@media (hover: hover) and (pointer: fine) {
+  .ctl {
+    opacity: 0.75;
+  }
+  .ctl:hover {
+    opacity: 1;
+  }
+  .btn:hover.cut::before {
+    background: var(--night-deep);
+  }
+  .btn.primary:hover.cut::before {
+    background: linear-gradient(172deg, #ffc27a 0%, var(--pumpkin-hot) 40%, var(--pumpkin) 100%);
+  }
+}
+
+/* ---------- over everything ---------- */
+
+/* The curtain between screens: two flats of dark paper with torn inner edges slide in from the
+   sides and meet in the middle (transforms only: no layout, no paint while they move). */
+.curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.curtain .flat {
+  position: absolute;
+  top: -4%;
+  bottom: -4%;
+  width: 56%;
+  background: var(--night-solid);
+  transition: transform 0.26s cubic-bezier(0.5, 0, 0.75, 0.4);
+}
+
+.curtain .flat.l {
+  left: 0;
+  transform: translateX(-101%);
+  clip-path: polygon(0 0, 100% 0, 96.5% 7%, 99% 15%, 95% 24%, 98.2% 33%, 94.6% 41%, 97.8% 50%, 93.8% 58%, 98.6% 67%, 95.2% 75%, 97.4% 84%, 94% 92%, 98% 100%, 0 100%);
+}
+
+.curtain .flat.r {
+  right: 0;
+  transform: translateX(101%);
+  clip-path: polygon(100% 0, 0 0, 4.8% 6%, 1.6% 14%, 5.6% 22%, 2.2% 31%, 6% 40%, 1.2% 48%, 4.4% 57%, 2% 66%, 6.2% 74%, 2.8% 83%, 5.4% 91%, 1.4% 100%, 100% 100%);
+}
+
+.curtain.down .flat {
+  transform: none;
+  transition-timing-function: cubic-bezier(0.3, 0.1, 0.6, 1);
+}
+
+/* Play's death and relight: the flats close slowly (play.js adds .play with .down) and a line
+   shows on them. */
+.curtain.play .flat {
+  transition-duration: 1s;
+}
+
+.curtain .line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  margin: -0.6em 0 0;
+  text-align: center;
+  font-size: clamp(18px, 1.4vw + 10px, 26px);
+  font-style: italic;
+  letter-spacing: 0.12em;
+  color: var(--bone-dim);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+
+.curtain.play.down .line {
+  opacity: 1;
+  transition-delay: 0.7s;
+}
+
+body.still *,
+body.still *::before,
+body.still *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.stats {
+  position: fixed;
+  z-index: 9;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  margin: 0;
+  font: 11px/1 ui-monospace, monospace;
+  color: var(--bone-faint);
+  pointer-events: none;
+}
+
+/* ---------- loading ---------- */
+
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(ellipse at 50% 42%, #1b1430 0%, var(--night-solid) 70%);
+  transition: opacity 0.6s ease;
+}
+
+#loading.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Gone for good once it has faded (its looping animations would otherwise run all session). */
+#loading[hidden] {
+  display: none;
+}
+
+#loading .lantern {
+  width: 62px;
+  height: 93px;
+  overflow: visible;
+  animation: sway 3.2s ease-in-out infinite;
+  transform-origin: 50% 0;
+}
+
+#loading .lantern .hot { stop-color: var(--flame-hot); }
+#loading .lantern .warm { stop-color: var(--flame); }
+#loading .lantern .edge { stop-color: var(--ember); stop-opacity: 0; }
+
+#loading .ring,
+#loading .bars {
+  fill: none;
+  stroke: var(--bone-dim);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+#loading .cap,
+#loading .base {
+  fill: var(--ink);
+  stroke: var(--bone-dim);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+#loading .glass {
+  fill: rgba(255, 194, 78, 0.12);
+  stroke: var(--bone-dim);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+#loading .flame {
+  fill: var(--flame);
+  animation: flicker 0.9s steps(3) infinite;
+  transform-origin: 50% 60%;
+}
+
+#loading .glow {
+  animation: glow 1.7s ease-in-out infinite;
+}
+
+#loading .bar {
+  position: relative;
+  width: min(260px, 60vw);
+  height: 7px;
+  border-radius: 4px 2px 5px 3px / 3px 5px 2px 4px;
+  background: rgba(236, 227, 204, 0.1);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  overflow: hidden;
+}
+
+#loading .bar span {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--pumpkin-deep), var(--pumpkin) 60%, var(--flame));
+  box-shadow: 0 0 12px var(--ember);
+  transition: transform 0.35s ease;
+}
+
+#loading .label {
+  margin: 0;
+  font-style: italic;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  color: var(--bone-dim);
+}
+
+#loading .detail {
+  max-width: min(440px, 86vw);
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--bone-faint);
+}
+
+#loading.failed .flame,
+#loading.failed .glow {
+  opacity: 0.15;
+  animation: none;
+}
+
+#loading.failed .bar {
+  display: none;
+}
+
+@keyframes sway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+@keyframes flicker {
+  0% { transform: scale(1, 1); }
+  33% { transform: scale(0.92, 1.06); }
+  66% { transform: scale(1.05, 0.95); }
+}
+
+@keyframes glow {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+/* ---------- notice (lost picture) ---------- */
+
+#notice {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(8, 6, 15, 0.84);
+  text-align: center;
+}
+
+#notice[hidden] {
+  display: none;
+}
+
+#notice .title {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 0.06em;
+  color: var(--pumpkin-hot);
+}
+
+#notice .text {
+  max-width: min(420px, 86vw);
+  margin: 0;
+  font-size: 14px;
+  font-style: italic;
+  line-height: 1.45;
+  color: var(--bone-dim);
+}
+
+.noscript {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #loading .lantern,
+  #loading .flame,
+  #loading .glow {
+    animation: none;
+  }
+}
