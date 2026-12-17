@@ -373,7 +373,8 @@ body[data-screen="stroll"] .screen.stroll {
 }
 
 /* The stage-edge band (.stagebar::before) continued under the card's bottom edge to the bottom
-   and the right edge of the screen. */
+   and the right edge of the screen: exactly to it (run on past that edge, it blanked the stage
+   behind and above the card in Chromium). */
 .cast .panel::after {
   content: "";
   position: absolute;
@@ -381,7 +382,7 @@ body[data-screen="stroll"] .screen.stroll {
   top: calc(100% - 6px);
   bottom: -100vh;
   left: 0;
-  right: -100vw;
+  right: calc(-1 * var(--edge-r));
   background: var(--night-solid);
   pointer-events: none;
 }

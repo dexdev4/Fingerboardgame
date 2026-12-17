@@ -326,13 +326,13 @@ export const PROFILES = {
     body: { width: 1.5, depth: 1.35, forward: 0.2 },
     idle: { period: 14, breaths: 4, breath: 2.4, shift: 0.45, hipDrop: 3, look: 10, nod: 3, tiltSwing: 3, armSway: 1, fidget: 2, accent: "count", clasp: [0.12, -0.36, 1.0] },
     walk: {
-      period: 1.74, step: 1.15, duty: 0.6, strike: 16, toeOff: 44, swingPitch: 18, lift: 0.08, liftPeak: 0.45, circ: 0.035, stance: 1.05, toeOut: 14, kneeOut: 5, back: 0.02,
+      period: 1.74, step: 1.1, duty: 0.6, strike: 16, toeOff: 44, swingPitch: 18, lift: 0.08, liftPeak: 0.45, circ: 0.035, stance: 1.05, toeOut: 14, kneeOut: 5, back: 0.09,
       drop: 0.05, bounce: 0.025, down: 0.11, asym: 0.1, sway: 0.07, yaw: 8, roll: 5, rock: 4, lean: 6, twist: 9, nod: 5, surge: 0.014,
       arms: { swing: 22, back: 1.1, out: 3, outSwing: 4, elbow: 0, flex: 16, lag: 0.09, drag: 0.1, flop: 20, shoulder: 0.45, bounce: 7, hang: 1 },
       head: { steady: 0.6, nod: 5, lag: 0.11, wobble: 0 },
     },
     run: {
-      period: 0.86, step: 1.3, duty: 0.42, flight: 0.05, strike: 6, toeOff: 52, swingPitch: 34, lift: 0.2, liftPeak: 0.38, circ: 0.03, stance: 0.9, toeOut: 8, kneeOut: 4, back: 0.17,
+      period: 0.86, step: 1.15, duty: 0.42, flight: 0.05, strike: 6, toeOff: 52, swingPitch: 34, lift: 0.2, liftPeak: 0.38, circ: 0.03, stance: 0.9, toeOut: 8, kneeOut: 4, back: 0.17,
       drop: 0.07, bounce: 0.02, down: 0.21, asym: 0.1, sway: 0.04, yaw: 10, roll: 4, rock: 2, lean: 21, twist: 13, nod: 6, surge: 0.016,
       arms: { swing: 34, back: 1.1, out: 8, outSwing: 6, elbow: 46, flex: 28, lag: 0.08, drag: 0.09, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.9 },
       head: { steady: 0.7, nod: 6, lag: 0.1, wobble: 0 },

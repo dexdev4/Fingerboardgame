@@ -50,14 +50,14 @@ const START_X = -10;
  */
 const FORMATION = {
   pomp: { gap: 1.2, z: 0.45, delay: 0.08, quick: 1.5 }, // ahead: quick off the mark, so the hero never walks into him
-  woolgather: { gap: -1.5, z: -0.8, delay: 0.45, quick: 1 },
+  woolgather: { gap: -1.5, z: -0.8, delay: 0.3, quick: 1.5 }, // the last to react, then a lurch: a lag he can walk off
 };
 const FALL_IN = { gap: -1.4, z: -0.4, delay: 0.3, quick: 1 };
 const FORMATION_STEP = 1.4;
 /** A follower further than this from its place (m) hurries there at a run (more while the hero stands). */
 const HURRY = 1.0, HURRY_STILL = 2.5;
 /** A follower walking keeps up to this × the hero's walking pace (catching up a little), its steps at most WALK_PLAY × their own speed. */
-const WALK_CATCH = 1.2, WALK_PLAY = 1.45;
+const WALK_CATCH = 1.2, WALK_PLAY = 1.4;
 /** Running, up to this × the faster run (it reacts late, then makes the distance up). */
 const RUN_CATCH = 1.25;
 /** A follower that has gone this far (m) past its place stands rather than turning round to step back. */
@@ -354,7 +354,8 @@ export function createStroll(ctx) {
       const run = sample.g === 2 || s.hurry;
       f.gaitLock = run ? "run" : "walk";
       // Walking, its steps play at most WALK_PLAY × their own pace (Woolgather's stride is long
-      // enough for that to keep up with the hero); a figure that glides (Pomp) has no cap.
+      // enough for that to keep up with the hero, at about 1.33×, and make up a little ground); a
+      // figure that glides (Pomp) has no cap.
       const max = run
         ? Math.max(f.gaitSpeed.run, hero.gaitSpeed.run) * RUN_CATCH
         : Math.min(Math.max(f.gaitSpeed.walk, hero.gaitSpeed.walk) * WALK_CATCH, f.glides ? Infinity : Math.max(f.gaitSpeed.walk * WALK_PLAY, hero.gaitSpeed.walk));
@@ -488,7 +489,7 @@ export function createStroll(ctx) {
     get state() {
       return {
         hero: { key: hero.key, x: hero.x, y: hero.y, speed: hero.speed, facing, mode: hero.mode, clip: hero.anim.current, yaw: hero.yaw },
-        followers: followers.map((f, i) => ({ key: f.key, x: f.x, y: f.y, z: f.z, speed: f.speed, mode: f.mode, clip: f.anim.current, yaw: f.yaw, overlap: fState[i].overlap })),
+        followers: followers.map((f, i) => ({ key: f.key, x: f.x, y: f.y, z: f.z, speed: f.speed, mode: f.mode, clip: f.anim.current, yaw: f.yaw, overlap: fState[i].overlap, glides: f.glides })),
         run: runToggle,
         walk: { minX: walk.minX, maxX: walk.maxX },
         jumpQueued: jumpAt >= 0,

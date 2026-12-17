@@ -158,7 +158,7 @@ function crow(c, x, y, z, yaw = 0, s = 1) {
  */
 function scarecrowPole(c, rand, x, z) {
   const y = heightAt(x, z);
-  const H = 3.95, lean = 0.05;
+  const H = 4.1, lean = 0.05;
   const postX = (h) => x + lean * (h + 0.35) + 0.035 * Math.sin(((h + 0.35) / H) * 5);
   c.lit.add(post(H, 0.088, 0.06, { radial: 6, rows: 6, bend: (t) => [lean * H * t + 0.035 * Math.sin(t * 5), 0.02 * Math.sin(t * 3)] }), place(x, y - 0.35, z), C.woodPale, { tint: footTint(y, y + 1, C.woodDark, 0.8) });
   // The crossbar rises a little to the right; barY(d) is its top d metres from its left end.
@@ -179,7 +179,7 @@ function scarecrowPole(c, rand, x, z) {
   for (const d of [0.14, 1.86]) {
     const px = barLeft + d, py = barY(d);
     c.lit.add(new THREE.TorusGeometry(0.058, 0.016, 4, 7), place(px, py, barZ, Math.PI / 2), C.rope);
-    rope(px + 0.01, py - 0.05, barZ + 0.02, d < 1 ? 0.24 : 0.2, d < 1 ? -0.04 : 0.05);
+    rope(px + 0.01, py - 0.05, barZ + 0.02, d < 1 ? 0.18 : 0.2, d < 1 ? -0.04 : 0.05);
     // Straw that stayed behind where the sleeves were tied.
     for (let i = 0; i < 6; i++) c.strands.blade(px, py - 0.02 + rand.range(-0.02, 0.03), barZ + 0.03, (d < 1 ? -1 : 1) * rand.range(0.08, 0.24), rand.range(-0.12, 0.1), 0, 0.02, C.stubble, C.straw, 0.012);
   }
@@ -218,14 +218,14 @@ function lantern(c, x, y, z, { swing = 0.03, power = 1, pool = true } = {}) {
     tint: (v, col) => {
       const u = Math.min(Math.abs(v.x - x), Math.abs(v.z - z)) / 0.0625, w = (v.y - (y - 0.39)) / 0.12;
       const core = Math.max(0, 1 - u * u) * Math.max(0, 1 - w * w);
-      col.lerp(C.hot, 0.3 + 0.7 * core).multiplyScalar(0.62 + 0.38 * core);
+      col.lerp(C.hot, Math.max(0, core - 0.4) / 0.6).multiplyScalar(0.58 + 0.42 * Math.min(1, core * 1.8));
     },
   });
   const gy = y - 0.365, weight = (swing * 0.365) / 0.4;
   // Soft halos behind the pane (it hides their middle), so they glow round it without adding
   // to it: the pane stays a step below the hero's flame (palette.js).
-  glint(c, GLINT.halo, x, gy, z - 0.09, 0.6, P.glow.lantern, { strength: 0.26, flicker: 0.14, phase, sway: weight });
-  glint(c, GLINT.halo, x, gy, z - 0.08, 0.2, P.glow.hot, { strength: 0.2, flicker: 0.1, phase, sway: weight });
+  glint(c, GLINT.halo, x, gy, z - 0.09, 0.6, P.glow.lantern, { strength: 0.32, flicker: 0.14, phase, sway: weight });
+  glint(c, GLINT.halo, x, gy, z - 0.08, 0.2, P.glow.hot, { strength: 0.26, flicker: 0.1, phase, sway: weight });
   if (pool) glint(c, GLINT.pool, x, heightAt(x, z) + 0.03, z, 2.0, P.glow.lantern, { strength: 0.08, flicker: 0.12, phase, height: 1.4 });
   c.sources.push({ x, y: gy, z, sway: weight, phase, candle: 0.14, power });
 }
@@ -625,9 +625,9 @@ function cart(c, rand, x, z, yaw) {
 /**
  * The scarecrow pole's cross, in metres above the ground at its foot (PLACES.pole): the
  * crossbar's height at its left end, and the box (x from the foot, y) round the bar, the rope
- * ends and coat scrap under it, and the crow on top.
+ * ends with their straw tips and the coat scrap under it, and the crow on top.
  */
-export const POLE = { bar: 2.95, cross: { x: [-1.1, 1.02], y: [2.6, 3.9] } };
+export const POLE = { bar: 3.1, cross: { x: [-1.15, 1.07], y: [2.74, 4.1] } };
 
 /** Where the cast stands and where the light sources are, for the stage. */
 export const PLACES = {

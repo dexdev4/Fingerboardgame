@@ -257,7 +257,8 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *   anim.speedOf(name)             ground speed (m/s) that matches a gait's feet at speed 1 (else 0)
  *   anim.speed                     playback speed of the current clip (read/write: e.g. the
  *                                  character's actual speed / anim.speedOf("walk"))
- *   anim.info(name)                { name, loop, duration, speed, gait, air, start, marks } (marks: named times in s)
+ *   anim.info(name)                { name, loop, duration, speed, gait, air, start, marks } (marks: named times in s;
+ *                                  jump and land also `dip`, the signature `move` and `reach`: chars/clips.js)
  *   anim.time, anim.phase, anim.done   where the current clip is (s, 0..1, a one-shot has ended)
  *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
@@ -274,7 +275,7 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  */
 export function createAnimator(figure, profile, { twos = false } = {}) {
   const rig = makeRig(figure.rest, figure.info || {});
-  const set = makeClips(rig, profile);
+  const set = makeClips(rig, profile, figure.head);
   const bones = BONES.map((n) => figure.bones[n] || null);
   const root = figure.root || {};
 

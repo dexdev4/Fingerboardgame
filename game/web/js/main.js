@@ -278,7 +278,11 @@ async function boot() {
       redrawShadows: () => view.updateShadows(),
       loseContext: () => view.renderer.forceContextLoss(),
       restoreContext: () => view.renderer.forceContextRestore(),
-      /** Where actor i's head is on screen (CSS px [x, y]): its measured points (chars/cast.js measureHead: low, front, top) and its eyes. */
+      /**
+       * Where actor i's head is on screen (CSS px [x, y]): its measured points (chars/cast.js
+       * measureHead: low, front, top), its eyes, and `box` [left, top, right, bottom] round its
+       * measured box (hat brim and ear tips included).
+       */
       headOnScreen(i) {
         const a = troupe.actors[i], head = a?.figure.bones.Head, hd = a?.figure.head;
         if (!head || !hd) return null;
@@ -288,9 +292,14 @@ async function boot() {
         const out = {};
         for (const k of ["low", "front", "top"]) out[k] = (v.fromArray(hd[k]).applyMatrix4(head.matrixWorld), at());
         out.eyes = Object.keys(a.figure.bones).filter((n) => /^(Pupil|Eye)/.test(n)).map((n) => (v.setFromMatrixPosition(a.figure.bones[n].matrixWorld), at()));
+        out.box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let k = 0; k < 8; k++) {
+          const [x, y] = (v.set(k & 1 ? hd.max[0] : hd.min[0], k & 2 ? hd.max[1] : hd.min[1], k & 4 ? hd.max[2] : hd.min[2]).applyMatrix4(head.matrixWorld), at());
+          out.box = [Math.min(out.box[0], x), Math.min(out.box[1], y), Math.max(out.box[2], x), Math.max(out.box[3], y)];
+        }
         return out;
       },
-      /** The scarecrow pole's cross (stage.spots.poleCross) on screen: its CSS-px rectangle [left, top, right, bottom]. */
+      /** The scarecrow pole: its post's x on the lane (m) and its cross (stage.spots.poleCross) on screen, `rect` [left, top, right, bottom] in CSS px. */
       poleOnScreen() {
         const b = stage.spots.poleCross, v = new THREE.Vector3(), W = window.innerWidth, H = window.innerHeight;
         const r = [Infinity, Infinity, -Infinity, -Infinity];
@@ -302,7 +311,7 @@ async function boot() {
           r[2] = Math.max(r[2], x);
           r[3] = Math.max(r[3], y);
         }
-        return r;
+        return { x: stage.spots.pole.x, rect: r };
       },
       go,
     },

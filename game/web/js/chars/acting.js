@@ -60,7 +60,7 @@
 //                                                  1 in the hand, 2 planted on the ground); a prop
 //                                                  that gets planted is carried at its stowed lean
 //   ladle            RightHand (a rig bone)        held like a sceptre (act.hold), leaning forward
-//                                                  and out, the bowl always below his eyes
+//                                                  and out, the bowl always under his chin
 //
 // Everything is made once here; update() and after() allocate nothing (animator.test.js and
 // acting.test.js check it). Glows and the inner light go through the figure's dress API

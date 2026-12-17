@@ -48,25 +48,47 @@ game/web/js/ui/overlay.js      loading lantern, notices (context lost), the curt
 game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, two buttons)
 game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size); the
                                figure is framed above the stage bar, which stands on a band of night
-                               (the stage's front edge, game.css), so zoomed in the body passes
-                               behind the edge instead of under the controls
+                               (the stage's front edge, game.css; it runs on under the card to the
+                               screen's bottom and right edge), so zoomed in the body passes behind
+                               the edge instead of under the controls. The face shot frames the
+                               head's measured span (figure.head) as the camera sees it (a muzzle
+                               pointing at the lens looks longer); a jump widens the framing from
+                               the press by its known peak (`lift`) and, zoomed in, its crouch and
+                               landing squash (anim.info `dip`, `sink`), the face held still and
+                               the camera quick (0.06 s), so the head stays between the top bar and
+                               the band
 game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera); the
                                followers keep the bible's formation (Pomp 1.2 m ahead in the near
-                               lane, Woolgather 1.5 m behind in the far lane), each on the hero's
-                               path a little later (Pomp 0.08 s, Woolgather 0.45 s), walk while he
-                               walks, run while he runs (`actor.gaitLock`), never overrun their
-                               places, and when he stands step onto them, clear of his screen
-                               x-range (the overlap dim is for passing him)
+                               lane, Woolgather 1.5 m behind in the far lane), places measured from
+                               where the hero is now; only their reactions (setting off, stopping,
+                               turning) come a little later (Pomp 0.08 s, Woolgather 0.3 s). They
+                               walk while he walks, run while he runs (`actor.gaitLock`), catching
+                               up at most 1.2× (walking; steps at most 1.4× their own pace) or
+                               1.25× (running); Pomp glides (`actor.glides`) when his walk would be
+                               too quick. Their speed is capped so they can stop on their places
+                               (ARRIVE); one that has gone less than 0.4 m past its place stands
+                               rather than turning back (OVERRUN); the one ahead turns less at rest
+                               and looks round at him (LEAD_YAW). When he stands they step onto
+                               their places, clear of his screen x-range (the overlap dim is for
+                               passing him)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
 game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK); anim-test
                                takes &ppm=64 (fixed pixels per metre) and &glow=1 (black, unlit: only
                                the light inside and what it lights stay bright; the e2e flame test:
-                               at least 5 pixels at 96+ in 80% of 16 walk frames)
+                               a pixel at 96+ in 80% of 16 walk frames, at least 5 a frame on
+                               average)
 game/web/assets/characters/    <key>.glb: stook, pomp, woolgather (baked by game/tools/characters/<key>.py)
                                and dummy.glb, the test puppet that stands in for a missing model
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, pageshot.mjs, vendor.mjs, serve.mjs
 game/tests/unit/*.test.js      node --test (npm run game:test)
-game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test:browser)
+game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test:browser); its last
+                               part runs a 844×390 phone at 2.6× on Playwright's fake clock (frames
+                               of 1/60 s): heads at zoom 100 and through a jump, the band under the
+                               card, the stroll's formation while walking and running, cadences, a
+                               turn and a stop, the scarecrow's cross clear of heads. Hooks:
+                               game.debug() (actors[].steps: footfalls so far, none in a glide),
+                               game.test.headOnScreen(i) (chin, snout, crown, eyes and the head's
+                               box in CSS px), game.test.poleOnScreen() (the cross's rectangle)
 game/android/                  WebView shell + build.sh (npm run game:apk → build/unlit-fallows.apk)
 ```
 
@@ -157,7 +179,7 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   | `shadowHead` | ShadowHead | the head's turn extrapolated `lead` s ahead, plus a turn toward `acting.lookAt(p)` |
   | `moods` | eyes and halo channels | calm → hungry → ashamed → lull colours and gains; the halo on stress and in the Lull |
   | `pole`, `napkin` | props | drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body). A prop that gets planted is never attached to the hand: it is carried at its stowed lean with its grip at the hand (`placeProp`), so the pole slides up out of its loop and down behind him instead of swinging along the forearm through his waist and hat (`draws[i].state` 0 → 2 → 0) |
-  | `ladle` | RightHand | while the hold channel is on, the hand turns so the prop stands bowl-up like a sceptre (`uprightHand`), tipped `back` (default −50°: forward) and leant `out` (default 16°) away from his side, so in profile the bowl rides out ahead of his chin and from the front it stands beside his jowl, and turned `turn` (90°) about the shaft so its rim, not its glaze, faces the camera. An eye ceiling runs after that and after the clip's own hand (`post`, hold on or off): the bowl's top (its middle `bowlAt`, default `bowlTop − fist[1]` up the shaft less the `bowl` radius 0.055) stays `clear` m (default 0.09) under the lower pupil of `info.thirst.pupils.bones`, tipping the ladle further along its lean when the fist rises (jump, cheer, hurt, Full Height), so it never sits level with his eyes; `acting.test.js` checks the gap in every clip |
+  | `ladle` | RightHand | while the hold channel is on, the hand turns the prop from `uprightHand` tipped `back` (default −50°: forward), leant `out` (16°) away from his side and turned `turn` (90°) about the shaft, so it is carried sloped forward at the shelf with its rim, not its glaze, to the camera. A chin ceiling runs after that and after the clip's own hand (`post`, hold on or off): the bowl's top (its middle `bowlAt` less the `bowl` radius 0.055) stays `faceClear` m (default 0.03) under his chin and snout as posed (figure.head; without one, `clear` m under the lower pupil of `info.thirst.pupils.bones`), turning it down at most to `lowest` (70°) below level; when the fist comes up past the chin line (jump, cheer, hurt, Full Height) the ladle is lowered to his side, down, out and a little forward. So in profile no part of it crosses his face; `acting.test.js` checks every clip (shaft and bowl outside the face, bowl under the chin and eyes, forward of him in idle, walk and run) |
 
   Clips talk to it through the pose's **act channels** (`ACT` in clips.js, `pose.act[A.name]`,
   0..1 and blended like everything else): hurt, startle, air, impact, squat, joy, charge, burst,
@@ -248,6 +270,9 @@ anim.info(name).marks     // named times (s): jump.takeoff, land.settled, walk.s
 anim.info("signature").reach  // 0..1: how much a framing camera widens for it (Stook 0.6, Pomp's Full
                           // Height 1, Woolgather 0.4; ui/gallery.js, where the zoom also gives way
                           // by it, zoom × (1 − reach), so a move is seen whole at any zoom)
+anim.info("jump").dip, anim.info("land").dip  // how far the head (chin and snout, from figure.head)
+                          // sinks below standing in the crouch and the squash (m; Stook 0.43/0.55,
+                          // Pomp 0.01/0.08, Woolgather 0.60/0.78): the gallery takes it in at once
 anim.reset()              // after placing the figure somewhere else: springs, acting.reset, dress.reset
 anim.twos                 // on twos: poses held for 1/12 s with a small boil (?twos=1)
 
@@ -284,7 +309,10 @@ stage.scene               // THREE.Scene with sky, moon, lights, fog, ground and
 stage.keyLight            // Vector3 toward the moon (the shadow-casting light)
 stage.shadowLight         // Vector3 the figures' planar shadows are thrown along (from the front-left)
 stage.update(dt, camera)  // wind, fireflies, parallax
-stage.spots               // { lineup: [Vector3, Vector3, Vector3], hero: Vector3 } places to stand
+stage.spots               // { lineup: [Vector3, Vector3, Vector3], hero: Vector3 } places to stand,
+                          // pole (the scarecrow's foot) and poleCross (Box3 round its crossbar, rope
+                          // ends and crow: props.js POLE; it stands above the party's heads at the
+                          // stroll's camera, only the bare post can pass behind a head)
 stage.walk                // { minX, maxX, z } the strip the stroll uses (ground at y = 0 there)
 stage.shadowMoves         // counts the shadow box's moves: redraw the shadow map when it changes
 stage.dispose()
@@ -305,6 +333,9 @@ const film = createFilm();  // film.mesh (add to the scene, drawn last), film.up
 // chars/cast.js
 const figure = await makeFigure(key, { rim, castShadow = true, innerLight, glow, base, draft });
 figureFromModel(key, { gltf, info }, opts)  // the same from a parsed model (node tests)
+figure.head                // measureHead(gltf, meshes, bones): the head as sculpted in the Head bone's
+                           // frame, { min, max, low (chin or muzzle tip), top (crown, hat or ear
+                           // tips), front (snout) }, or null; framing, the jump's dip, the ladle
 leanStowed(info, deg)      // a copy of the info with the stowed pole leant deg° toward the figure's left
 shareSkeleton(root)        // one Skeleton for every SkinnedMesh under root (makeFigure calls it)
 
@@ -347,4 +378,6 @@ actor.gaitLock             // null: walk or run picked from the speed; "walk" | 
                            // figure's legs still walks (ui/stroll.js locks its followers' gait)
 actor.reach                // { front, back }: how far the figure reaches ahead of / behind its
                            // feet (m, from its bind pose and props: muzzle, belly, stowed pole, train)
+actor.glides               // its run is a glide (profile `glide`: Pomp); walking above 1.3× its walk
+                           // pace (back below 1.15×) it glides instead of quickening its steps
 ```

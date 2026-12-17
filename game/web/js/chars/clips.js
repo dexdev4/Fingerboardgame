@@ -748,7 +748,7 @@ const dwell = (x, e) => {
 
 /**
  * Build the clip set for one character.
- *   const clips = makeClips(rig, profile)
+ *   const clips = makeClips(rig, profile, head)   head: the figure's measured head (cast.js measureHead), optional
  *   clips.names                    every clip name
  *   clips.get(name)                { name, loop, duration, speed, gait, air, start, marks }
  *   clips.sample(name, t, pose)    fill `pose` for time t (seconds; loops wrap, one-shots hold)
@@ -757,9 +757,11 @@ const dwell = (x, e) => {
  * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled;
  * signature: peak, the height of the flourish, when an audience would react). The signature
  * also has `move` (which signature) and `reach` (0..1: how much a framing camera should widen
- * for it, as for a jump; ui/gallery.js).
+ * for it, as for a jump; ui/gallery.js); jump and land have `dip`, how far the head (its chin
+ * and snout when `head` is given, else its joint) sinks below standing in the crouch or the
+ * squash (m), so a framing camera can take it in before it comes.
  */
-export function makeClips(rig, P) {
+export function makeClips(rig, P, head = null) {
   const L = rig.leg, pos = P.posture, tempo = P.tempo;
   const puppet = makePuppet(rig, P);
   const st = puppet.st, rest = puppet.rest;
@@ -1677,6 +1679,24 @@ export function makeClips(rig, P) {
     rest();
     sig.fill(t, sTime);
   }, { move: P.signature in signatures ? P.signature : "wave", marks: { peak: sig.peak * sTime }, reach: sig.reach || 0 });
+
+  // How far the head sinks below standing in the jump's crouch and the landing's squash (`dip`).
+  {
+    const pose = makePose(), fk = makeFK(), v = [0, 0, 0], pts = head ? [head.low, head.front] : [[0, 0, 0]];
+    const headAt = (c, t) => {
+      c.fill(t);
+      poseFK(rig, puppet.finish(pose), fk);
+      let y = Infinity;
+      for (const p of pts) y = Math.min(y, fk.pos[B.Head][1] + qrot(v, fk.rot[B.Head], p)[1]);
+      return y;
+    };
+    const stand = headAt(clips.idle, 0);
+    for (const c of [clips.jump, clips.land]) {
+      let low = stand;
+      for (let n = 0; n <= 40; n++) low = Math.min(low, headAt(c, (c.duration * n) / 40));
+      c.dip = stand - low;
+    }
+  }
 
   const names = Object.keys(clips);
   return {

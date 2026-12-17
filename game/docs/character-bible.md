@@ -181,7 +181,7 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 
 | Measure | Value (m) |
 |---|---|
-| Total height | 1.08 crown; 3.4 heads tall. The collar leans back and its top (1.06) stays below the crown. The ladle's bowl at rest tops out at about 1.05. At Full Height: crown about 1.75, erect collar about 1.8 |
+| Total height | 1.08 crown; 3.4 heads tall. The collar leans back and its top (1.06) stays below the crown. The ladle is carried under his chin: at rest its bowl tops out at about 0.73. At Full Height: crown about 1.75, erect collar about 1.8 |
 | Hips bone / hip joints | 0.36 / 0.36; joints 0.22 apart |
 | Spine chain | Spine 0.44, Spine1 0.55, Spine2 0.66, Neck 0.77, Head joint 0.80 |
 | Head | 0.32 tall (chin fold 0.76 to crown 1.08), 0.40 wide at the jowls (0.32 at the temples), 0.36 deep |
@@ -229,7 +229,7 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 
 #### Props and companions
 
-- **The castle soup ladle:** tarnished silver, 0.50 long, held bowl-up like a sceptre. The shaft is 2 cm across, the bowl is 0.11 across with a permanent beet-red glaze inside (gloss #7A1F33), and the base ends in a short one-and-a-half-turn spiral finial. It is gripped 5 cm above the finial, so nothing hangs below his fist. At rest the fist is at his right side at about (-0.30, 0.60, +0.10), outside the belly, and the bowl tops out at about 1.05. The grip is bound in a strip of Valley ticking so the silver never touches Woolgather when the ladle is passed to him. Rigid prop on the right-hand socket. Metal #8F9197. It never hooks anything; hooking belongs to Stook's pole.
+- **The castle soup ladle:** tarnished silver, 0.50 long, carried bowl-up like a sceptre. The shaft is 2 cm across, the bowl is 0.11 across with a permanent beet-red glaze inside (gloss #7A1F33), and the base ends in a short one-and-a-half-turn spiral finial. It is gripped 5 cm above the finial, so nothing hangs below his fist. At rest the fist is at the shelf at about (-0.2, 0.62, +0.05), and the shaft slopes forward and out, so the bowl rides ahead of him with its top at least 3 cm under his chin (about 0.73): in profile no part of it crosses his face (held upright it stood level with his eyes and read as a lorgnette; tipped across his mouth it read as a pipe). When his fist comes up past his chin (jump, cheer, hurt, Full Height) he lowers it to his side. The grip is bound in a strip of Valley ticking so the silver never touches Woolgather when the ladle is passed to him. Rigid prop on the right-hand socket. Metal #8F9197. It never hooks anything; hooking belongs to Stook's pole.
 - **The mustard tin of burst buttons:** lore and a rattle on every landing, not a sculpt.
 - **The sixteen portraits** at the castle: not on the model. They are the dead Counts who wore the suit, not his ancestors, and he checks his dress against them from memory.
 
@@ -267,8 +267,8 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 
 #### Animation personality
 
-- **Idle:** rocks heel to heel with his hands at the shelf and the ladle upright at his side, the belly settling late. He dabs his mouth with the napkin from the pocket, glances at his pink fingertips and hides them, flicks the wilted collar scroll upright (it flops again), and forgets to blink for ten seconds.
-- **Walk:** a quick, dainty shuffle: 0.16 m steps at 4.5 a second, feet parallel and slightly pigeon-toed, clogs going tok-tok-tok, the body dead level, the train hissing behind. He pauses at every threshold.
+- **Idle:** rocks heel to heel with his hands at the shelf and the ladle sloped forward under his chin, the belly settling late. He dabs his mouth with the napkin from the pocket, glances at his pink fingertips and hides them, flicks the wilted collar scroll upright (it flops again), and forgets to blink for ten seconds.
+- **Walk:** a quick, dainty shuffle: 0.16 m steps at 4.5 a second, feet parallel and slightly pigeon-toed, clogs going tok-tok-tok, the body dead level, the train hissing behind. He pauses at every threshold. Walking with the party (twice his pace) the suit carries him in the glide rather than the clogs going any faster.
 - **Run:** his legs cannot do it, so after one two-footed kick the suit carries him. He floats bolt upright with no lean, clogs dangling toe-down 6 cm off the ground, cape panels flared to show the red lining and the train streaming, in sudden silence. He stops with a double tok and a belly overshoot, and the tin rattles.
 - **Jump:** no crouch. He bobs up like a balloon while CapeL and CapeR yaw out into a bell that shows the lining. He hangs for half a second and parachutes down with one hand pressing his tie flat, and the train curl arrives late.
 - **Hurt:** the turtle. His head sinks 4 cm, the belly squashes, the collar claps forward until only two pale eyes show over its red rim, and he rocks back 20 degrees on his heels and wobbles upright in three damped swings. He cannot be knocked over.
@@ -402,7 +402,7 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 #### Animation personality
 
 - **Idle:** mitts clasped on the belly shelf to keep the bell quiet and a slow belly breath, his lips moving as he counts the bells and one ear flicking to each. When Stook passes close, he goes still and stares at Stook's shin, a thread of drool appears, the tail starts to sweep on its own, and then he turns his back and counts the bells until it passes.
-- **Walk:** a heavy rolling waddle with the paws turned out, two of his steps to Stook's three, the belly arriving a beat late, paws slapping down, and Old Agnes clonking softly on every second footfall.
+- **Walk:** a heavy rolling waddle with the paws turned out, two of his steps to Stook's three at his own pace (0.9 m steps, about 1.15 a second; keeping up with Stook, whose pace is a third quicker, about 1.5 a second, still fewer than Stook's 1.7: his legs reach no further), the belly arriving a beat late, paws slapping down, and Old Agnes clonking softly on every second footfall.
 - **Run:** he hitches the front of the frock up in one mitten like someone crossing a puddle and lopes pitched 30 degrees forward, ears pinned, tongue out, every bell clattering. At top speed the free hand starts knuckling the ground.
 - **Jump:** a deep squat with the belly squashed onto thighs splayed no more than 30 degrees and the skirt shortened, a low heavy launch, the frock ballooning like a bell on the way down, and a flat-footed thud with every bell clashing once and the belly bouncing twice.
 - **Hurt:** a yelp, ears flat, eyes dimmed to the ashamed colour, tail tucked into the rip and both mitts clapped over the bell. He skids half a metre back on his heels and mumbles an apology.
@@ -438,7 +438,7 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 **The three outlines in words**
 
 - **Stook, a bent nail with a flag behind it.** A flat hat bar wider than the shoulders, its front lip rolled into a scroll. A big skull craned forward, the jaw the foremost point. A string of beads. Square coat-hanger shoulders with splintered stubs. A short teal box with a lit cage glowing in its front corner and a red mitten above it. A gap of sky with beads through it, a sacking hoop, two oat tubes, two pale sticks, two heavy boots. Behind him one thin line leans back from his waist, with a bell-shaped snuffer and a small hook at its top. He leans forward from the nape.
-- **Pomp, a beetroot with its root curled.** A red-edged scallop fan behind a wide pale dumpling face. Under it one round ball that leads with the belly, a brass ring with a red point on its near side. Two short accordion legs in block clogs. A dark cape cone behind with a short train ending in a red curl on the ground. A ladle held bowl-up beside him like a sceptre. He leans back. His outline is the only one longer than it is tall.
+- **Pomp, a beetroot with its root curled.** A red-edged scallop fan behind a wide pale dumpling face. Under it one round ball that leads with the belly, a brass ring with a red point on its near side. Two short accordion legs in block clogs. A dark cape cone behind with a short train ending in a red curl on the ground. A ladle carried bowl-up before him like a lowered sceptre, under his chin. He leans back. His outline is the only one longer than it is tall.
 - **Woolgather, a wolf's head on a bell.** Two tall ears, one kinked. A long straight muzzle thrust forward and down to a fat drip nose. Jagged scruff along the nape and over a low hump. A pale fleece roll with a bell on it. A deep pear belly, then a ragged bell of frock with brass clusters glinting on the near side. Thin pale shins on paddle paws, mittens hanging at the knees, and a straight tail out of the back. Everything on him hangs except the ears.
 - Fill ratios and areas are measured from the black-silhouette test, not estimated. Targets: Stook's outline must still win the "which one is the hero?" test at 200 px.
 
@@ -446,7 +446,7 @@ The Fallows is a farming valley where the harvest failed and then failed again. 
 
 | | Top of main mass | Highest point | Against the others |
 |---|---|---|---|
-| Pomp | 1.08 crown | 1.08 crown (collar 1.06, ladle bowl 1.05) | His eyes (0.94) are level with Stook's hips (0.93) and Woolgather's rope belt (0.92 in front) |
+| Pomp | 1.08 crown | 1.08 crown (collar 1.06; the ladle stays under his chin, bowl about 0.73) | His eyes (0.94) are level with Stook's hips (0.93) and Woolgather's rope belt (0.92 in front) |
 | Stook | 1.76 crown (1.68 slouched) | 2.17 tip of the stowed pole, behind him | His crown reaches Woolgather's shoulder joints (1.76) |
 | Woolgather | 2.06 crown (1.99 in his posture) | 2.35 ear tips | Nearly twice Pomp's height; the only wide tall mass |
 

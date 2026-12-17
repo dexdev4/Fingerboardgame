@@ -13,9 +13,11 @@
 // bar, which stands on a band of night (game.css): zoomed in, the body passes behind that edge
 // of the stage instead of under the dots and the slider. The face shot frames the whole head as
 // sculpted (figure.head: chin or muzzle tip to crown, hat or ear tips), so Woolgather's muzzle
-// and Stook's jaw stay above the band. A jump raises the framing by the jump's known peak from
-// the moment it is chosen, at any zoom, so the face never leaves the top of the picture and the
-// camera does not swing out to the whole figure for a hop.
+// and Stook's jaw stay above the band. A jump widens the framing from the moment it is chosen,
+// at any zoom, by what it is known to need: up by the jump's peak (from its take-off speed), and
+// zoomed in also down by the crouch and the landing's squash (the clips' `dip`); the face held
+// still meanwhile, so the head stays in the picture through the whole jump, and the camera does
+// not swing out to the whole figure for a hop.
 //
 // body[data-character] = the selected key, body[data-yaw] = its turntable angle (degrees),
 // body[data-clip] = the clip it is playing, body[data-game-size] = "1" | "0",
@@ -119,7 +121,7 @@ export function createGallery(ctx) {
   let active = false;
   // How much the framing is widened for a cheer or a tall signature (0..1, eased), how far (m)
   // it is raised for a jump (eased), and what was last written to the body's data attributes.
-  let reach = 0, framed = 0, lift = 0, shownYaw = NaN, shownClip = null, shownArrived = null;
+  let reach = 0, framed = 0, lift = 0, sink = 0, shownYaw = NaN, shownClip = null, shownArrived = null;
   // Each character's face, followed slowly: the middle of its head (world x, y on the ground,
   // z), the head's height `h` and half-width `w` (m) as posed.
   const face = actors.map(() => ({ x: 0, y: 0, z: 0, h: 0.4, w: 0.2, live: false }));
@@ -311,15 +313,16 @@ export function createGallery(ctx) {
     // its lowest point sits just above the stage's front edge (the band under the stage bar).
     // While a cheer or a tall signature plays (`reach`), the box takes in raised hands or Pomp at
     // Full Height and the zoom gives way to it (`framed`); a jump raises the box by its peak
-    // (`lift`) instead, so the whole move stays above the band at any zoom.
+    // (`lift`) and, zoomed in, lowers its bottom by the crouch (`sink`; the whole figure's box
+    // takes that in already), so the whole move stays between the top bar and the band.
     const z = framed;
     const fov = 34 - 8 * z, t = Math.tan((fov * Math.PI) / 360);
     const f = face[a.index], k = Math.min(1, z * 1.15);
     const bodyH = a.height * 1.2, faceH = Math.max(0.3, f.h * 1.12 + 0.06);
-    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * z) + reach * (0.3 * a.height + 0.6) + lift;
+    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * z) + reach * (0.3 * a.height + 0.6) + lift + sink * k;
     const wb = Math.max(Math.max(0.85, a.height * 0.5) * (hb / bodyH), (2 * f.w + 0.12) * k);
     const cx = a.x + (f.x - a.x) * k, cz = a.z + (f.z - a.z) * k;
-    const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3) + lift / 2;
+    const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3) + (lift - sink * k) / 2;
     const d = Math.max(hb / (2 * t * (area.h / H)), wb / (2 * t * (area.w / H)));
     pos.x = cx;
     pos.y = cy + d * (0.01 + 0.06 * z); // about level on the whole figure (the back row's heads stay low), a little above the face
@@ -332,21 +335,26 @@ export function createGallery(ctx) {
 
   /**
    * Where each face is: the span of its head's points as posed (chin or muzzle tip to crown or
-   * ear tips), on the ground (a jump is framed by `lift`, so the camera holds still through it),
-   * followed slowly.
+   * ear tips), on the ground, followed slowly. The span is as the camera sees it: a point nearer
+   * than the head's joint (Woolgather's muzzle, pointing at the lens) looks further out from it.
+   * The one jumping (`hold`) keeps its face's height and span: the jump is framed by `lift` and
+   * `sink`, so the camera holds still through it.
    */
-  function trackFace(dt) {
+  function trackFace(dt, hold = null) {
+    const cam = ctx.camera.position; // where it stood last frame
     for (let n = 0; n < actors.length; n++) {
       const a = actors[n], f = face[a.index], head = a.figure.bones.Head;
       let x = a.x, y = a.height * 0.88, z = a.z, hh = 0.3 * a.height, hw = 0.25 * a.height;
       if (head) {
         head.updateWorldMatrix(true, false);
         const e = head.matrixWorld.elements, pts = headPoints[a.index];
+        const depth = Math.max(0.3, cam.z - e[14]);
         let lo = Infinity, hi = -Infinity, wx = 0;
         for (let i = 0; i < pts.length; i++) {
           const p = pts[i];
-          const py = e[1] * p[0] + e[5] * p[1] + e[9] * p[2] + e[13];
-          const px = e[0] * p[0] + e[4] * p[1] + e[8] * p[2];
+          const near = depth / Math.max(0.3 * depth, cam.z - (e[2] * p[0] + e[6] * p[1] + e[10] * p[2] + e[14]));
+          const py = cam.y + (e[1] * p[0] + e[5] * p[1] + e[9] * p[2] + e[13] - cam.y) * near;
+          const px = (e[0] * p[0] + e[4] * p[1] + e[8] * p[2]) * near;
           if (py < lo) lo = py;
           if (py > hi) hi = py;
           wx = Math.max(wx, Math.abs(px));
@@ -357,11 +365,11 @@ export function createGallery(ctx) {
         hh = hi - lo;
         hw = wx;
       }
-      const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1;
+      const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1, ky = a === hold && f.live ? 0 : k;
       f.x += (x - f.x) * k;
-      f.y += (y - f.y) * k;
+      f.y += (y - f.y) * ky;
       f.z += (z - f.z) * k;
-      f.h += (hh - f.h) * k;
+      f.h += (hh - f.h) * ky;
       f.w += (hw - f.w) * k;
       f.live = true;
     }
@@ -386,7 +394,7 @@ export function createGallery(ctx) {
       active = false;
       dragging = false;
       yawVel = 0;
-      reach = framed = lift = 0;
+      reach = framed = lift = sink = 0;
       shownYaw = NaN;
       shownClip = shownArrived = null;
       delete document.body.dataset.character;
@@ -427,14 +435,21 @@ export function createGallery(ctx) {
       // Widen the framing at once for a cheer (or as much as the character's signature asks: the
       // signature clip's `reach`, Pomp's Full Height all of it), and ease back once it is over.
       // A jump raises it by the jump's peak (from its take-off speed) from the moment it is
-      // chosen, and lets go as it lands.
+      // chosen and lets go of that as it lands; it lowers it by the crouch and the landing's
+      // squash (the clips' `dip`) until it stands again.
       const wide = a.action === "cheer" ? 1 : a.action === "signature" ? a.anim.info("signature")?.reach || 0 : 0;
       reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 4)));
+      const jumping = a.mode === "windup" || a.mode === "air" || a.mode === "landing";
       const peak = a.mode === "windup" || a.mode === "air" ? (a.power * a.power) / (2 * GRAVITY) + 0.05 : 0;
-      lift += (peak - lift) * (1 - Math.exp(-dt * (peak > lift ? 12 : 4)));
+      const crouch = jumping ? a.anim.info("jump")?.dip || 0 : 0;
+      const dip = a.mode === "windup" ? crouch : jumping ? Math.max(crouch, a.anim.info("land")?.dip || 0) : 0;
+      lift += (peak - lift) * (1 - Math.exp(-dt * (peak > lift ? 12 : 6)));
+      sink = dip > sink ? dip : sink + (dip - sink) * (1 - Math.exp(-dt * 6)); // the crouch comes at once
       framed = zoom * (1 - reach);
-      trackFace(dt);
-      aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);
+      trackFace(dt, jumping ? a : null);
+      // Through a jump the camera keeps up quickly (the head rises within half a second of the
+      // press), so it is already framing the peak when he gets there.
+      aim(jumping ? 0.06 : director.distanceToGo > 1.5 ? 0.7 : 0.32);
       // For the browser test: written only when they change (no strings made per frame).
       const deg = Math.round((wrapAngle(a.yaw) * 180) / Math.PI), clip = a.anim.current || "", arrived = a.arrived;
       if (deg !== shownYaw) document.body.dataset.yaw = String((shownYaw = deg));

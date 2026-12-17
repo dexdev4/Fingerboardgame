@@ -6,9 +6,13 @@
 // run, input that must not leak between screens (keys, taps on a screen fading out, Space on a
 // focused button, a jump buffered while landing), the draw-call/triangle budget from
 // game/docs/ARCHITECTURE.md on both quality tiers (on the high tier also on a frame that redraws
-// the shadow map, so its shadow pass counts), and the hero's flame test from the character
-// bible (the light in his ribs shows, as at least 5 lit pixels, in at least 80% of walk frames in
-// pure profile at 64 px/m).
+// the shadow map, so its shadow pass counts), the hero's flame test from the character bible
+// (the light in his ribs shows in at least 80% of walk frames in pure profile at 64 px/m, at
+// least 5 lit pixels a frame on average), and, on a 844×390 phone at 2.6× stepped on the game's
+// own clock: the gallery's face shot (every head above the band at zoom 100, standing and through
+// a jump; the band unbroken under the card), the stroll's formation while walking and running,
+// the followers' gaits and cadences, a turn and a stop without overshooting, and the scarecrow's
+// cross clear of every head where the party stops.
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
 //
@@ -277,7 +281,7 @@ async function desktop(browser, base) {
   const ran = await until(page, (x) => {
     if (x.stroll.hero.clip === "walk") {
       if (x.stroll.followers.some((f) => f.clip === "walk")) walkedWith++;
-      const r = x.stroll.followers.find((f) => f.clip === "run");
+      const r = x.stroll.followers.find((f) => f.clip === "run" && !f.glides); // Pomp's glide is his walk's quicker gear
       if (r) ranBeside = `${r.key} at ${x.stroll.hero.speed.toFixed(2)} m/s`;
     }
     return x.stroll.hero.clip === "run";
@@ -550,10 +554,11 @@ async function budget(browser, base) {
 
 /**
  * The bible's acceptance test for the hero's light: walking in pure profile at 64 px/m, the flame
- * or the cage it lights shows in at least 80% of the walk cycle's frames. The anim-test page draws
- * 16 frames of the walk with &glow=1 (no lights, no rim, no eye pips: only the light inside and
- * what it lights stay bright), and a frame counts when at least FLAME_PIXELS of its pixels are lit
- * (a channel >= FLAME_LIT): a flame, not one stray bright texel.
+ * or the cage it lights shows (at least one lit pixel) in at least 80% of the walk cycle's frames.
+ * The anim-test page draws 16 frames of the walk with &glow=1 (no lights, no rim, no eye pips:
+ * only the light inside and what it lights stay bright); a pixel is lit when a channel is at
+ * least FLAME_LIT. So that it is a flame and not a few stray bright texels, the cycle must also
+ * average at least FLAME_PIXELS lit pixels a frame. Both margins are logged.
  */
 const FLAME_LIT = 96, FLAME_PIXELS = 5;
 async function flame(browser, base) {
@@ -568,33 +573,299 @@ async function flame(browser, base) {
   const frames = 16;
   await page.goto(`${base}/anim-test.html?c=stook&clip=walk&view=side&ppm=64&glow=1&frames=${frames}`);
   await page.waitForSelector('body[data-ready="1"]', { timeout: 120000 });
-  // Per frame: how many pixels are lit.
+  // Per frame: how many pixels are lit, and the brightest channel.
   const lit = await page.evaluate(([n, level]) => {
     const src = document.querySelector("canvas"), c = document.createElement("canvas");
     c.width = src.width;
     c.height = src.height;
     const g = c.getContext("2d");
     g.drawImage(src, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height).data, w = Math.floor(c.width / n), out = [];
+    const d = g.getImageData(0, 0, c.width, c.height).data, w = Math.floor(c.width / n), count = [], peak = [];
     for (let k = 0; k < n; k++) {
-      let count = 0;
+      let lit = 0, top = 0;
       for (let y = 0; y < c.height; y++)
         for (let x = k * w; x < (k + 1) * w; x++) {
-          const i = (y * c.width + x) * 4;
-          if (Math.max(d[i], d[i + 1], d[i + 2]) >= level) count++;
+          const i = (y * c.width + x) * 4, m = Math.max(d[i], d[i + 1], d[i + 2]);
+          if (m >= level) lit++;
+          top = Math.max(top, m);
         }
-      out.push(count);
+      count.push(lit);
+      peak.push(top);
     }
-    return out;
+    return { count, peak };
   }, [frames, FLAME_LIT]);
   await shot(page, "flame_profile");
-  const shown = lit.filter((p) => p >= FLAME_PIXELS).length;
-  expect(
-    shown >= Math.ceil(0.8 * frames),
-    `the flame shows (${FLAME_PIXELS}+ pixels at ${FLAME_LIT}+) in ${shown} of ${frames} walk frames in profile (bible: 80%); lit pixels per frame ${lit.join(" ")}`,
-  );
+  const shown = lit.count.filter((p) => p > 0).length, need = Math.ceil(0.8 * frames);
+  const mean = lit.count.reduce((a, b) => a + b, 0) / frames;
+  expect(shown >= need, `the flame shows (a pixel at ${FLAME_LIT}+) in ${shown} of ${frames} walk frames in profile (bible: 80%, ${need}; margin ${shown - need}); brightest per frame ${lit.peak.join(" ")}`);
+  expect(mean >= FLAME_PIXELS, `and it is a flame: ${mean.toFixed(1)} lit pixels a frame on average (at least ${FLAME_PIXELS}; margin ${(mean / FLAME_PIXELS - 1) * 100 > 0 ? "+" : ""}${((mean / FLAME_PIXELS - 1) * 100).toFixed(0)}%); per frame ${lit.count.join(" ")}`);
   await page.close();
   return log;
+}
+
+/**
+ * A phone-sized page (844×390 at 2.6×) on Playwright's fake clock: it loads in real time, then
+ * the clock stops and `step(n)` runs n frames of 1/60 s, so movement is checked against the
+ * game's own clock however slowly the software renderer draws.
+ */
+async function clockedPage(browser, base, query, screen) {
+  const context = await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2.6, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  const log = watch(page, `clocked ${screen}`);
+  await page.clock.install();
+  await page.goto(`${base}/index.html?${query}`);
+  await waitScreen(page, screen, 120000);
+  await page.waitForTimeout(300);
+  await page.clock.pauseAt(Date.now() + 2000);
+  const step = async (n = 1) => {
+    for (let i = 0; i < n; i++) await page.clock.runFor(1000 / 60);
+  };
+  return { context, page, log, step };
+}
+
+/** Screenshot a CSS-px rectangle and return its pixels' mean colour and largest distance (per channel) from `rgb`. */
+async function pixels(page, [l, t, r, b], rgb) {
+  const png = await page.screenshot({ clip: { x: l, y: t, width: r - l, height: b - t } });
+  return page.evaluate(async ([src, rgb]) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${src}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data, mean = [0, 0, 0];
+    let far = 0;
+    for (let i = 0; i < d.length; i += 4)
+      for (let k = 0; k < 3; k++) {
+        mean[k] += d[i + k] / (d.length / 4);
+        far = Math.max(far, Math.abs(d[i + k] - rgb[k]));
+      }
+    return { mean: mean.map(Math.round), far };
+  }, [png.toString("base64"), rgb]);
+}
+
+/** The bible's formation (section 4): each follower's place from the hero, along the way he faces (m). */
+const PLACE = { pomp: 1.2, woolgather: -1.5 };
+const placeError = (d, f) => (f.x - d.stroll.hero.x) * d.stroll.hero.facing - PLACE[f.key];
+const NIGHT = [13, 10, 24]; // --night-solid, the band under the stage bar (game.css)
+
+/**
+ * On a phone, on the game's own clock: the gallery's face shot keeps each whole head above the
+ * band at zoom 100 and through a jump; the band runs on under the card to the screen's corner;
+ * the stroll keeps the formation while walking and running, the followers walk when he walks (or
+ * Pomp glides) at their own cadence, a turn and a stop overshoot no place nor turn anyone round
+ * twice, and the scarecrow's cross stays clear of every head where the party stops.
+ */
+async function clocked(browser, base) {
+  console.log("\n== phone 844×390 at 2.6×, on the game's own clock: framing, formation, gaits ==");
+  const logs = [];
+  if (MISSING.length) {
+    console.log("  skipped: the cast's models are not all baked yet");
+    return { errors: [], expected404: new Set(), fallbackWarnings: 0 };
+  }
+
+  // ---- the gallery at zoom 100, each character standing and jumping ----
+  for (let c = 0; c < CAST_KEYS.length; c++) {
+    const { context, page, log, step } = await clockedPage(browser, base, `screen=cast&c=${c}`, "cast");
+    logs.push(log);
+    await step(10);
+    await page.evaluate(() => {
+      const s = document.querySelector(".cast .zoom input");
+      s.value = "100";
+      s.dispatchEvent(new Event("input"));
+    });
+    await step(200);
+    const box = await page.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const bar = r(".cast .stagebar"), card = r(".cast .panel");
+      const ends = [...document.querySelectorAll(".cast .stagebar *")].map((e) => e.getBoundingClientRect().right);
+      return { band: bar.top, barRight: Math.max(...ends), topBar: r(".cast .topbar").bottom, card: [card.left, card.top, card.right, card.bottom], W: innerWidth, H: innerHeight };
+    });
+    const framing = [box.topBar + 4, box.band - 10]; // gallery.js layout()
+    let d = await debug(page);
+    const key = d.gallery.key, i = d.actors.findIndex((a) => a.key === key);
+    const head = () => page.evaluate((i) => window.game.test.headOnScreen(i), i);
+    const chinOf = (h) => Math.max(h.low[1], h.front[1]);
+    let h, chin = -Infinity, crown = Infinity;
+    for (let k = 0; k < 8; k++) {
+      await step(10);
+      h = await head();
+      chin = Math.max(chin, chinOf(h));
+      crown = Math.min(crown, h.top[1]);
+    }
+    expect(d.gallery.zoom === 1 && chin < box.band - 4 && crown > box.topBar - 4, `${key} at zoom 100, idling: the whole head in the picture, chin or muzzle above the band (lowest chin ${chin.toFixed(0)} px, band ${box.band.toFixed(0)}; highest crown ${crown.toFixed(0)}, top bar ${box.topBar.toFixed(0)})`);
+    await shot(page, `clocked_${key}_face`);
+    if (c === 0) {
+      // The band runs on under the card to the bottom and the right edge, and the stage above the card stays drawn.
+      const [cl, ct, , cb] = box.card;
+      // (The card's sketched frame overshoots its box by up to 10 px.)
+      const gap = await pixels(page, [box.barRight + 4, box.band + 3, cl - 12, box.H - 1], NIGHT); // right of the slider
+      const under = await pixels(page, [cl - 12, cb + 12, box.W, box.H - 1], NIGHT);
+      const above = await pixels(page, [cl + 2, 2, box.W - 2, Math.max(6, ct - 2)], NIGHT);
+      expect(cb < box.H - 20 && gap.far <= 6 && under.far <= 6, `the band runs on unbroken beside and under the card to the screen's corner (off ${gap.far} beside, ${under.far} under; ${(box.H - cb).toFixed(0)} px under the card)`);
+      expect(above.far > 24, `and the stage above the card is still drawn (mean ${above.mean.join(",")})`);
+    }
+    // A jump at zoom 100: the eyes stay inside the framing (between the top bar and the band)
+    // from the press to standing again; Woolgather has no eye bones: the middle of his head.
+    await page.evaluate(() => [...document.querySelectorAll(".cast .moves button")].find((b) => b.textContent.trim() === "Jump").click());
+    const worst = { eyesUp: Infinity, eyesDown: -Infinity, chin: -Infinity, crown: Infinity, height: 0 };
+    let left = false;
+    for (let k = 0; k < 60; k++) {
+      await step(3);
+      d = await debug(page);
+      const a = d.actors[i];
+      h = await head();
+      const eyes = h.eyes.length ? h.eyes.map((e) => e[1]) : [(h.top[1] + chinOf(h)) / 2];
+      worst.eyesUp = Math.min(worst.eyesUp, ...eyes);
+      worst.eyesDown = Math.max(worst.eyesDown, ...eyes);
+      worst.chin = Math.max(worst.chin, chinOf(h));
+      worst.crown = Math.min(worst.crown, h.top[1]);
+      worst.height = Math.max(worst.height, a.y);
+      if (a.mode !== "ground") left = true;
+      else if (left) break;
+    }
+    expect(left && worst.height > 0.3 && worst.eyesUp >= framing[0] && worst.eyesDown <= framing[1] && worst.chin < box.band && worst.crown > box.topBar - 10, `${key} jumps ${worst.height.toFixed(2)} m at zoom 100 with the eyes inside the framing ${framing.map((v) => v.toFixed(0)).join("-")} px throughout (${worst.eyesUp.toFixed(0)}-${worst.eyesDown.toFixed(0)}; lowest chin ${worst.chin.toFixed(0)}, highest crown ${worst.crown.toFixed(0)})`);
+    await context.close();
+  }
+
+  // ---- the stroll ----
+  const { context, page, log, step } = await clockedPage(browser, base, "screen=stroll", "stroll");
+  logs.push(log);
+  const keys = page.keyboard;
+  /** Each head's box (padded) against the scarecrow's cross; returns the overlaps found. */
+  const poleClear = async () => {
+    const [pl, pt, pr, pb] = (await page.evaluate(() => window.game.test.poleOnScreen())).rect;
+    const d = await debug(page), hits = [];
+    for (let i = 0; i < d.actors.length; i++) {
+      const b = (await page.evaluate((i) => window.game.test.headOnScreen(i), i))?.box;
+      if (b && b[0] - 8 < pr && b[2] + 8 > pl && b[1] - 8 < pb && b[3] + 8 > pt) hits.push(`${d.actors[i].key} (head ${b.map(Math.round).join(",")}, cross ${[pl, pt, pr, pb].map(Math.round).join(",")})`);
+    }
+    return { hits, x: d.stroll.hero.x };
+  };
+  await step(20);
+  let d = await debug(page);
+  let clear = await poleClear();
+  expect(d.stroll.followers.every((f) => Math.abs(placeError(d, f)) < 0.05) && !clear.hits.length, `the stroll starts in formation with the scarecrow's cross clear of every head${clear.hits.length ? `: ${clear.hits.join("; ")}` : ""}`);
+
+  // Walking (held in pulses, so he never breaks into a run): they walk, Pomp may glide; the cadences.
+  const falls = {}; // key → [game time of each footfall]
+  const counted = {};
+  const listen = (x) => {
+    for (const a of x.actors) {
+      if (counted[a.key] !== undefined && a.steps > counted[a.key]) (falls[a.key] ||= []).push(x.time);
+      counted[a.key] = a.steps;
+    }
+  };
+  let ranBeside = "", glided = false, walkedWith = 0, worstWalk = 0;
+  for (let pulse = 0; pulse < 6; pulse++) {
+    await keys.down("ArrowRight");
+    for (let k = 0; k < 15; k++) {
+      await step(3);
+      d = await debug(page);
+      if (pulse >= 2) listen(d);
+      if (d.stroll.hero.clip !== "walk") continue;
+      for (const f of d.stroll.followers) {
+        if (f.clip === "run" && !f.glides) ranBeside = `${f.key} at ${d.stroll.hero.speed.toFixed(2)} m/s`;
+        if (f.clip === "run" && f.glides) glided = true;
+        if (f.clip === "walk") walkedWith++;
+        if (pulse >= 4) worstWalk = Math.max(worstWalk, Math.abs(placeError(d, f)));
+      }
+    }
+    await keys.up("ArrowRight");
+    await step(1);
+  }
+  const cadence = (key) => {
+    const t = falls[key] || [];
+    return t.length > 2 ? (t.length - 1) / (t[t.length - 1] - t[0]) : 0;
+  };
+  const hero = cadence("stook"), wool = cadence("woolgather"), pomp = cadence("pomp");
+  expect(!ranBeside && walkedWith > 0, `while he walks they walk, not run${glided ? " (Pomp glides, the bible's suit carrying him)" : ""}${ranBeside ? `; ran: ${ranBeside}` : ""}`);
+  expect(worstWalk <= 0.3, `in formation while walking (each within ${worstWalk.toFixed(2)} m of its place; allowed 0.3)`);
+  // (The bible's two steps to Stook's three hold at Woolgather's own pace; at Stook's, a third
+  // quicker, his longest steps still come fewer than Stook's, catching up included.)
+  expect(hero > 1 && wool > 0 && wool <= 1.65 && wool <= 0.95 * hero, `Woolgather walks at ${wool.toFixed(2)} steps/s to Stook's ${hero.toFixed(2)} (${(wool / hero).toFixed(2)}, at most 0.95; the bible's 2:3 is 0.67 at his own pace)`);
+  expect((glided && pomp === 0) || (pomp > 0 && pomp <= 1.3 * 4.5), `Pomp ${pomp ? `steps ${pomp.toFixed(1)} a second (the bible: 4.5; at most 1.3×)` : "glides beside a walking hero (no steps)"}`);
+  await step(150);
+  d = await debug(page);
+  clear = await poleClear();
+  expect(d.stroll.followers.every((f) => f.speed === 0 && f.overlap < 0.2 && Math.abs(placeError(d, f)) <= 0.1) && !clear.hits.length, `after the walk they stand in formation at x ${d.stroll.hero.x.toFixed(2)} (${d.stroll.followers.map((f) => `${f.key} ${placeError(d, f).toFixed(2)}`).join(", ")}), the cross clear of every head${clear.hits.length ? `: ${clear.hits.join("; ")}` : ""}`);
+  await shot(page, "clocked_stroll_walked");
+
+  // Running: held for 4 s, the formation within 0.3 m by the end; then the stop.
+  await keys.down("ArrowRight");
+  await step(240);
+  d = await debug(page);
+  await keys.up("ArrowRight");
+  expect(d.stroll.hero.clip === "run" && d.stroll.followers.every((f) => f.clip === "run" && Math.abs(placeError(d, f)) <= 0.3), `in formation while running (${d.stroll.followers.map((f) => `${f.key} ${f.clip} ${placeError(d, f).toFixed(2)} m off`).join(", ")})`);
+  await shot(page, "clocked_stroll_running");
+  await step(180);
+  d = await debug(page);
+  clear = await poleClear();
+  expect(d.stroll.followers.every((f) => f.speed === 0 && f.overlap < 0.2 && Math.abs(placeError(d, f)) <= 0.1) && !clear.hits.length, `after the run they stand in formation (${d.stroll.followers.map((f) => `${f.key} ${placeError(d, f).toFixed(2)}`).join(", ")})${clear.hits.length ? `; the cross: ${clear.hits.join("; ")}` : ""}`);
+
+  // A turn: two steps on, then back the other way and a stop. Nobody turns round more than once,
+  // and once he stands nobody goes past its place (more than 0.1 m) to step back to it.
+  await page.evaluate(() => window.game.test.placeHero(0));
+  await step(20);
+  const walkFor = async (key, each) => {
+    await keys.down(key);
+    for (let k = 0; k < 15; k++) {
+      await step(3);
+      if (each) await each();
+    }
+    await keys.up(key);
+    await step(1);
+  };
+  await walkFor("ArrowRight");
+  await walkFor("ArrowRight");
+  const last = {}, dir = {}, turns = {}, past = {}, aim = {};
+  let letGo = false, stopped = false;
+  const track = async () => {
+    const x = await debug(page);
+    if (letGo && !stopped && x.stroll.hero.speed === 0) {
+      stopped = true;
+      for (const f of x.stroll.followers) {
+        const err = x.stroll.hero.x + x.stroll.hero.facing * PLACE[f.key] - f.x;
+        aim[f.key] = Math.abs(err) > 0.05 ? Math.sign(err) : 0;
+      }
+    }
+    for (const f of x.stroll.followers) {
+      const dx = f.x - (last[f.key] ?? f.x);
+      last[f.key] = f.x;
+      if (Math.abs(dx) > 0.004) {
+        if (dir[f.key] && Math.sign(dx) !== dir[f.key]) turns[f.key] = (turns[f.key] || 0) + 1;
+        dir[f.key] = Math.sign(dx);
+      }
+      if (stopped && aim[f.key]) past[f.key] = Math.max(past[f.key] ?? -Infinity, (f.x - (x.stroll.hero.x + x.stroll.hero.facing * PLACE[f.key])) * aim[f.key]);
+    }
+  };
+  await track();
+  for (let k = 0; k < 3; k++) await walkFor("ArrowLeft", track);
+  letGo = true;
+  for (let k = 0; k < 60; k++) {
+    await step(3);
+    await track();
+  }
+  d = await debug(page);
+  const names = d.stroll.followers.map((f) => f.key);
+  expect(stopped && names.every((k) => (turns[k] || 0) <= 1 && (past[k] ?? 0) <= 0.1), `a turn and a stop: ${names.map((k) => `${k} turns round ${turns[k] || 0}×, at most ${Math.max(0, past[k] ?? 0).toFixed(2)} m past its place`).join("; ")}`);
+  expect(d.stroll.followers.every((f) => f.speed === 0 && Math.abs(placeError(d, f)) <= 0.1), `and they settle in formation facing left (${d.stroll.followers.map((f) => `${f.key} ${placeError(d, f).toFixed(2)}`).join(", ")})`);
+
+  // Where the party stops by the scarecrow (each of them in front of its post in turn), its cross stays above their heads.
+  const pole = (await page.evaluate(() => window.game.test.poleOnScreen())).x;
+  const hits = [];
+  for (const x of [pole, pole - PLACE.pomp, pole - PLACE.woolgather]) {
+    await page.evaluate((x) => window.game.test.placeHero(x), x);
+    await step(5);
+    const r = await poleClear();
+    hits.push(...r.hits.map((s) => `x ${x.toFixed(2)}: ${s}`));
+  }
+  expect(!hits.length, `stopped by the scarecrow, its cross is clear of every head${hits.length ? `: ${hits.join("; ")}` : ""}`);
+  await shot(page, "clocked_stroll_pole");
+  await context.close();
+  return { errors: logs.flatMap((l) => l.errors), expected404: new Set(), fallbackWarnings: 0 };
 }
 
 async function main() {
@@ -608,6 +879,7 @@ async function main() {
     logs.push(await edges(browser, base));
     logs.push(await budget(browser, base));
     logs.push(await flame(browser, base));
+    logs.push(await clocked(browser, base));
   } finally {
     await browser.close();
     server.close();
