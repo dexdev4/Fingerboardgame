@@ -1,6 +1,10 @@
 // The Unlit Fallows: boot and run the app. One WebGL canvas shows the moonlit stage with the three
 // characters on it; three screens of DOM over it (title, cast gallery, stroll) move the camera
-// and the cast around that one stage. This file wires it together:
+// and the cast around that one stage. The fourth, play (ui/play.js), is the game: it has its own
+// stage (the fallow field), figures and scene, built the first time it is entered (behind the
+// curtain and the loading lantern) and kept. A screen with a `scene` is drawn instead of the
+// shared stage and runs its own figures and stage; its post(dt) runs after the director has
+// moved the camera. This file wires it together:
 //   renderer (engine/renderer.js) → stage (world/stage.js) → the cast's figures (chars/cast.js,
 //   the test puppet standing in for models that have not landed yet) → the troupe and the
 //   camera director (ui/) → the screens → the frame loop (engine/loop.js). The vignette and the
@@ -12,14 +16,14 @@
 // another request meanwhile changes where it goes instead of starting a second change.
 //
 // Query parameters (tests and screenshots):
-//   ?screen=title|cast|stroll   start there          ?c=<index>   the character (gallery; stroll leader)
+//   ?screen=title|cast|stroll|play   start there (play: ?seed=n the luck, ?weapon=staff|irons)          ?c=<index>   the character (gallery; stroll leader)
 //   ?quality=low|high           force the tier       ?still=1     freeze time after the first second
 //   ?stats=1                    a small frame counter in the corner
 //   ?twos=1                     the cast animated "on twos" (poses held 1/12 s, like stop-motion)
 //
 // For the Android shell: window.game = { onBack() → handled?, onPause(), onResume() }, plus
 // debug() (renderer.info and the state of every screen) and test hooks for the browser test.
-// The body says where it is: data-screen = title | cast | stroll (loading while it loads),
+// The body says where it is: data-screen = title | cast | stroll | play (loading while it loads),
 // data-ready = "1" once the screen can be used, data-tier = high | low.
 
 import * as THREE from "three";
@@ -36,18 +40,22 @@ import { refreshSketches } from "./ui/dom.js";
 import { createTitle } from "./ui/title.js";
 import { createGallery } from "./ui/gallery.js";
 import { createStroll } from "./ui/stroll.js";
+import { createPlay } from "./ui/play.js";
 
 // The module graph has loaded: index.html's boot watchdog stands down.
 window.__hhBooted = true;
 
 /** Shown on the title screen (keep in step with versionName in game/android/AndroidManifest.xml). */
 export const VERSION = "0.1";
-const SCREENS = ["title", "cast", "stroll"];
+const SCREENS = ["title", "cast", "stroll", "play"];
+/** Screens that teleport everyone (or change the stage): going into or out of one dips to black. */
+const DIPS = new Set(["stroll", "play"]);
 
 const query = new URLSearchParams(location.search);
 const still = query.get("still") === "1";
 const body = document.body;
-const loading = createLoading(document.getElementById("loading"));
+const loadingEl = document.getElementById("loading");
+let loading = createLoading(loadingEl);
 const notice = createNotice(document.getElementById("notice"));
 const curtain = createCurtain(document.querySelector(".curtain"), { instant: still });
 if (still) body.classList.add("still");
@@ -96,8 +104,21 @@ async function boot() {
   troupe.actors.forEach((a, i) => a.anim.update(2.3 + i * 3.7));
   const keys = createKeys();
 
-  const ctx = { stage, troupe, director, camera, view, canvas, keys, version: VERSION, query, curtain, go, back: () => window.game.onBack() };
-  const screens = { title: createTitle(ctx), cast: createGallery(ctx), stroll: createStroll(ctx) };
+  // The vignette and the grain: the last draw of every frame, at the canvas's resolution (it moves
+  // to the scene of the screen shown).
+  const film = createFilm();
+  stage.scene.add(film.mesh);
+  film.setPixelRatio(view.pixelRatio);
+
+  const ctx = {
+    stage, troupe, director, camera, view, canvas, keys, film, version: VERSION, query, curtain, go,
+    back: () => window.game.onBack(),
+    /** Draw one frame now (the browser test's stepped play), and hold or free the loop (play's pause card). */
+    redraw: () => loop.redraw(),
+    pause: (reason) => loop.pause(reason),
+    resume: (reason) => loop.resume(reason),
+  };
+  const screens = { title: createTitle(ctx), cast: createGallery(ctx), stroll: createStroll(ctx), play: createPlay(ctx) };
   const ui = document.getElementById("ui");
   for (const s of Object.values(screens)) {
     s.el.inert = true; // nothing takes input until it is the screen shown
@@ -124,9 +145,13 @@ async function boot() {
     const from = screen ? screen.name : null;
     delete body.dataset.ready;
     if (screen) screen.el.inert = true; // its buttons stop taking taps now, not after the fade
-    if (from && (name === "stroll" || from === "stroll")) {
+    if (from && (DIPS.has(name) || DIPS.has(from))) {
       pending = { name, params };
       curtain.close(() => {
+        if (unbuilt(screens[pending.name])) {
+          buildThenSwap(from); // pending stays set (and retargetable) while it builds
+          return;
+        }
         const p = pending;
         pending = null;
         if (screens[p.name] === screen) {
@@ -137,40 +162,66 @@ async function boot() {
     } else swap(next, name, params, from);
     return true;
   }
+  const unbuilt = (s) => !!s.build && !s.built;
+  /** Build the pending screen behind the loading lantern (the first entry into play), then show it. */
+  async function buildThenSwap(from) {
+    loadingEl.hidden = false;
+    loadingEl.style.display = "";
+    loadingEl.classList.remove("gone", "failed");
+    loading = createLoading(loadingEl);
+    loading.progress(0);
+    try {
+      await screens[pending.name].build((p, text) => loading.progress(p, text));
+    } catch (err) {
+      console.error(err);
+      loading.fail("The fields could not be set up", String(err?.message || err));
+      return;
+    }
+    const p = pending;
+    pending = null;
+    if (unbuilt(screens[p.name])) return;
+    if (screens[p.name] === screen) {
+      screen.el.inert = false;
+      readyAfter = loop.frames + 1;
+    } else swap(screens[p.name], p.name, p.params, from);
+    loading.done();
+  }
   function swap(next, name, params, from) {
     screen?.exit(name);
     keys.flush(); // a key pressed on the last screen is not acted on by this one
     screen = next;
     next.el.inert = false;
     body.dataset.screen = name;
+    const scene = next.scene ?? stage.scene;
+    if (film.mesh.parent !== scene) scene.add(film.mesh);
     next.layout?.();
     next.enter(params, from);
     requestAnimationFrame(() => refreshSketches(next.el));
     readyAfter = loop.frames + 1;
   }
 
-  // The vignette and the grain: the last draw of every frame, at the canvas's resolution.
-  const film = createFilm();
-  stage.scene.add(film.mesh);
-  film.setPixelRatio(view.pixelRatio);
-
   function update(dt) {
     screen?.update(dt);
-    troupe.update(dt);
+    const own = !!screen?.scene; // a screen with its own stage runs its own figures and stage
+    if (!own) troupe.update(dt);
     director.update(dt, view.width, view.height);
-    stage.update(dt, camera);
+    screen?.post?.(dt);
+    if (!own) stage.update(dt, camera);
     film.update(dt);
   }
 
   const stats = query.get("stats") === "1" ? document.body.appendChild(Object.assign(document.createElement("p"), { className: "stats" })) : null;
-  let statsAt = 0, shadowMoves = -1;
+  let statsAt = 0, shadowMoves = -1, shadowScene = null;
   function render() {
-    // The shadow map is drawn only when the stage moves its shadow box (nothing that casts moves).
-    if (stage.shadowMoves !== shadowMoves) {
-      shadowMoves = stage.shadowMoves;
+    // The shadow map is drawn only when the stage moves its shadow box (nothing that casts moves),
+    // or when the scene drawn changes.
+    const scene = screen?.scene ?? stage.scene, moves = screen?.scene ? screen.shadowMoves : stage.shadowMoves;
+    if (moves !== shadowMoves || scene !== shadowScene) {
+      shadowMoves = moves;
+      shadowScene = scene;
       view.updateShadows();
     }
-    view.render(stage.scene, camera);
+    view.render(scene, camera);
     if (!body.dataset.ready && screen && loop.frames >= readyAfter && !curtain.busy && (screen.ready ? screen.ready() : true)) body.dataset.ready = "1";
     if (stats && performance.now() - statsAt > 500) {
       statsAt = performance.now();
@@ -216,7 +267,7 @@ async function boot() {
     clearTimeout(restoreTimer);
     fit();
     try {
-      await view.renderer.compileAsync(stage.scene, camera);
+      await view.renderer.compileAsync(screen?.scene ?? stage.scene, camera);
     } catch {
       /* compiling early is only an optimisation */
     }
@@ -234,6 +285,7 @@ async function boot() {
       loop.pause("app");
       keys.clear();
       screens.stroll.release();
+      if (screen === screens.play) screens.play.pauseForApp(); // the pause card is up on return
     },
     onResume() {
       loop.resume("app");
@@ -270,6 +322,7 @@ async function boot() {
         })),
         gallery: screens.cast.state,
         stroll: screens.stroll.state,
+        play: screens.play.state,
       };
     },
     /** Hooks for the browser test. */
@@ -314,18 +367,23 @@ async function boot() {
         return { x: stage.spots.pole.x, rect: r };
       },
       go,
+      /** The play screen's hooks (ui/play.js) while it is the screen shown, else null. */
+      get play() {
+        return screen === screens.play ? screens.play.test : null;
+      },
     },
   };
 
   // Build every shader before the first picture, and let the mist and the wind settle in.
   const first = SCREENS.includes(query.get("screen")) ? query.get("screen") : "title";
   const c = Number.parseInt(query.get("c") ?? "", 10);
+  if (unbuilt(screens[first])) await screens[first].build((p, text) => loading.progress(0.3 + 0.5 * p, text));
   loading.progress(0.8, "Raising the moon…");
   go(first, Number.isInteger(c) ? { c } : {});
   director.update(0, view.width, view.height);
   for (let i = 0; i < 180; i++) stage.update(1 / 30, camera);
   try {
-    await view.renderer.compileAsync(stage.scene, camera);
+    await view.renderer.compileAsync(screen?.scene ?? stage.scene, camera);
   } catch {
     /* compiling early is only an optimisation */
   }

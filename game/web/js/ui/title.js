@@ -1,6 +1,7 @@
 // The title screen: the whole moonlit set from afar with the three of them standing in the
 // line-up, each idling in its own time, while the camera drifts slowly over the field. The name
-// is cut from paper (logo.js); two big buttons lead to the cast gallery and the stroll.
+// is cut from paper (logo.js); three big buttons lead to the cast gallery, the stroll and the game
+// (play, "Into the fields", the primary one).
 // Android's back button closes the app from here (onBack returns false).
 
 import { STAGE_VIEWS } from "../world/stage.js";
@@ -19,16 +20,19 @@ const CLOSER = 4.5, LOWER = 0.55;
 export function createTitle(ctx) {
   const { stage, troupe, director, version } = ctx;
   const meet = press(h("button", { class: "btn big", type: "button" }, "Meet the cast"), () => ctx.go("cast"));
-  const stroll = press(h("button", { class: "btn big primary", type: "button" }, "Take a stroll"), () => ctx.go("stroll"));
+  const stroll = press(h("button", { class: "btn big", type: "button" }, "Take a stroll"), () => ctx.go("stroll"));
+  const fields = press(h("button", { class: "btn big primary", type: "button" }, "Into the fields"), () => ctx.go("play"));
   cut(meet, 11);
   cut(stroll, 23);
+  cut(fields, 29);
   sketch(meet, 31);
   sketch(stroll, 47);
+  sketch(fields, 53);
   const el = h(
     "section",
     { class: "screen title", "data-for": "title", "aria-label": "Title" },
     h("header", { class: "head" }, logo("The Unlit Fallows"), h("p", { class: "tagline" }, cut(h("span", {}, "Three odd souls, one long harvest night"), 5, 3))),
-    h("nav", { class: "actions" }, meet, stroll),
+    h("nav", { class: "actions" }, meet, stroll, fields),
     h("p", { class: "version" }, `v${version} · cast preview`),
   );
 
@@ -54,8 +58,10 @@ export function createTitle(ctx) {
     el,
     enter(params, from) {
       t = params.driftFrom ?? t;
-      lineUp(!from || from === "stroll");
-      if (!from || from === "stroll") {
+      // Back from a screen that dipped to black (the stroll moved everyone; play has its own stage and left them standing): at once.
+      const dipped = !from || from === "stroll" || from === "play";
+      lineUp(dipped);
+      if (dipped) {
         aim();
         director.snap();
       }
@@ -68,6 +74,7 @@ export function createTitle(ctx) {
     onBack: () => false,
     meetButton: meet,
     strollButton: stroll,
+    fieldsButton: fields,
   };
 
   /** The wide view, drifting: a slow figure-of-eight dolly and a gentle sway of the aim. */

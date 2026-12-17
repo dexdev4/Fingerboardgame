@@ -276,7 +276,42 @@ export const PROFILES = {
     land: { time: 0.86, squash: 0.28, bend: 30 },
     hurt: { time: 0.9, back: 26, twist: 18, pop: 0.12, spin: 360 },
     cheer: { time: 1.6, arms: 150, hop: 0.07 },
+    // Stook's moves (chars/moves.js): the staff, the hide, the hits and the lamp work. Their
+    // timings are the sim's (play/frames.js HERO_FRAMES), whatever the tempo. The rebuilt Strike a
+    // Light replaces the built-in signature (the name stays "strike" for the gallery's title).
+    moves: { tempo: 1 },
     signature: "strike",
+    // What his arms hold over the built-in clips (animator.carry, chosen by the play screen):
+    carry: {
+      // The staff drawn: both hands where the guard (moves.js, STAFF.guard) puts them, the reach
+      // points and the aimed hands as the guard solves them on his rig (hips frame, from the hips
+      // joint), so the fists hold the grips over a walk, a sneak or a jump. In the air and the
+      // flinches the points ride the chest, and a hit jolts the staff 15° up and 5 cm back.
+      staff: {
+        over: ["idle", "walk", "sneak", "jump", "fall", "land", "hurt", "hit", "dodge"],
+        ride: ["jump", "fall", "land", "hurt", "hit", "dodge"],
+        arms: {
+          left: { at: [-0.036, 0.195, 0.531], frame: "hips", pole: [1, -0.6, -0.2], hang: 0, hand: [-48, 130.5, -58.8] },
+          right: { at: [-0.271, -0.026, 0.14], frame: "hips", pole: [-0.3, -0.6, -1], hang: 0, hand: [2.4, 48.8, -85.1] },
+        },
+        act: { draw: 1, grip: 1, hold: 0 },
+        jolt: { tip: 15, back: 0.05 },
+      },
+      // The staff in his right hand alone (knocked down, rolling, grabbed): the clips own the arms.
+      held: { over: ["knocked", "roll", "grabbed", "shake"], act: { draw: 1, grip: 0 } },
+      // The flame cupped: the left mitt over it, 6 cm in front and a little up and to his left,
+      // so a sliver of the shrunken flame shows past its edge (design §4.1: it dims, it does not
+      // vanish). The right arm trails low and back for balance, clear of the cage's side, where
+      // the light shows in profile.
+      cup: {
+        over: ["idle", "walk", "sneak"],
+        arms: {
+          left: { anchor: "flame", at: [0.03, 0.04, 0.06], atW: 1, pole: [1, -0.4, -0.6], hang: 0 },
+          right: { out: 20, fwd: -30, elbow: 60, in: 10, hang: 0.3 },
+        },
+        act: { cup: 1 },
+      },
+    },
     springs: [
       { match: "jaw", jaw: 26 },
       { match: "hat|tip", stiffness: 14, damping: 0.22, drag: 0.08, gravity: 0.04, limit: 50 },

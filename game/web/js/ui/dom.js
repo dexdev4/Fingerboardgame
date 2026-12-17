@@ -155,4 +155,27 @@ export const ICONS = {
   body: svg(`<circle cx="24" cy="11.5" r="4.6" /><path d="M24.2 16.5c-.3 6.4-.1 12.3.2 17.6M15.6 22.4c5.6-1.5 11.4-1.6 17.1-.3M24.3 33.8l-5.6 9.5M24.4 33.9l5.2 9.4" />`),
   face: svg(`<path d="M24.1 8.4c8.2.1 13.2 6.3 13 15.1-.2 9.4-5.7 16.2-13.4 16.1-7.6-.2-12.9-6.9-12.8-16.3.1-8.6 5.2-14.9 13.2-14.9Z" /><path d="M18.4 21.6h.2M29.5 21.2h.2M18.6 30.4c3.6 2.2 7.4 2.1 10.9-.3" />`),
   size: svg(`<path d="M9.6 18.4V9.7h8.9M38.5 18.1V9.4h-8.7M9.4 29.8v8.7h8.8M38.6 30.2v8.4h-8.9" /><path d="M24.1 18.8v10.6M20.6 24.2h7.3" />`),
+  // The play screen's controls (ui/playpad.js).
+  // Attack: the staff thrust forward, the hook at its head, two lines of speed behind it.
+  attack: svg(`<path d="M8.6 33.8 36.4 15.2" /><path d="M36.2 15.4c2.9-2.4 5.6-1.7 6.1.6.4 2-1.1 3.6-3.4 3.4" /><path d="M7.9 22.4l7.6-4.6M12.6 40.2l8.4-5.1" />`),
+  // Strike a Light: a flame bursting into rays.
+  strike: svg(`<path d="M24.2 13.6c4.8 5.9 6.6 10.5 5.6 14.5-.9 3.4-3.4 5.3-5.8 5.3-3 0-5.4-2.4-5.6-5.9-.2-3.9 2.5-8 5.8-13.9Z" /><path d="M24.1 5.2v3.6M37.9 11.4l-2.6 2.5M42.6 25.6h-3.7M10.2 11.2l2.7 2.6M5.6 25.8h3.6M24.3 39.2v3.4" />`),
+  // Shake free: a zig-zag between two arrow heads.
+  shake: svg(`<path d="M8.8 24.4l5.4-6.9 5.6 13.2 5.7-13.4 5.4 13.1 5.6-12.8 3.6 6.6" /><path d="M10.2 13.4 5.9 18.1l4.1 4.8M37.8 25.4l4.3 4.6-4.1 4.7" />`),
+  // Dodge: a quick hop back, an arc arrow curling away behind a short line of ground.
+  dodge: svg(`<path d="M35.6 32.4c-1.6-9.8-6.4-15.6-12.6-15.9-5.4-.3-9.9 3.6-12.4 9.4" /><path d="M16.4 25.4l-6.1 1.4-1.6-6.4" /><path d="M7.9 39.6c10.6-.6 21.3-.4 32.4.4" />`),
+  // Hands, by what they would do: plant the staff (a post going into the ground), light a lamp
+  // (a lantern), lift a latch (a bar and an arrow up), climb an empty post (a post with a rung),
+  // pull the staff out of the ground, drop off the post.
+  plant: svg(`<path d="M24.1 6.4c.3 10.2.1 20.4-.2 30.6" /><path d="M18.6 26.8l5.4 6.6 5.6-6.5" /><path d="M8.9 39.8c10.2-.9 20.4-.8 30.5.2" />`),
+  lamp: svg(`<path d="M20.4 9.6c.1-2.6 1.6-3.9 3.7-3.9 2.2.1 3.6 1.5 3.6 4" /><path d="M15.6 12.8l16.9-.4-1.3 24.6-14.4.3z" /><path d="M24.2 18.9c2.7 3.4 3.5 5.8 3 7.6-.5 1.9-1.9 2.9-3.1 2.9-1.4 0-2.7-1.1-2.9-3-.2-2 1.4-4.3 3-7.5Z" /><path d="M13.6 40.2l20.9-.4" />`),
+  latch: svg(`<path d="M7.6 30.4c11.2-.7 22.1-.6 33 .3" /><path d="M24.3 26.2c-.2-6.6-.1-12.8.2-18.6" /><path d="M18.9 13.1l5.6-6.2 5.4 6.4" /><path d="M9.8 37.6c9.6-.5 19.1-.4 28.6.2" />`),
+  rung: svg(`<path d="M24.2 6.8c.4 11.3.2 22.6-.3 33.6" /><path d="M11.4 15.6c8.4-.6 16.8-.6 25.3.2" /><path d="M16.2 28.6l7.6-5.6 7.9 5.4" />`),
+  pull: svg(`<path d="M24.1 41.4c-.3-10.3-.1-20.5.3-30.8" /><path d="M18.4 16.3l6.1-6.6 5.8 6.8" /><path d="M8.6 34.2c10.4-.8 20.8-.7 31 .2" />`),
+  drop: svg(`<path d="M10.4 9.8c9.3-.6 18.5-.5 27.6.2" /><path d="M24.2 14.6c.2 7.4.1 14.8-.3 22.2" /><path d="M18.4 31.4l5.6 6.4 5.7-6.3" />`),
+  // Cup: a mitt curled round a small flame.
+  cup: svg(`<path d="M24.3 10.6c3.6 4.5 4.9 7.9 4.2 10.9-.7 2.7-2.6 4.1-4.5 4.1-2.3 0-4.2-1.8-4.4-4.6-.2-3 1.9-6.2 4.7-10.4Z" /><path d="M9.4 22.6c.6 9.4 6.8 15.4 14.9 15.6 8.4.2 14.8-6.2 15.1-15.8" /><path d="M39.2 22.8c-1.8-2.8-4-3.6-6.2-2.4" />`),
+  // Staff: draw or stow it (the staff slanting across, its hook up top, an arrow round).
+  staff: svg(`<path d="M13.4 41.6 32.8 9.8" /><path d="M32.6 10c3.4-2.2 6.4-1.1 6.6 1.6.1 2.1-1.6 3.4-3.9 3.1" /><path d="M8.4 21.6c.6-5.8 3.7-10 8.6-12.3" /><path d="M13.2 7.6l3.9 1.8-1.6 4" />`),
+  pause: svg(`<path d="M17.4 11.6c.3 8.4.2 16.6-.2 24.8M30.6 11.4c.4 8.5.3 16.8-.1 25" />`),
 };

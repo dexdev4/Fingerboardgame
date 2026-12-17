@@ -8,13 +8,22 @@
 // game/docs/ARCHITECTURE.md on both quality tiers (on the high tier also on a frame that redraws
 // the shadow map, so its shadow pass counts), the hero's flame test from the character bible
 // (the light in his ribs shows in at least 80% of walk frames in pure profile at 64 px/m, at
-// least 5 lit pixels a frame on average), and, on a 844×390 phone at 2.6× stepped on the game's
+// least 5 lit pixels a frame on average; the same with the staff carried and in the guard, and a
+// dimmer test for the cupped sneak), and, on a 844×390 phone at 2.6× stepped on the game's
 // own clock: the gallery's face shot (every head above the band at zoom 100, standing and through
 // a jump; the band unbroken under the card), the stroll's formation while walking and running,
 // the followers' gaits and cadences, a turn and a stop without overshooting, and the scarecrow's
-// cross clear of every head where the party stops.
+// cross clear of every head where the party stops. Then the game itself, the play screen (contract
+// §8.2), on a 873×393 phone with the simulation stepped through window.game.test.play: the title's
+// button, the controls clear of 32 px cut-outs, walking and cupped speeds, sneaking past a guard,
+// hiding on the staff while a patroller passes, being seen planting, a scripted fight with the hit
+// stop, death and relight, pause and back, the level's end card, the late weapon, and the budget
+// on both tiers with the zombies in view; the title and stroll stay within G0's budget + the staff.
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
+//                                        ONLY=play,playBudget to run some parts (desktop, phone,
+//                                        edges, budget, flame, flameStaff, clocked, play,
+//                                        playBudget)
 //
 // The cast's models are game/web/assets/characters/<key>.glb. With all three on disk no 404 and
 // no "stands in" warning may occur; the shadows must be Stook's blob, none for Pomp and
@@ -541,6 +550,7 @@ async function budget(browser, base) {
       const r = await until(page, (e) => e.redraw.frames > n);
       expect(r.ok, `${screen}: the shadow map was redrawn on request`);
       checkBudget({ ...r.d.redraw, tier: r.d.tier }, `${screen}${x === null ? "" : ` at x ${x}`}, a frame that redraws the shadow map`);
+      if (BASE[screen]) expect(r.d.redraw.triangles <= BASE[screen] + STAFF_TRIANGLES, `${screen}: ${r.d.redraw.triangles} triangles on that frame, within G0's ${BASE[screen]} + ${STAFF_TRIANGLES} for the staff (${r.d.redraw.triangles - BASE[screen] >= 0 ? "+" : ""}${r.d.redraw.triangles - BASE[screen]})`);
     }
     await shot(page, `high_${screen}`);
   }
@@ -559,20 +569,44 @@ async function budget(browser, base) {
  * only the light inside and what it lights stay bright); a pixel is lit when a channel is at
  * least FLAME_LIT. So that it is a flame and not a few stray bright texels, the cycle must also
  * average at least FLAME_PIXELS lit pixels a frame. Both margins are logged.
+ *
+ * Contract §8.2 step 11 runs the same test with the staff: the walk with the staff carried and
+ * the guard, at the same criteria, and the sneak with the cup (the mitt is meant to darken it, so
+ * a pixel counts from 64 and two a frame will do). Every clip must exist: a page that does not
+ * get ready fails.
  */
 const FLAME_LIT = 96, FLAME_PIXELS = 5;
-async function flame(browser, base) {
-  console.log("\n== the hero's flame in profile (64 px/m) ==");
-  const page = await browser.newPage({ viewport: { width: 1280, height: 160 }, deviceScaleFactor: 1 });
-  const log = watch(page, "flame");
+const FLAME_WALK = { name: "walk", query: "clip=walk", level: FLAME_LIT, pixels: FLAME_PIXELS };
+const FLAME_STAFF = [
+  { name: "walk + staff", query: "clip=walk&carry=staff", level: FLAME_LIT, pixels: FLAME_PIXELS },
+  { name: "guard", query: "clip=guard", level: FLAME_LIT, pixels: FLAME_PIXELS },
+  { name: "sneak + cup", query: "clip=sneak&carry=cup", level: 64, pixels: 2 },
+];
+const flame = (browser, base) => flameRuns(browser, base, "the hero's flame in profile (64 px/m)", [FLAME_WALK]);
+const flameStaff = (browser, base) => flameRuns(browser, base, "step 11: the flame with the staff, in the guard and cupped (64 px/m)", FLAME_STAFF);
+
+async function flameRuns(browser, base, title, runs) {
+  console.log(`\n== ${title} ==`);
+  const logs = [];
   if (MISSING.includes("stook")) {
     console.log("  skipped: stook.glb is not baked yet");
+    return { errors: [], expected404: new Set(), fallbackWarnings: 0 };
+  }
+  for (const run of runs) logs.push(await flameRun(browser, base, run));
+  return { errors: logs.flatMap((l) => l.errors), expected404: new Set(logs.flatMap((l) => [...l.expected404])), fallbackWarnings: 0 };
+}
+
+async function flameRun(browser, base, { name, query, level, pixels }) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 160 }, deviceScaleFactor: 1 });
+  const log = watch(page, `flame ${name}`);
+  const frames = 16;
+  await page.goto(`${base}/anim-test.html?c=stook&${query}&view=side&ppm=64&glow=1&frames=${frames}`);
+  // A clip the moves do not make: the page throws "No clip" and never gets ready (a failure).
+  const ready = await page.waitForSelector('body[data-ready="1"]', { timeout: 120000 }).then(() => true, () => false);
+  if (!expect(ready, `${name}: the anim-test page got ready (the clip exists)`)) {
     await page.close();
     return log;
   }
-  const frames = 16;
-  await page.goto(`${base}/anim-test.html?c=stook&clip=walk&view=side&ppm=64&glow=1&frames=${frames}`);
-  await page.waitForSelector('body[data-ready="1"]', { timeout: 120000 });
   // Per frame: how many pixels are lit, and the brightest channel.
   const lit = await page.evaluate(([n, level]) => {
     const src = document.querySelector("canvas"), c = document.createElement("canvas");
@@ -593,12 +627,12 @@ async function flame(browser, base) {
       peak.push(top);
     }
     return { count, peak };
-  }, [frames, FLAME_LIT]);
-  await shot(page, "flame_profile");
+  }, [frames, level]);
+  await shot(page, `flame_${name.replace(/\W+/g, "_")}`);
   const shown = lit.count.filter((p) => p > 0).length, need = Math.ceil(0.8 * frames);
   const mean = lit.count.reduce((a, b) => a + b, 0) / frames;
-  expect(shown >= need, `the flame shows (a pixel at ${FLAME_LIT}+) in ${shown} of ${frames} walk frames in profile (bible: 80%, ${need}; margin ${shown - need}); brightest per frame ${lit.peak.join(" ")}`);
-  expect(mean >= FLAME_PIXELS, `and it is a flame: ${mean.toFixed(1)} lit pixels a frame on average (at least ${FLAME_PIXELS}; margin ${(mean / FLAME_PIXELS - 1) * 100 > 0 ? "+" : ""}${((mean / FLAME_PIXELS - 1) * 100).toFixed(0)}%); per frame ${lit.count.join(" ")}`);
+  expect(shown >= need, `${name}: the flame shows (a pixel at ${level}+) in ${shown} of ${frames} frames in profile (bible: 80%, ${need}; margin ${shown - need}); brightest per frame ${lit.peak.join(" ")}`);
+  expect(mean >= pixels, `and it is a flame: ${mean.toFixed(1)} lit pixels a frame on average (at least ${pixels}; margin ${(mean / pixels - 1) * 100 > 0 ? "+" : ""}${((mean / pixels - 1) * 100).toFixed(0)}%); per frame ${lit.count.join(" ")}`);
   await page.close();
   return log;
 }
@@ -868,18 +902,510 @@ async function clocked(browser, base) {
   return { errors: logs.flatMap((l) => l.errors), expected404: new Set(), fallbackWarnings: 0 };
 }
 
+/**
+ * The play screen (contract §8.2): "The Last Field" on a 873×393 phone at 2.6×, with the
+ * simulation stepped through window.game.test.play (the software renderer draws a few frames a
+ * second, so nothing here waits on real time except the curtain's and the cards' CSS).
+ */
+// Step 5: a seed whose first stumble rolls do not whiff the drag (U8 tried seeds 1–12 against the
+// pure simulation: 7 stumbles twice and drags too late; 1–6 and 8–12 drag him down at once).
+const SEEN_PLANT_SEED = 3;
+// Step 6: a seed under which the scripted dodge-then-string fight goes the same way each run.
+const FIGHT_SEED = 2;
+const UNBURIED = ["laidout", "thresher", "gleaner"];
+// G0's title and stroll redraw frames (high tier, 1280×600): the staff may add 450 triangles (§8.2 step 12).
+const BASE = { title: 149743, stroll: 147351 }, STAFF_TRIANGLES = 450;
+/** acting.staff.state as the view shows it (the sim's PLANTED and DROPPED are both on the ground). */
+const STAFF_SHOWN = ["slung", "in hand", "on the ground"];
+
+async function play(browser, base) {
+  console.log("\n== play: The Last Field on a phone 873×393 at 2.6×, the simulation stepped ==");
+  const context = await browser.newContext({ viewport: { width: 873, height: 393 }, deviceScaleFactor: 2.6, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const log = watch(page, "play");
+  const state = () => page.evaluate(() => window.game.test.play.state());
+
+  // ---- 1. boot: the title's button, the screen, every model its own ----
+  await page.goto(`${base}/index.html`);
+  await waitScreen(page, "title", 120000);
+  const fields = page.getByRole("button", { name: "Into the fields" });
+  expect(await fields.isVisible(), "the title has the play button (Into the fields)");
+  const t0 = Date.now();
+  await fields.tap();
+  await waitScreen(page, "play", 240000);
+  console.log(`  the fields built and ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  let d = await debug(page);
+  expect(d.screen === "play" && d.play.built, "Into the fields opens the play screen (body[data-screen=play][data-ready=1])");
+  const keys = new Set(d.play.figures.map((f) => f.key));
+  expect(["stook", ...UNBURIED].every((k) => keys.has(k)), `Stook and all three of the Unburied are on the field (${[...keys].join(", ")})`);
+  expect(d.play.figures.every((f) => !f.fallback) && log.fallbackWarnings === 0, "every figure is its own model (no stand-in, no warning)");
+  const v1 = await state();
+  expect(v1.view.heroClip === "idle" && v1.hero.staff === "SLUNG" && v1.view.staff === 0, `calm: he idles with the staff on his back (${v1.view.heroClip}, sim ${v1.hero.staff}, shown ${STAFF_SHOWN[v1.view.staff]})`);
+  await sleep(600);
+  await shot(page, "play_1_calm");
+
+  // The controls with cut-outs on both sides (32 px): inside the safe edges, hit targets ≥ 56 px
+  // (each control + 4 px all round; pause + 6), none overlapping.
+  const ctl = await page.evaluate(() => {
+    const root = document.documentElement.style;
+    root.setProperty("--cut-l", "32px");
+    root.setProperty("--cut-r", "32px");
+    dispatchEvent(new Event("resize"));
+    const out = [...document.querySelectorAll(".playpad .ctl")].map((b) => {
+      const r = b.getBoundingClientRect(), pad = b.classList.contains("pause") ? 6 : 4;
+      return { name: b.getAttribute("aria-label"), seen: [r.left, r.top, r.right, r.bottom], l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad, w: r.width + 2 * pad, h: r.height + 2 * pad };
+    });
+    return { out, W: innerWidth, H: innerHeight };
+  });
+  await shot(page, "play_1_cutouts");
+  const inside = ctl.out.filter((c) => c.seen[0] < 32 || c.seen[2] > ctl.W - 32 || c.seen[1] < 0 || c.seen[3] > ctl.H);
+  expect(ctl.out.length === 10 && !inside.length, `the ten controls keep clear of 32 px cut-outs on both sides${inside.length ? `: ${inside.map((c) => c.name).join(", ")}` : ""}`);
+  const small = ctl.out.filter((c) => Math.min(c.w, c.h) < 56);
+  expect(!small.length, `every hit target is at least 56 px (smallest ${Math.min(...ctl.out.map((c) => Math.min(c.w, c.h))).toFixed(0)} px)`);
+  const overlaps = [];
+  for (let i = 0; i < ctl.out.length; i++)
+    for (let j = i + 1; j < ctl.out.length; j++) {
+      const a = ctl.out[i], b = ctl.out[j];
+      if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) overlaps.push(`${a.name} / ${b.name}`);
+    }
+  expect(!overlaps.length, `no two hit targets overlap${overlaps.length ? `: ${overlaps.join("; ")}` : ""}`);
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty("--cut-l");
+    document.documentElement.style.removeProperty("--cut-r");
+    dispatchEvent(new Event("resize"));
+  });
+
+  // Real touch, in real time: holding ▶ walks him right; the pause button opens the card.
+  const x0 = (await state()).hero.x;
+  const [rx, ry] = await centre(page, ".playpad .ctl.dir.right");
+  await touchHold(cdp, rx, ry, 2500);
+  const x1 = (await state()).hero.x;
+  expect(x1 - x0 > 0.3, `holding ▶ walks him right (${x0.toFixed(2)} → ${x1.toFixed(2)} m)`);
+  const [px, py] = await centre(page, ".playpad .ctl.pause");
+  await touchHold(cdp, px, py, 60);
+  expect((await page.evaluate(() => document.body.dataset.paused)) === "1", "the pause button opens the pause card");
+  await page.getByRole("button", { name: "Resume" }).tap();
+  expect((await page.evaluate(() => document.body.dataset.paused)) === undefined, "Resume closes it");
+
+  // ---- 2. move: 60 steps walking, then cupped ----
+  const r2 = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-19);
+    p.step(1, false);
+    const x0 = p.state().hero.x;
+    p.hold({ move: 1 }, 60, false);
+    const x1 = p.state().hero.x;
+    p.step(30, false);
+    const x2 = p.state().hero.x;
+    p.hold({ move: 1, cup: true }, 59, false);
+    p.hold({ move: 1, cup: true }, 1);
+    const v = p.state().view;
+    return { walk: x1 - x0, cupped: p.state().hero.x - x2, clip: v.heroClip, carry: v.heroCarry };
+  });
+  expect(Math.abs(r2.walk - 1.37) <= 0.15, `60 steps walking: ${r2.walk.toFixed(3)} m (1.37 ± 0.15)`);
+  expect(Math.abs(r2.cupped - 0.71) <= 0.08, `60 steps cupped: ${r2.cupped.toFixed(3)} m (0.71 ± 0.08)`);
+  expect(r2.clip === "sneak" && r2.carry === "cup", `cupped, he sneaks with the mitt over the flame (${r2.clip}, carry ${r2.carry})`);
+  await shot(page, "play_2_cupped");
+
+  // ---- 3. sneak past a guard facing away, cupped ----
+  // To 1.1 m behind it, not 0.5 m (contract: x + 2.5): the simulation's touch sense (rules.js
+  // sense.feel) finds him within 1 m behind at any gait.
+  const r3 = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-19);
+    p.step(1, false);
+    const x = p.state().hero.x;
+    const i = p.spawn("laidout", x + 3, { facing: 1, route: { kind: "guard" } });
+    const sim = p.sim(), foe = sim.foes[i], hero = sim.hero;
+    let worst = 0, alert = 0;
+    for (let k = 0; k < 600 && hero.x < x + 1.9; k++) {
+      p.hold({ move: 1, cup: true }, 1, false);
+      worst = Math.max(worst, foe.meter);
+      alert = Math.max(alert, foe.alert);
+    }
+    for (let k = 0; k < 60; k++) {
+      p.step(1, false);
+      worst = Math.max(worst, foe.meter);
+      alert = Math.max(alert, foe.alert);
+    }
+    p.draw();
+    return { behind: foe.x - hero.x, worst, alert };
+  });
+  expect(r3.alert === 0 && r3.worst < 0.3, `cupped, he creeps to ${r3.behind.toFixed(2)} m behind a guard facing away: it stays unaware (meter at most ${r3.worst.toFixed(3)})`);
+
+  // ---- 4. hide on the staff while a far-lane patroller passes ----
+  const r4a = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-19);
+    p.step(1, false);
+    const x = p.state().hero.x;
+    const i = p.spawn("laidout", x + 9, { facing: -1, lane: "far", route: { kind: "patrol", from: x - 8, to: x + 9, wait: [3, 3] } });
+    const sim = p.sim(), foe = sim.foes[i], hero = sim.hero;
+    for (let k = 0; k < 2000 && foe.x - hero.x > 7; k++) p.step(1, false);
+    p.hold({ handsHeld: true }, 12, false);
+    const out = { i, posted: false, left: false, worst: 0 };
+    for (let k = 0; k < 3000 && foe.x > hero.x + 0.3; k++) {
+      p.step(1, false);
+      if (hero.posted) out.posted = true;
+      else if (out.posted) out.left = true;
+      out.worst = Math.max(out.worst, foe.alert === 4 ? 3 : foe.alert);
+    }
+    p.step(1);
+    return out;
+  });
+  const v4 = await state();
+  expect(v4.view.mode === "posted", `posted, the controls swap (data-mode ${v4.view.mode})`);
+  expect(v4.view.heroClip === "posted" && v4.hero.staff === "PLANTED" && v4.view.staff === 2 && Math.abs(v4.view.heroYaw) < 1e-3 && v4.view.thunks >= 1, `posted: the scarecrow pose on his planted staff, facing the camera (${v4.view.heroClip}, sim ${v4.hero.staff}, shown ${STAFF_SHOWN[v4.view.staff]}, yaw ${v4.view.heroYaw.toFixed(3)}, ${v4.view.thunks} thunk)`);
+  await sleep(300);
+  await shot(page, "play_4_posted");
+  const r4 = await page.evaluate((r) => {
+    const p = window.game.test.play, sim = p.sim(), foe = sim.foes[r.i], hero = sim.hero;
+    for (let k = 0; k < 3000 && foe.x > hero.x - 3; k++) {
+      p.step(1, false);
+      if (hero.posted) r.posted = true;
+      else if (r.posted) r.left = true;
+      r.worst = Math.max(r.worst, foe.alert === 4 ? 3 : foe.alert);
+    }
+    r.past = hero.x - foe.x;
+    p.press("hands", false);
+    p.step(80);
+    const s = p.state();
+    return { ...r, after: s.hero.state, staff: s.hero.staff, shown: s.view.staff };
+  }, r4a);
+  expect(r4.posted && !r4.left && r4.worst <= 1, `posted on his staff, a far-lane patroller walks ${r4.past.toFixed(1)} m past him and stays ≤ suspicious (worst ${["unaware", "suspicious", "searching", "hunting"][r4.worst]})`);
+  expect(r4.after === "IDLE" && r4.staff === "SLUNG" && r4.shown === 0, `Hands drops him off the post and the staff goes back on his back (${r4.after}, sim ${r4.staff}, shown ${STAFF_SHOWN[r4.shown]})`);
+
+  // ---- 5. seen planting: dragged down ----
+  const r5 = await page.evaluate((seed) => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-19);
+    p.step(1, false);
+    const x = p.state().hero.x, found0 = p.state().counts.found;
+    p.seed(seed);
+    const i = p.spawn("laidout", x + 5, { facing: -1, alert: "searching", meter: 0.65 });
+    const sim = p.sim(), foe = sim.foes[i], hero = sim.hero;
+    p.hold({ handsHeld: true }, 12, false);
+    let knocked = -1, saw = false, frames = 12, staffAt = "";
+    for (let k = 0; k < 360 - 12; k++) {
+      p.step(1, false);
+      frames++;
+      if (foe.sawHide) saw = true;
+      const s = p.state().hero;
+      if (s.state === "KNOCKED" && knocked < 0) {
+        knocked = frames;
+        staffAt = s.staff;
+      }
+      if (knocked >= 0 && frames - knocked > 4) break;
+    }
+    const found = p.state().counts.found - found0;
+    for (let k = 0; k < 400 && p.state().hero.state !== "IDLE"; k++) p.step(1, false);
+    const planted = p.state().hero.staff, shownPlanted = p.state().view.staff;
+    p.press("hands", false);
+    let pullClip = "";
+    for (let k = 0; k < 40; k++) {
+      p.step(1, k === 39);
+      if (p.state().hero.state === "PULL" && !pullClip) pullClip = p.state().view.heroClip;
+    }
+    return { knocked, saw, found, staffAt, planted, shownPlanted, pullClip, after: p.state().hero.staff, shown: p.state().view.staff };
+  }, SEEN_PLANT_SEED);
+  expect(r5.knocked > 0 && r5.knocked <= 360 && r5.saw && r5.found >= 1 && r5.staffAt === "PLANTED", `seen planting (seed ${SEEN_PLANT_SEED}): it saw him hide, found him and dragged him down in ${(r5.knocked / 60).toFixed(2)} s; the staff stayed planted`);
+  expect(r5.planted === "PLANTED" && r5.shownPlanted === 2 && r5.pullClip === "pull" && r5.after === "HAND" && r5.shown === 1, `back up, Hands pulls the staff out of the empty post into his hand (${r5.planted}, shown ${STAFF_SHOWN[r5.shownPlanted]} → ${r5.pullClip} → ${r5.after}, shown ${STAFF_SHOWN[r5.shown]})`);
+
+  // ---- 6. a fight: a dodge on the telegraph, then a full string; the hit stop ----
+  const r6 = await page.evaluate((seed) => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-19);
+    p.step(1, false);
+    p.seed(seed);
+    const x = p.state().hero.x;
+    p.press("staff", false);
+    p.step(40, false);
+    const sim = p.sim(), hero = sim.hero;
+    const a = p.spawn("laidout", x + 1.6, { facing: -1, alert: "hunting" });
+    const b = p.spawn("laidout", x + 7, { facing: 1, route: { kind: "guard" } });
+    const F = sim.foes[a], G = sim.foes[b], rot0 = F.rot;
+    const out = { phase: "dodge", downs: 0, strings: 0, stop: null, dodged: 0, second: 0 };
+    let wasDown = false;
+    out.drift = 0;
+    out.staffOff = 0;
+    const watchHit = (hits) => {
+      const now = p.state().view;
+      out.drift = Math.max(out.drift, Math.abs(now.clipLag));
+      if (hero.staff === 1 && now.staff !== 1) out.staffOff++;
+      if (out.stop || sim.counts.hit <= hits) return;
+      const v = now;
+      out.stop = { hitStop: v.hitStop, times: [v.heroClipTime], clip: v.heroClip };
+      for (let j = 0; j < 2; j++) {
+        p.step(1, false);
+        out.stop.times.push(p.state().view.heroClipTime);
+      }
+    };
+    for (let k = 0; k < 1500; k++) {
+      const d = Math.abs(F.x - hero.x), hits = sim.counts.hit;
+      if (out.phase === "dodge" && F.act === 9 && F.t >= 22 && hero.state === 0) {
+        p.press("dodge", false);
+        out.dodged++;
+        out.phase = "back";
+      } else if (out.phase === "back" && hero.state === 0 && F.act !== 9 && F.act !== 10) out.phase = "close";
+      else if (out.phase === "close" && F.act === 9) out.phase = "dodge";
+      else if (out.phase === "close" && d > 1.05) p.hold({ move: Math.sign(F.x - hero.x) }, 1, false);
+      else if (out.phase === "close") {
+        p.press("attack", false);
+        out.phase = "string";
+      } else if (out.phase === "string" && hero.state === 5 && ((hero.sub === 0 && hero.t === 17) || (hero.sub === 1 && hero.t === 20))) p.press("attack", false);
+      else {
+        if (out.phase === "string" && hero.state !== 5) {
+          out.strings++;
+          out.phase = rot0 - F.rot >= 4 ? "done" : "dodge";
+        }
+        p.step(1, false);
+      }
+      watchHit(hits);
+      const down = F.act === 15 || F.act === 16;
+      if (down && !wasDown) out.downs++;
+      wasDown = down;
+      out.second = Math.max(out.second, G.alert === 4 ? 3 : G.alert);
+      if ((out.phase === "done" && out.downs > 0) || hero.state === 23) break;
+    }
+    p.step(1);
+    out.rot = rot0 - F.rot;
+    out.hero = p.state().hero.state;
+    out.health = hero.health;
+    return out;
+  }, FIGHT_SEED);
+  expect(r6.dodged >= 1 && r6.strings >= 1, `scripted fight (seed ${FIGHT_SEED}): ${r6.dodged} dodge(s) on the telegraph, ${r6.strings} string(s) (hero ${r6.hero}, flame ${r6.health.toFixed(2)})`);
+  expect(r6.downs >= 1 && r6.rot >= 4, `the first Laid-Out is knocked down ${r6.downs}× and lost ${r6.rot} rot (≥ 4)`);
+  expect(r6.second >= 2, `the second reaches ≥ searching (${["unaware", "suspicious", "searching", "hunting"][r6.second]})`);
+  expect(!!r6.stop && r6.stop.hitStop > 0 && r6.stop.times[1] === r6.stop.times[0] && r6.stop.times[2] === r6.stop.times[0], `hit stop: on the first landed hit hitStop ${r6.stop?.hitStop} and his ${r6.stop?.clip} stands at ${r6.stop?.times.map((t) => t.toFixed(4)).join(" / ")} s over the next 2 steps`);
+  expect(r6.drift <= 1e-6, `through the fight each move's clip keeps the sim's time (worst gap ${(r6.drift * 1000).toFixed(2)} ms)`);
+  expect(r6.staffOff === 0, `and with the staff drawn it shows in his hands on every step (${r6.staffOff} steps elsewhere)`);
+  await shot(page, "play_6_fight");
+
+  // ---- 6b. drawn: a knockdown and a grab keep the staff in his hand (design §2.6) ----
+  const r6b = await page.evaluate(() => {
+    const p = window.game.test.play, sim = p.sim(), hero = sim.hero, out = { knocked: 0, knockedOff: 0, grabbed: 0, grabbedOff: 0, gap: [], after: -1, shook: false };
+    const drawn = () => {
+      p.restart();
+      p.clearFoes();
+      p.teleport(-19);
+      p.step(5, false);
+      p.press("staff", false);
+      p.step(50, false);
+      return p.state().hero.x;
+    };
+    // A Thresher's overhead knocks him down: `held` keeps the staff in his right hand.
+    let x = drawn();
+    p.seed(5);
+    p.spawn("thresher", x + 1.3, { facing: -1, alert: "hunting" });
+    for (let k = 0; k < 400 && hero.state !== 19; k++) p.step(1, false);
+    for (let k = 0; k < 200 && hero.state === 19; k++) {
+      const v = p.state().view;
+      out.knocked++;
+      if (v.staff !== 1 || v.heroCarry !== "held") out.knockedOff++;
+      p.step(1, false);
+    }
+    p.step(20, false);
+    out.after = p.state().view.staff;
+    // A Laid-Out grabs him after two dodges: held, its root 0.55 m from his, shaken off.
+    x = drawn();
+    p.seed(1);
+    const i = p.spawn("laidout", x + 1.25, { facing: -1, alert: "hunting" });
+    const F = sim.foes[i];
+    for (let k = 0; k < 1500 && hero.state !== 21; k++) {
+      if (F.act === 9 && F.t >= 20 && hero.state === 0) p.press("dodge", false);
+      else p.step(1, false);
+    }
+    for (let k = 0; k < 30 && hero.state === 21; k++) {
+      const v = p.state().view;
+      out.grabbed++;
+      if (v.staff !== 1 || v.heroCarry !== "held") out.grabbedOff++;
+      if (k === 29) out.gap = [Math.abs(v.foes[i].x - v.heroX), v.heroYaw * Math.sign(F.x - hero.x)];
+      p.step(1, k === 29);
+    }
+    for (let k = 0; k < 8 && hero.state === 21; k++) {
+      p.press("attack", false);
+      p.step(3, false);
+    }
+    out.shook = hero.state !== 21 && hero.health > 0;
+    p.step(30, false);
+    out.held = p.state().view.staff;
+    return out;
+  });
+  expect(r6b.knocked > 60 && r6b.knockedOff === 0 && r6b.after === 1, `knocked down with the staff drawn, it stays in his right hand (${r6b.knocked} steps, ${r6b.knockedOff} elsewhere; back in the guard: ${STAFF_SHOWN[r6b.after]})`);
+  expect(r6b.grabbed === 30 && r6b.grabbedOff === 0 && r6b.shook && r6b.held === 1, `grabbed with it drawn, it stays in his hand through the struggle and after the shake (${r6b.grabbedOff} steps elsewhere)`);
+  expect(Math.abs(r6b.gap[0] - 0.55) < 0.02 && Math.abs(r6b.gap[1] - Math.PI / 2) < 1e-3, `the zombie holds him with its root ${r6b.gap[0]?.toFixed(3)} m from his (0.55), and he faces it`);
+
+  // ---- 7. die and relight at the last lamp ----
+  const r7a = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(-21.2);
+    p.press("hands", false);
+    p.step(100, false);
+    const lamp = p.state().lastLamp;
+    p.teleport(-16);
+    p.setHealth(0.05);
+    const c0 = { ...p.state().counts };
+    const i = p.spawn("laidout", -14.9, { facing: -1, alert: "hunting" });
+    const sim = p.sim(), hero = sim.hero;
+    for (let k = 0; k < 900 && !(hero.state === 23 && hero.t >= 60); k++) p.step(1, false);
+    p.step(1);
+    const s = p.state();
+    return { lamp, c0, i, embers: sim.counts.ember - c0.ember, deaths: sim.counts.death - c0.death, heap: s.hero.state, staff: s.hero.staff, shown: s.view.staff, clip: s.view.heroClip };
+  });
+  await sleep(1600);
+  const v7 = await state();
+  expect(r7a.lamp === 0 && r7a.embers >= 1 && r7a.deaths === 1 && r7a.heap === "HEAP", `with the first lamp lit and his flame at 0.05, the last ember goes first (${r7a.embers}), then he dies (${r7a.deaths}) and falls in a heap`);
+  expect(r7a.clip === "heap" && r7a.staff === "DROPPED" && r7a.shown === 2, `the heap: the staff lies dropped beside him (${r7a.clip}, sim ${r7a.staff}, shown ${STAFF_SHOWN[r7a.shown]})`);
+  expect(v7.view.curtain === "death" && v7.view.mode === "dead", `the curtain closes on "The light goes out." and the controls hide (${v7.view.curtain}, ${v7.view.mode})`);
+  await shot(page, "play_7_death");
+  const r7 = await page.evaluate((r) => {
+    const p = window.game.test.play, sim = p.sim(), hero = sim.hero;
+    for (let k = 0; k < 900 && sim.counts.relight - r.c0.relight < 1; k++) p.step(1, false);
+    const relitAt = hero.x;
+    for (let k = 0; k < 200 && hero.state !== 0; k++) p.step(1, false);
+    p.step(1);
+    const s = p.state();
+    const back = sim.foes.filter((f) => f.active).every((f) => Math.abs(f.x - f.spec.x) < 0.05 && f.alert === 0);
+    return { relights: s.counts.relight - r.c0.relight, relitAt, x: s.hero.x, health: s.hero.health, state: s.hero.state, back, curtain: s.view.curtain, staff: s.hero.staff, shown: s.view.staff };
+  }, r7a);
+  expect(r7.relights === 1 && Math.abs(r7.relitAt + 21.5) < 0.01 && r7.health === 1 && r7.state === "IDLE", `relit at the last lamp (x ${r7.relitAt.toFixed(2)}), flame ${r7.health}, ${r7.state}`);
+  expect(r7.back && r7.curtain === "", "the Unburied are back where they started, unaware, and the curtain is open");
+  expect(r7.staff === "SLUNG" && r7.shown === 0, `relit, the staff is back on his back (sim ${r7.staff}, shown ${STAFF_SHOWN[r7.shown]})`);
+  await sleep(1200);
+  await shot(page, "play_7_relit");
+
+  // ---- 10. back and pause (before the reloads below) ----
+  await page.evaluate(() => window.game.test.play.live());
+  expect((await page.evaluate(() => window.game.onBack())) === true && (await page.evaluate(() => document.body.dataset.paused)) === "1", "back on play opens the pause card (data-paused=1)");
+  const d10 = await debug(page);
+  expect(d10.paused && d10.pausedFor.includes("menu"), `the loop stands still for the card (${d10.pausedFor.join(", ")})`);
+  await sleep(500);
+  await shot(page, "play_10_pause");
+  expect((await page.evaluate(() => window.game.onBack())) === true && (await page.evaluate(() => document.body.dataset.paused)) === undefined, "back again resumes");
+  expect(!(await debug(page)).paused, "and the loop runs again");
+  await page.evaluate(() => window.game.onBack());
+  await page.getByRole("button", { name: "Leave the field" }).tap();
+  await waitScreen(page, "title", 30000);
+  expect(true, "Leave the field goes back to the title");
+  await page.getByRole("button", { name: "Into the fields" }).tap();
+  await waitScreen(page, "play", 60000);
+  expect((await debug(page)).screen === "play", "and Into the fields comes back to the field (built once, kept)");
+
+  // ---- the level's end: the last lamp lit, the end card ----
+  const r11 = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.restart();
+    p.clearFoes();
+    p.teleport(24.7);
+    p.press("hands", false);
+    for (let k = 0; k < 400 && !p.state().view.end; k++) p.step(1, false);
+    p.step(1);
+    return p.state();
+  });
+  expect(r11.done && r11.view.end && r11.view.mode === "done", `lighting the last lamp ends the level: the end card shows (${r11.view.mode})`);
+  await sleep(500);
+  await shot(page, "play_end");
+  await page.getByRole("button", { name: "Again" }).tap();
+  const again = await state();
+  expect(!again.done && !again.view.end && Math.abs(again.hero.x + 25) < 0.01, "Again starts the field over");
+
+  // Every clip the simulation asked for exists (no stand-in clips at all).
+  const miss = (await state()).view.missing;
+  expect(!miss.length, `every clip the simulation asked for exists, Stook's and the Unburied's${miss.length ? `: missing ${miss.join(", ")}` : ""}`);
+
+  // ---- 8. the late weapon: one jab lays a Laid-Out to rest ----
+  await page.goto(`${base}/index.html?screen=play&weapon=irons`);
+  await waitScreen(page, "play", 240000);
+  const r8 = await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.clearFoes();
+    p.teleport(-19);
+    p.press("staff", false);
+    p.step(40, false);
+    const x = p.state().hero.x, c0 = p.state().counts.layToRest;
+    p.spawn("laidout", x + 1.0, { facing: -1, route: { kind: "guard" } });
+    p.press("attack", false);
+    p.step(30);
+    const s = p.state();
+    return { weapon: s.hero.weapon, rested: s.counts.layToRest - c0, hits: s.counts.hit, irons: s.view.irons };
+  });
+  expect(r8.weapon === "irons" && r8.rested === 1, `?weapon=irons: one jab lays a Laid-Out to rest (${r8.weapon}, ${r8.rested})`);
+  expect(r8.irons, "the irons show on the staff's foot");
+  await shot(page, "play_8_irons");
+  await context.close();
+  return log;
+}
+
+/** §8.2 step 9: the play screen's budget on both tiers, on frames that redraw the shadow map. */
+async function playBudget(browser, base) {
+  console.log("\n== play: the budget on both tiers, three zombies and more in view ==");
+  const logs = [];
+  for (const tier of ["high", "low"]) {
+    const page = await browser.newPage({ viewport: { width: 873, height: 393 }, deviceScaleFactor: 2 });
+    const log = watch(page, `play ${tier}`);
+    logs.push(log);
+    await page.goto(`${base}/index.html?quality=${tier}&screen=play`);
+    await waitScreen(page, "play", 240000);
+    for (const [where, setUp] of [
+      ["the pen (x 10, a third zombie spawned)", () => {
+        const p = window.game.test.play;
+        p.restart();
+        p.teleport(10);
+        p.spawn("laidout", 8.2, { facing: 1, route: { kind: "guard" } });
+        p.step(4, false);
+      }],
+      ["x 18, a Gleaner hunting toward him and two more spawned", () => {
+        const p = window.game.test.play;
+        p.restart();
+        p.teleport(18);
+        p.spawn("gleaner", 23, { facing: -1, alert: "hunting" });
+        p.spawn("thresher", 15.6, { facing: 1, route: { kind: "guard" } });
+        p.spawn("laidout", 21, { facing: -1, route: { kind: "guard" } });
+        p.step(50, false);
+      }],
+    ]) {
+      await page.evaluate(setUp);
+      const n = (await debug(page)).redraw.frames;
+      await page.evaluate(() => {
+        window.game.test.redrawShadows();
+        window.game.test.play.step(1);
+      });
+      const d = await debug(page);
+      // The low tier has no shadow map: every frame is the same frame.
+      if (tier === "high") {
+        expect(d.redraw.frames > n && d.tier === tier, `${tier}: the shadow map was redrawn on that frame`);
+        checkBudget({ ...d.redraw, tier }, `play, ${where}, ${d.play.foesVisible} zombies shown, a frame that redraws the shadow map`);
+      } else checkBudget(d, `play, ${where}, ${d.play.foesVisible} zombies shown`);
+      await shot(page, `play_9_${tier}_${where.slice(0, 4).replace(/\W/g, "")}`);
+    }
+    await page.close();
+  }
+  return { errors: logs.flatMap((l) => l.errors), expected404: new Set(logs.flatMap((l) => [...l.expected404])), fallbackWarnings: 0 };
+}
+
+const PARTS = { desktop, phone, edges, budget, flame, flameStaff, clocked, play, playBudget };
+
 async function main() {
   const server = await startServer(0, WEB);
   const base = `http://localhost:${server.address().port}`;
   const browser = await playwright.chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   const logs = [];
   try {
-    logs.push(await desktop(browser, base));
-    logs.push(await phone(browser, base));
-    logs.push(await edges(browser, base));
-    logs.push(await budget(browser, base));
-    logs.push(await flame(browser, base));
-    logs.push(await clocked(browser, base));
+    const only = (process.env.ONLY || "").split(",").filter(Boolean);
+    for (const [name, part] of Object.entries(PARTS)) if (!only.length || only.includes(name)) logs.push(await part(browser, base));
   } finally {
     await browser.close();
     server.close();

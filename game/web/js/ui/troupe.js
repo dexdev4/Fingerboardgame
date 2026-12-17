@@ -6,6 +6,9 @@
 //     at his pace, quicker steps rather than a run);
 //   - turns smoothly toward a heading, walks to a spot by itself (goTo) or is driven frame by
 //     frame by a screen (control = "manual": locomote(), turnTo() and its own x/z);
+//   - or is driven from outside (control = "driven": the play screen's simulation says where it
+//     is, which way it faces and how fast it goes each frame through drive(), and which one-shot
+//     clip it plays through playClip(); no steering, no jump physics of its own);
 //   - jumps with a ballistic arc (jump → fall → land clips; the animator keeps the hips on the
 //     ground, so the actor lifts the whole figure), also straight out of a landing (hopping
 //     again does not wait for the land clip to end), plays one-shot moves (cheer, signature)
@@ -24,8 +27,12 @@
 //
 //   const troupe = createTroupe(stage.scene, figures, CAST, { tier, twos, light });
 //       twos: animate on twos; light: the direction planar shadows are thrown along (stage.shadowLight)
+//       an entry's `keyLight` (optional) is its cast key's strength (default CAST_KEY; the
+//       Unburied take ENEMY_KEY, chars/enemies.js)
 //   troupe.actors[i]: { cast, figure, anim, x, y, z, yaw, speed, mode, shadow, ... }  (see Actor)
-//   troupe.update(dt)    after the screens have steered the actors, before drawing
+//   troupe.update(dt)    after the screens have steered the actors, before drawing; an actor with
+//       `skip` set is passed over (the play screen's off-screen zombies), and its blob is hidden
+//       with it (as is any actor whose root is not visible)
 
 import * as THREE from "three";
 import { createAnimator } from "../chars/animator.js";
@@ -52,9 +59,10 @@ export class Actor {
    * @param {object} cast    the CAST entry
    * @param {object} figure  from makeFigure()
    * @param {number} index   place in CAST
-   * @param {{ twos?: boolean }} [options]  twos: the animator holds each pose for 1/12 s
+   * @param {{ twos?: boolean, profile?: object }} [options]  twos: the animator holds each pose
+   *   for 1/12 s; profile: an animation profile object to use instead of PROFILES[cast.profile]
    */
-  constructor(cast, figure, index, { twos = false } = {}) {
+  constructor(cast, figure, index, { twos = false, profile = null } = {}) {
     this.cast = cast;
     this.key = cast.key;
     this.figure = figure;
@@ -65,7 +73,7 @@ export class Actor {
     this.scale = figure.fallback && cast.standIn ? cast.standIn.height / modelHeight : 1;
     this.root.scale.setScalar(this.scale);
     this.height = modelHeight * this.scale;
-    this.anim = createAnimator(figure, PROFILES[cast.profile] || PROFILES.dummy, { twos });
+    this.anim = createAnimator(figure, profile || PROFILES[cast.profile] || PROFILES.dummy, { twos });
     /** The shadow it shows: "blob" | "planar" | "none" (createTroupe settles it). */
     this.shadow = figure.dress?.shadow === "none" ? "none" : "blob";
     /** Ground speed (m/s) of each gait at playback speed 1, for this figure's size. */
@@ -83,8 +91,19 @@ export class Actor {
     this.mode = "ground";
     this.timer = 0;
     this.power = 0;
-    /** "auto": walks to its goTo target and faces faceYaw by itself; "manual": a screen drives it. */
+    /**
+     * "auto": walks to its goTo target and faces faceYaw by itself; "manual": a screen steers it
+     * (locomote, turnTo); "driven": a simulation places it every frame (drive, playClip).
+     */
     this.control = "auto";
+    /** Passed over by troupe.update (not posed, its blob hidden): the play screen's zombies off screen. */
+    this.skip = false;
+    /**
+     * How much of this frame's time the clip advances (0..1; 1 normally). The play screen sets it
+     * from the simulation's hit stop: 0 holds the clip still while the acting layer, the springs
+     * and the dress keep moving with the real time (the flame still flickers).
+     */
+    this.clipRate = 1;
     this.target = null;
     this.faceYaw = 0;
     /** A one-shot move being played (cheer, signature...), or null. */
@@ -235,6 +254,48 @@ export class Actor {
     }
   }
 
+  /**
+   * Driven from outside (the play screen's simulation): put the actor where it is this frame,
+   * facing `yaw` (radians, 0 = the camera), going `speed` m/s (negative: backing away, the gait
+   * played backward). `gait` names the loop to play at the matching playback speed
+   * (speed / anim.speedOf(gait) × the figure's scale, so the feet do not slide): "idle", "walk",
+   * "run", "sneak", "lurch", "shamble" or any other loop (played at speed 1 when it has no
+   * ground speed); null leaves the clip alone (a one-shot from playClip is playing). `fade` (s)
+   * is the cross-fade into the gait (default 0.25). The object is read, not kept.
+   * @param {{ x: number, y?: number, z: number, yaw: number, speed?: number, gait?: string | null, fade?: number }} s
+   */
+  drive(s) {
+    this.control = "driven";
+    this.target = null;
+    this.x = s.x;
+    this.y = s.y || 0;
+    this.z = s.z;
+    this.yaw = s.yaw;
+    const v = s.speed || 0;
+    this.speed = v < 0 ? -v : v;
+    this.vy = 0;
+    this.mode = "ground";
+    if (s.gait) {
+      this.action = null;
+      const a = this.anim, base = a.speedOf(s.gait) * this.scale;
+      const rate = base > 1e-3 && (v > 1e-3 || v < -1e-3) ? v / base : 1;
+      if (a.current !== s.gait || a.done) a.play(s.gait, { fade: s.fade ?? 0.25, speed: rate });
+      else a.speed = rate;
+      this.gait = s.gait;
+    }
+  }
+
+  /**
+   * Play a clip the simulation asks for (a one-shot move, or a loop that is not a gait: guard,
+   * posted, down...). `opts` goes to anim.play as it is ({ fade, armFade, at, once, restart,
+   * speed }); `action` names the clip until the next drive() with a gait. Unknown clips throw
+   * (anim.play), so the caller checks anim.info(name) first.
+   */
+  playClip(name, opts) {
+    this.action = name;
+    this.anim.play(name, opts);
+  }
+
   /** Advance: steering (auto), the jump arc, the animator, then the figure's transform. */
   update(dt) {
     if (this.control === "auto") this.steer(dt);
@@ -265,7 +326,13 @@ export class Actor {
         this.applyGait();
       }
     }
-    this.anim.update(dt);
+    if (this.clipRate !== 1) {
+      // The hit stop: the clip's time stands (or creeps) while everything else keeps the real dt.
+      const a = this.anim, clip = a.current, speed = a.speed;
+      a.speed = speed * this.clipRate;
+      a.update(dt);
+      if (a.current === clip) a.speed = speed;
+    } else this.anim.update(dt);
     this.writeTransform();
     this.figure.dress?.update?.(dt);
     if (Math.abs(this.dimTarget - this.dim) > 1e-3) {
@@ -371,7 +438,7 @@ export function createTroupe(scene, figures, cast, { tier = "high", twos = false
   const actors = figures.map((f, i) => new Actor(cast[i], f, i, { twos }));
   for (const a of actors) {
     scene.add(a.root);
-    a.figure.dress?.setKey?.(PALETTE.light.castKey, CAST_KEY);
+    a.figure.dress?.setKey?.(PALETTE.light.castKey, a.cast.keyLight ?? CAST_KEY);
   }
 
   // Shadows: a little darker on the low tier, where the props cast none either.
@@ -397,11 +464,11 @@ export function createTroupe(scene, figures, cast, { tier = "high", twos = false
   const m = blobs.instanceMatrix.array;
 
   function update(dt) {
-    for (let i = 0; i < actors.length; i++) actors[i].update(dt);
+    for (let i = 0; i < actors.length; i++) if (!actors[i].skip) actors[i].update(dt);
     for (let i = 0; i < withBlob.length; i++) {
       const a = withBlob[i];
-      // The blob shrinks as the actor rises, and spreads a little with its size.
-      const s = 0.95 * a.scale * (1 - 0.45 * Math.min(1, a.y / 1.2)) * (0.7 + 0.3 * a.dim);
+      // The blob shrinks as the actor rises, and spreads a little with its size (none for one passed over or hidden).
+      const s = a.skip || !a.root.visible ? 0 : 0.95 * a.scale * (1 - 0.45 * Math.min(1, a.y / 1.2)) * (0.7 + 0.3 * a.dim);
       const o = i * 16;
       m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0;
       m[o + 4] = 0; m[o + 5] = 1; m[o + 6] = 0; m[o + 7] = 0;

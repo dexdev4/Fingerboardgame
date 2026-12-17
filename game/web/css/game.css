@@ -115,13 +115,15 @@ body[data-screen="title"] .screen.title button,
 body[data-screen="cast"] .screen.cast button,
 body[data-screen="cast"] .screen.cast input,
 body[data-screen="cast"] .screen.cast .panel,
-body[data-screen="stroll"] .screen.stroll button {
+body[data-screen="stroll"] .screen.stroll button,
+body[data-screen="play"] .screen.play button {
   pointer-events: auto;
 }
 
 body[data-screen="title"] .screen.title,
 body[data-screen="cast"] .screen.cast,
-body[data-screen="stroll"] .screen.stroll {
+body[data-screen="stroll"] .screen.stroll,
+body[data-screen="play"] .screen.play {
   opacity: 1;
   visibility: visible;
   transition: opacity 0.55s ease 0.12s, visibility 0s;
@@ -892,6 +894,362 @@ body[data-screen="stroll"] .screen.stroll {
   border-color: var(--pumpkin-line);
 }
 
+/* ---------- play ---------- */
+
+/* Where the side edges are (cut-outs included), measured by play.js for the edge chevrons. */
+.play .edge-probe {
+  position: absolute;
+  top: 0;
+  left: var(--edge-l);
+  right: var(--edge-r);
+  height: 0;
+  pointer-events: none;
+}
+
+/* The controls (design.md §3.1): each placed by its centre's distance from the physical edges,
+   shifted in by the cut-outs (--edge-l/r already hold a 14 px margin, --edge-thumb 22 px). The
+   hit target is the control plus 4 px all round. */
+.playpad {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.playpad .ctl {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.playpad .ctl::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.playpad .i {
+  display: none;
+  line-height: 0;
+}
+
+.playpad .ctl .icon {
+  width: 34px;
+  height: 34px;
+}
+
+.playpad .ctl.dir {
+  bottom: calc(var(--edge-thumb) - 1px);
+}
+
+.playpad .ctl.dir.left {
+  left: calc(var(--edge-l) + 7px);
+}
+
+.playpad .ctl.dir.right {
+  left: calc(var(--edge-l) + 107px);
+}
+
+.playpad .ctl.dir .i,
+.playpad .ctl.run .i,
+.playpad .ctl.jump .i,
+.playpad .ctl.cup .i,
+.playpad .ctl.staff .i,
+.playpad .ctl.pause .i,
+.playpad[data-mode="explore"] .attack .i-attack,
+.playpad[data-mode="posted"] .attack .i-strike,
+.playpad[data-mode="grabbed"] .attack .i-shake,
+.playpad .dodge .i-dodge,
+.playpad[data-mode="grabbed"] .dodge .i-shake,
+.playpad[data-hands="plant"] .hands .i-plant,
+.playpad[data-hands="lamp"] .hands .i-lamp,
+.playpad[data-hands="latch"] .hands .i-latch,
+.playpad[data-hands="rung"] .hands .i-rung,
+.playpad[data-hands="pull"] .hands .i-pull,
+.playpad[data-hands="drop"] .hands .i-drop {
+  display: block;
+}
+
+.playpad[data-mode="grabbed"] .dodge .i-dodge,
+.playpad[data-mode="posted"] .hands .i,
+.playpad[data-mode="posted"] .hands .i-plant,
+.playpad[data-mode="posted"] .hands .i-lamp,
+.playpad[data-mode="posted"] .hands .i-latch,
+.playpad[data-mode="posted"] .hands .i-rung,
+.playpad[data-mode="posted"] .hands .i-pull {
+  display: none;
+}
+
+.playpad[data-mode="posted"] .hands .i-drop {
+  display: block;
+}
+
+.playpad .ctl.attack {
+  right: calc(var(--edge-r) + 10px);
+  bottom: calc(var(--edge-thumb) + 2px);
+  width: 92px;
+  height: 92px;
+  border-radius: 50% 47% 52% 49%;
+  border-color: var(--pumpkin-line);
+  background: rgba(224, 113, 29, 0.3);
+}
+
+.playpad .ctl.attack .icon {
+  width: 44px;
+  height: 44px;
+}
+
+.playpad .ctl.jump {
+  right: calc(var(--edge-r) + 127px);
+  bottom: calc(var(--edge-thumb) - 9px);
+  width: 78px;
+  height: 78px;
+  border-color: var(--line);
+  background: rgba(13, 10, 24, 0.36);
+  border-radius: 48% 52% 50% 47%;
+}
+
+.playpad .ctl.jump .icon {
+  width: 38px;
+  height: 38px;
+}
+
+.playpad .ctl.dodge {
+  right: calc(var(--edge-r) + 13px);
+  bottom: calc(var(--edge-thumb) + 121px);
+  width: 70px;
+  height: 70px;
+  border-radius: 52% 48% 45% 55%;
+}
+
+.playpad .ctl.hands {
+  right: calc(var(--edge-r) + 116px);
+  bottom: calc(var(--edge-thumb) + 103px);
+  width: 70px;
+  height: 70px;
+  border-radius: 46% 54% 50% 49%;
+}
+
+.playpad .ctl.cup {
+  right: calc(var(--edge-r) + 222px);
+  bottom: calc(var(--edge-thumb) + 64px);
+  width: 64px;
+  height: 64px;
+  border-radius: 50% 46% 54% 49%;
+}
+
+.playpad .ctl.cup .icon,
+.playpad .ctl.dodge .icon,
+.playpad .ctl.hands .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.playpad .ctl.staff {
+  right: calc(var(--edge-r) + 18px);
+  bottom: calc(var(--edge-thumb) + 220px);
+  width: 56px;
+  height: 56px;
+  border-radius: 47% 53% 49% 51%;
+}
+
+.playpad .ctl.staff .icon {
+  width: 28px;
+  height: 28px;
+}
+
+.playpad .run-corner {
+  position: absolute;
+  top: var(--edge-t);
+  right: var(--edge-r);
+}
+
+.playpad .pause-corner {
+  position: absolute;
+  top: var(--edge-t);
+  left: var(--edge-l);
+}
+
+.playpad .ctl.run {
+  position: relative;
+}
+
+.playpad .ctl.pause {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px 9px 13px 8px / 9px 12px 8px 11px;
+}
+
+/* Its hit target: 44 + 12 = 56 px. */
+.playpad .ctl.pause::after {
+  inset: -6px;
+}
+
+.playpad .ctl.pause .icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 4;
+}
+
+/* The ring round Attack (the Strike's charge, posted) and round Attack and Dodge (the shake's
+   five presses, grabbed): a conic sweep to --k, cut into a band; grabbed, cut into five pips. */
+.playpad .ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  display: none;
+  pointer-events: none;
+  background: conic-gradient(var(--pumpkin-hot) calc(var(--k, 0) * 360deg), rgba(236, 227, 204, 0.16) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+
+.playpad[data-mode="posted"] .attack .ring,
+.playpad[data-mode="grabbed"] .attack .ring,
+.playpad[data-mode="grabbed"] .dodge .ring {
+  display: block;
+}
+
+.playpad[data-mode="grabbed"] .ring {
+  background:
+    repeating-conic-gradient(transparent 0 64deg, var(--night-solid) 64deg 72deg),
+    conic-gradient(var(--sick) calc(var(--k, 0) * 360deg), rgba(236, 227, 204, 0.16) 0);
+}
+
+/* Posted: the pad dims and cannot be used; Cup, Dodge and Staff hide. */
+.playpad[data-mode="posted"] .pad {
+  opacity: 0.3;
+}
+
+.playpad[data-mode="posted"] .pad .ctl {
+  pointer-events: none;
+}
+
+.playpad[data-mode="posted"] .cup,
+.playpad[data-mode="posted"] .dodge,
+.playpad[data-mode="posted"] .staff {
+  visibility: hidden;
+}
+
+/* Grabbed: only the shake is lit. */
+.playpad[data-mode="grabbed"] .pad,
+.playpad[data-mode="grabbed"] .jump,
+.playpad[data-mode="grabbed"] .hands,
+.playpad[data-mode="grabbed"] .cup,
+.playpad[data-mode="grabbed"] .staff,
+.playpad[data-mode="grabbed"] .run-corner {
+  opacity: 0.3;
+}
+
+/* Dead (the curtain takes over), done (the end card) and paused (the pause card): no controls. */
+.playpad[data-mode="dead"] .ctl,
+.playpad[data-mode="done"] .ctl,
+body[data-paused] .playpad .ctl {
+  visibility: hidden;
+}
+
+/* The lamp-lit line: a strip of dark paper up top, out of the thumbs' way. */
+.play .toast {
+  position: absolute;
+  top: calc(var(--edge-t) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 16px;
+  font-style: italic;
+  letter-spacing: 0.14em;
+  color: var(--pumpkin-hot);
+  text-shadow: 0 1px 2px var(--ink);
+  pointer-events: none;
+}
+
+.play .toast span {
+  display: inline-block;
+  padding: 0.4em 1.4em 0.45em;
+}
+
+.play .toast span::before {
+  background: var(--night-deep);
+}
+
+.play .toast[hidden],
+.play .card[hidden],
+.play .controls[hidden] {
+  display: none;
+}
+
+/* The pause card and the end card: a panel of night in the middle, the stage dimmed behind. */
+.play .card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l);
+  background: rgba(8, 6, 15, 0.62);
+  pointer-events: auto;
+}
+
+.play .card-title {
+  margin: 0;
+  font-size: clamp(20px, 1.6vw + 10px, 30px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: var(--bone);
+  text-shadow: 0 0 18px rgba(255, 128, 40, 0.3);
+}
+
+.play .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px 18px;
+  max-width: 720px;
+}
+
+.play .controls table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--bone-dim);
+}
+
+.play .controls th,
+.play .controls td {
+  padding: 2px 10px;
+  text-align: left;
+}
+
+.play .controls th {
+  font-weight: 600;
+  color: var(--bone);
+  letter-spacing: 0.06em;
+}
+
+@media (max-height: 430px) and (orientation: landscape) {
+  .play .card {
+    gap: 10px;
+  }
+  .play .card-actions .btn.big {
+    min-height: 50px;
+    min-width: 0;
+    padding: 0 20px;
+    font-size: 16px;
+  }
+  .play .controls table {
+    font-size: 11px;
+  }
+  .play .controls th,
+  .play .controls td {
+    padding: 1px 8px;
+  }
+}
+
+/* The controls diagram replaces the buttons' second row while it shows. */
+.play .card.pause:has(.controls:not([hidden])) .card-title {
+  display: none;
+}
+
 /* Fine pointers (desktop): the touch controls step back a little, and buttons answer the
    pointer. (Only here: on a touch screen a tapped button would keep its hover look.) */
 @media (hover: hover) and (pointer: fine) {
@@ -945,6 +1303,32 @@ body[data-screen="stroll"] .screen.stroll {
 .curtain.down .flat {
   transform: none;
   transition-timing-function: cubic-bezier(0.3, 0.1, 0.6, 1);
+}
+
+/* Play's death and relight: the flats close slowly (play.js adds .play with .down) and a line
+   shows on them. */
+.curtain.play .flat {
+  transition-duration: 1s;
+}
+
+.curtain .line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  margin: -0.6em 0 0;
+  text-align: center;
+  font-size: clamp(18px, 1.4vw + 10px, 26px);
+  font-style: italic;
+  letter-spacing: 0.12em;
+  color: var(--bone-dim);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+
+.curtain.play.down .line {
+  opacity: 1;
+  transition-delay: 0.7s;
 }
 
 body.still *,

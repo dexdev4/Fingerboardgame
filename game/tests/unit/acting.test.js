@@ -184,22 +184,27 @@ test("acting/Stook: the flame flickers with health, stretches in the run, pinche
   };
   const idle = scale("idle", 3), weak = scale("idle", 3, 0.3);
   assert.ok(idle.r.max - idle.r.min > 0.05, "it flickers");
-  assert.ok(weak.r.max < 0.5 * idle.r.max, `health scales it (${weak.r.max.toFixed(2)} vs ${idle.r.max.toFixed(2)})`);
-  assert.ok(weak.bounce.max < 0.6 * idle.bounce.max, "and the light inside");
+  // The bead and the light inside are (0.4 + 0.6h) of full: 0.58 at health 0.3.
+  assert.ok(Math.abs(weak.r.max / idle.r.max - 0.58) < 0.06, `health scales it (${weak.r.max.toFixed(2)} vs ${idle.r.max.toFixed(2)})`);
+  assert.ok(weak.bounce.max < 0.66 * idle.bounce.max, `and the light inside (${(weak.bounce.max / idle.bounce.max).toFixed(2)})`);
+  // Low (h ≤ 0.25) it gutters: the flicker runs twice as deep.
+  const low = scale("idle", 3, 0.2);
+  assert.ok((low.r.max - low.r.min) / low.r.max > (weak.r.max - weak.r.min) / weak.r.max, "it gutters when low");
+  a.acting.health = 1;
   const run = scale("run", 2);
   assert.ok(run.stretch.max > 1.3 && run.stretch.max <= F.runStretch + 0.05, `stretched ${run.stretch.max.toFixed(2)}x running`);
   const sig = scale("signature");
   assert.ok(sig.r.min < 0.35, `a blue bead (${sig.r.min.toFixed(2)})`);
   assert.ok(sig.r.max > 2.2 && sig.r.max < F.strike * 1.2, `the strike flares it to ${sig.r.max.toFixed(2)}`);
   assert.ok(sig.bounce.max > 2 * idle.bounce.max, "and the light bursts");
-  // The pips gutter to coals and relight one at a time.
-  const coals = { L: range(), R: range() };
+  // The pips gutter to coals on the post and relight one at a time after the burst.
+  const coals = { L: range(), R: range() }, peak = a.anim.info("signature").marks.peak;
   let relit = null;
   play(a, "signature", undefined, (t) => {
     const l = glow(a, "pipL").mix, r = glow(a, "pipR").mix;
     coals.L.add(l);
     coals.R.add(r);
-    if (relit === null && t > 3.6 && Math.abs(l - r) > 0.3) relit = t;
+    if (relit === null && t > peak && Math.abs(l - r) > 0.3) relit = t;
   });
   assert.ok(coals.L.max > 0.9 && coals.R.max > 0.9, "both pips go to coals");
   assert.ok(relit !== null, "they relight one at a time");
@@ -231,44 +236,34 @@ test("acting/Stook: the right sole flaps open in the swing and never bends up", 
   assert.ok(r.max > 8 && r.max <= -S.swing + 0.5, `flaps to ${r.max.toFixed(1)}`);
 });
 
-test("acting/Stook: Strike a Light draws the pole up out of its loop, carries it upright, plants it behind him and stows it again", { skip: "U5 rebuilds Strike a Light for the bo staff (contract S3)" }, async () => {
+test("acting/Stook: Strike a Light plants the staff behind him, climbs it, strikes from the post, pulls it and stows it", { skip }, async () => {
   const a = await actor("stook");
   const pole = a.fig.props.pole, P = a.fig.info.pole;
   play(a, "idle", 1);
   const home = pole.parent;
   const states = [];
   const foot = new THREE.Vector3(), tip = new THREE.Vector3(), hips = new THREE.Vector3();
-  let planted = 0, worstFoot = 0, worstLean = 0, behind = Infinity, carried = 0, carryLean = 0;
+  let planted = 0, worstFoot = 0, worstLean = 0, behind = Infinity;
+  const thunks = a.acting.events.thunks;
   play(a, "signature", undefined, () => {
-    const s = a.acting.draws[0].state;
+    const s = a.acting.staff.state;
     if (states[states.length - 1] !== s) states.push(s);
-    const at = a.anim.output.act[A.draw];
-    if (at > 0.001 && at <= 1.99) {
-      // Carried, never swung along the forearm through his waist and hat.
-      carried++;
-      foot.set(...P.foot).applyMatrix4(pole.matrixWorld);
-      tip.set(...P.tip).applyMatrix4(pole.matrixWorld);
-      carryLean = Math.max(carryLean, Math.acos((tip.y - foot.y) / tip.distanceTo(foot)) / DEG);
-    }
-    if (at > 1.99) {
+    if (s === 2) {
       planted++;
       foot.set(...P.foot).applyMatrix4(pole.matrixWorld);
       tip.set(...P.tip).applyMatrix4(pole.matrixWorld);
       hips.setFromMatrixPosition(a.fig.bones.Hips.matrixWorld);
-      worstFoot = Math.max(worstFoot, Math.abs(foot.y));
+      worstFoot = Math.max(worstFoot, Math.abs(foot.y + P.bo.plantDepth));
       worstLean = Math.max(worstLean, Math.acos((tip.y - foot.y) / tip.distanceTo(foot)) / DEG);
       behind = Math.min(behind, hips.z - foot.z); // he faces +Z
     }
   });
-  assert.deepEqual(states.filter((s, i) => i === 0 || s !== states[i - 1]).slice(0, 1), [0]);
-  assert.deepEqual(states, [0, 2, 0], `carried by the hand, planted and stowed (${states.join(" ")})`);
-  assert.ok(carried > 10, "carried for a while");
-  assert.ok(carryLean <= 30, `carried upright (${carryLean.toFixed(1)} deg)`);
-  assert.ok(planted > 30, "planted for a while");
-  assert.ok(worstFoot < 0.02, `its foot on the ground (${worstFoot.toFixed(3)})`);
-  assert.ok(worstLean <= 15, `upright (${worstLean.toFixed(1)} deg)`);
+  assert.deepEqual(states, [0, 1, 2, 1, 0], `drawn, planted, pulled and stowed (${states.join(" ")})`);
+  assert.ok(planted > 120, `planted through the climb, the post and the strike (${planted} frames)`);
+  assert.ok(worstFoot < 0.02, `its foot sunk plantDepth in the ground (${worstFoot.toFixed(3)})`);
+  assert.ok(worstLean <= 3, `plumb (${worstLean.toFixed(1)} deg)`);
   assert.ok(behind > 0.05, `behind him (${behind.toFixed(2)} m)`);
-  assert.equal(states[states.length - 1], 0, "stowed at the end");
+  assert.equal(a.acting.events.thunks, thunks + 1, "one thunk into the ground");
   assert.equal(pole.parent, home, "back on its socket");
 });
 
@@ -607,6 +602,212 @@ test("acting: placed somewhere else (anim.reset), the tether hangs still, the ha
 });
 
 // ---- Every figure ---------------------------------------------------------------------------------
+
+// ---- Stook's bo staff --------------------------------------------------------------------------
+
+const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3();
+/** Each fist's grip point off the staff's shaft (m: [left, right]), and along it within its length. */
+function onShaft(a) {
+  const pole = a.fig.props.pole, P = a.fig.info.pole, h = a.fig.info.sockets.held.position;
+  _m.copy(pole.matrixWorld).invert();
+  const out = [0, 0];
+  for (const side of [0, 1]) {
+    _v.set(side ? h[0] : -h[0], h[1], h[2]).applyMatrix4(a.fig.bones[side ? "RightHand" : "LeftHand"].matrixWorld).applyMatrix4(_m);
+    const y = Math.min(Math.max(_v.y, P.foot[1]), P.tip[1]);
+    out[side] = Math.hypot(_v.x, _v.y - y, _v.z);
+  }
+  return out;
+}
+/** The staff's ends in the world: { foot, tip, low }. */
+function ends(a) {
+  const pole = a.fig.props.pole, P = a.fig.info.pole;
+  _f.set(...P.foot).applyMatrix4(pole.matrixWorld);
+  _t.set(...P.tip).applyMatrix4(pole.matrixWorld);
+  return { foot: _f, tip: _t, low: Math.min(_f.y, _t.y) };
+}
+
+test("acting/Stook: both fists hold the staff in the guard, the jab, the sweep, the crook and carried over a walk", { skip }, async () => {
+  const a = await actor("stook");
+  play(a, "guard", 0.5);
+  for (const clip of ["guard", "jab", "sweep", "crook"]) {
+    let worst = 0;
+    play(a, clip, clip === "guard" ? 2.4 : undefined, () => {
+      if (a.acting.staff.state !== 1) return;
+      worst = Math.max(worst, ...onShaft(a));
+    });
+    assert.equal(a.acting.staff.state, 1, `${clip}: in his hands`);
+    assert.ok(worst < 0.02, `${clip}: both fists on the shaft (${worst.toFixed(3)} m)`);
+  }
+  play(a, "idle", 0.5);
+  a.anim.play("walk", { fade: 0 });
+  a.anim.carry("staff", 1, 1000);
+  let worst = 0, skull = Infinity;
+  const head = new THREE.Vector3(), ab = new THREE.Vector3(), p = new THREE.Vector3();
+  play(a, "walk", 3, (t) => {
+    if (t < 0.5) return;
+    worst = Math.max(worst, ...onShaft(a));
+    const { foot, tip } = ends(a);
+    a.fig.bones.Head.getWorldPosition(head);
+    ab.copy(tip).sub(foot);
+    const u = Math.min(1, Math.max(0, p.copy(head).sub(foot).dot(ab) / ab.lengthSq()));
+    skull = Math.min(skull, p.copy(foot).addScaledVector(ab, u).distanceTo(head));
+  });
+  a.anim.carry(null);
+  assert.ok(worst < 0.02, `carried over the walk, both fists on it (${worst.toFixed(3)} m)`);
+  assert.ok(skull > 0.15, `clear of his skull (${skull.toFixed(2)} m)`);
+});
+
+test("acting/Stook: the staff latches between the sling and the ground without the hand; planting it is a thunk, attacks swish", { skip }, async () => {
+  const a = await actor("stook");
+  play(a, "idle", 0.5);
+  assert.equal(a.acting.staff.state, 0, "slung");
+  const thunks = a.acting.events.thunks, seen = new Set();
+  a.acting.post = [0, 0, -0.15];
+  play(a, "posted", 1, () => seen.add(a.acting.staff.state));
+  assert.deepEqual([...seen], [2], "slung to planted at once");
+  assert.equal(a.acting.events.thunks, thunks + 1, "a thunk");
+  a.acting.post = null;
+  seen.clear();
+  play(a, "idle", 1, () => seen.add(a.acting.staff.state));
+  assert.ok(!seen.has(1), `planted to slung never through the hand (${[...seen].join(" ")})`);
+  assert.equal(a.acting.staff.state, 0, "slung again");
+  const swishes = a.acting.events.swishes;
+  play(a, "jab");
+  assert.equal(a.acting.events.swishes, swishes + 1, "the jab's active mark swishes");
+});
+
+test("acting/Stook: planted, the staff's foot stays put while he rises, turns and walks away; dropped it lies flat", { skip }, async () => {
+  const a = await actor("stook");
+  const P = a.fig.info.pole;
+  play(a, "idle", 0.5);
+  // The sim's post (world), told to the acting layer in root space each frame.
+  const post = new THREE.Vector3(0, 0, -0.15), inv = new THREE.Matrix4(), local = new THREE.Vector3();
+  const tell = () => {
+    a.fig.root.updateMatrixWorld(true);
+    local.copy(post).applyMatrix4(inv.copy(a.fig.root.matrixWorld).invert());
+    a.acting.post = [local.x, local.y, local.z];
+  };
+  let thunked = false;
+  play(a, "plant", undefined, () => {
+    if (!thunked && a.anim.output.act[A.draw] >= 1.99) thunked = true;
+    if (thunked) tell();
+  });
+  assert.equal(a.acting.staff.state, 2, "planted");
+  const at = ends(a).foot.clone(), drift = range();
+  a.anim.play("posted", { fade: 0.2 });
+  for (let i = 0; i < 120; i++) {
+    const u = i / 119;
+    a.fig.root.position.y = 0.17 * u;
+    a.fig.root.rotation.y = 0.6 * u;
+    a.fig.root.position.z = 0.4 * u;
+    tell();
+    a.anim.update(1 / 60);
+    a.fig.root.updateMatrixWorld(true);
+    a.fig.dress.update(1 / 60);
+    drift.add(ends(a).foot.distanceTo(at));
+  }
+  assert.ok(drift.max < 0.01, `its foot fixed in the world (${drift.max.toFixed(4)} m)`);
+  const { foot, tip } = ends(a);
+  assert.ok(Math.acos(Math.min(1, (tip.y - foot.y) / tip.distanceTo(foot))) / DEG < 2, "plumb");
+  // Dropped (the heap): flat on the ground at the post.
+  a.fig.root.position.set(0, 0, 0);
+  a.fig.root.rotation.y = 0;
+  a.acting.postLie = 1;
+  play(a, "heap", undefined, tell);
+  const e = ends(a), r = P.bo.radius;
+  assert.ok(Math.abs(e.foot.y - e.tip.y) < 0.01, `flat (${(e.foot.y - e.tip.y).toFixed(3)} m)`);
+  // Its widest side (the bands) on the ground, the shaft a little above it.
+  const box = new THREE.Box3(), part = new THREE.Box3();
+  for (const c of a.fig.props.pole.children) if (!c.userData?.prop && c.geometry) box.union(part.setFromObject(c, true));
+  assert.ok(Math.abs(box.min.y) < 0.01, `on the ground (its lowest point at ${box.min.y.toFixed(3)} m)`);
+  assert.ok(e.low >= r - 0.005 && e.low < r + 0.03, `the shaft just above it (${e.low.toFixed(3)} m)`);
+  const mid = (e.foot.x + e.tip.x) / 2;
+  assert.ok(Math.abs(e.foot.x - post.x) < 0.01 && Math.abs(e.foot.z - post.z) < 0.01, `its foot at the post (${e.foot.x.toFixed(3)}, ${e.foot.z.toFixed(3)}; mid x ${mid.toFixed(2)})`);
+  a.acting.postLie = 0;
+  a.acting.post = null;
+});
+
+test("acting/Stook: the slung staff stays off the ground in every clip, 2 cm up as he lies knocked down", { skip }, async () => {
+  const a = await actor("stook");
+  for (const clip of a.anim.clips) {
+    if (/^(signature|plant|plantDrawn|climb|hook|posted|drop|dropDrawn|dropPost|pull|leap|postStrike|heap|relight|lightLamp|draw|drawStrike|stow|guard|jab|sweep|crook|pin|parry|parried)$/.test(clip)) continue;
+    play(a, "idle", 0.3);
+    let low = Infinity;
+    play(a, clip, a.anim.info(clip).loop ? 2 : undefined, () => {
+      if (a.acting.staff.state === 0) low = Math.min(low, ends(a).low);
+    });
+    assert.ok(low >= (clip === "knocked" ? 0.02 : 0), `${clip}: ${low.toFixed(3)} m`);
+  }
+});
+
+test("acting/Unburied: the pips follow how aware it is, and fall dim when blinded", { skip }, async () => {
+  const key = "laidout";
+  const buf = readFileSync(join(DIR, `${key}.glb`));
+  const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), "");
+  const fig = figureFromModel(key, { gltf, info: gltf.parser.json.extras?.hollowHarvest || {} });
+  const anim = createAnimator(fig, PROFILES[key]);
+  const z = { fig, anim, acting: anim.acting }, E = fig.info.alertEyes;
+  const at = (alert) => {
+    z.acting.alert = alert;
+    play(z, "idle", 0.3);
+    const g = glow(z, "pipL");
+    return { gain: g.gain, colour: g.colour.clone() };
+  };
+  const calm = at(0), hunt = at(1);
+  assert.ok(Math.abs(calm.gain - E.gains[0]) < 0.02 && Math.abs(hunt.gain - E.gains[E.gains.length - 1]) < 0.02, `gains ${calm.gain.toFixed(2)} → ${hunt.gain.toFixed(2)}`);
+  assert.ok(hunt.colour.z > calm.colour.z, "brighter violet hunting");
+  const mid = at(1 / 3);
+  assert.ok(mid.gain > calm.gain && mid.gain < hunt.gain, "suspicious between");
+});
+
+test("acting/Stook: a frame of the staff (drawn, struck, planted, on the post) allocates nothing", { skip }, async () => {
+  const a = await actor("stook");
+  const order = ["guard", "jab", "sweep", "crook", "parry", "dodge", "posted", "idle", "draw", "stow", "walk"];
+  let k = 0;
+  const cycle = (frames, extraFn) => {
+    for (let i = 0; i < frames; i++) {
+      if (i % 60 === 0) {
+        const clip = order[k++ % order.length];
+        a.acting.post = clip === "posted" ? [0, 0, -0.15] : null;
+        a.anim.play(clip, { fade: 0.15 });
+        a.anim.carry(clip === "walk" ? "staff" : null);
+      }
+      a.anim.update(1 / 60);
+      a.fig.root.updateMatrixWorld(true);
+      a.fig.dress.update(1 / 60);
+      if (extraFn) extraFn(i);
+    }
+  };
+  cycle(4000); // past the JIT's warm-up (as the test of every character below)
+  const session = new Session();
+  session.connect();
+  const objects = async (frames, extraFn) => {
+    await session.post("HeapProfiler.startSampling", { samplingInterval: 16, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    cycle(frames, extraFn);
+    const { profile } = await session.post("HeapProfiler.stopSampling");
+    const where = new Map();
+    (function walk(node, inside) {
+      const url = node.callFrame.url;
+      const own = url.includes("/web/js/chars/") ? "chars" : url.includes("acting.test") ? "test" : inside;
+      where.set(node.id, own);
+      for (const child of node.children) walk(child, own);
+    })(profile.head, null);
+    const count = { chars: 0, test: 0 };
+    for (const s of profile.samples) {
+      const own = where.get(s.nodeId);
+      if (own && s.size >= 40) count[own]++;
+    }
+    return count;
+  };
+  const frames = 660;
+  const clean = await objects(frames);
+  const keep = [];
+  const leaky = await objects(frames, (i) => (keep[i & 7] = [i, i, i, i]));
+  session.disconnect();
+  assert.ok(leaky.test > frames * 0.7, `control: ${leaky.test} arrays seen for ${frames} allocated`);
+  // (the JIT still settles an allocation now and then; one a frame would be ~frames)
+  assert.ok(clean.chars < frames / 4, `${clean.chars} objects over ${frames} frames`);
+});
 
 test("acting: on twos the controllers still reach their marks", { skip }, async () => {
   const s = await actor("stook", { twos: true });

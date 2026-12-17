@@ -15,11 +15,16 @@
 //   scene.add(film.mesh);         // drawn after everything else (renderOrder, no depth test)
 //   film.update(dt)               every frame (dt = 0 holds the grain still)
 //   film.setPixelRatio(r)         the canvas's pixel ratio: the grain is sized in CSS pixels
+//   film.setVignette(k)           0 as designed ... 1 the vignette closed in by VIGNETTE_CLOSE (the
+//                                 play screen's guttering flame, design.md §5); a uniform, so it
+//                                 costs nothing per frame
 
 import * as THREE from "three";
 
 /** How dark the corners get (0..1), how strong the grain is, and how often it jumps (per s). */
 const VIGNETTE = 0.62, GRAIN = 0.075, GRAIN_FPS = 12;
+/** How far setVignette(1) closes the vignette's ellipse in (a fraction of its size). */
+export const VIGNETTE_CLOSE = 0.2;
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -32,6 +37,7 @@ const VERTEX = /* glsl */ `
 const FRAGMENT = /* glsl */ `
   uniform float uStep;
   uniform float uCell;
+  uniform float uClose;
   varying vec2 vUv;
   float hash21(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -39,8 +45,9 @@ const FRAGMENT = /* glsl */ `
     return fract((q.x + q.y) * q.z);
   }
   void main() {
-    // The vignette: transparent inside 52% of the ellipse, the full darkening at its edge.
-    vec2 e = (vUv - vec2(0.5, 0.54)) / vec2(0.75, 0.7);
+    // The vignette: transparent inside 52% of the ellipse, the full darkening at its edge (the
+    // ellipse shrunk by uClose when the flame gutters).
+    vec2 e = (vUv - vec2(0.5, 0.54)) / (vec2(0.75, 0.7) * uClose);
     float vig = 1.0 - ${VIGNETTE.toFixed(3)} * smoothstep(0.52, 1.0, length(e));
     // The grain: value noise on cells of about a CSS pixel, a new pattern at every step.
     vec2 p = gl_FragCoord.xy / uCell + vec2(uStep * 37.0, uStep * 91.0);
@@ -56,7 +63,7 @@ const FRAGMENT = /* glsl */ `
 export function createFilm() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-  const uniforms = { uStep: { value: 0 }, uCell: { value: 1.4 } };
+  const uniforms = { uStep: { value: 0 }, uCell: { value: 1.4 }, uClose: { value: 1 } };
   const material = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: VERTEX,
@@ -87,6 +94,10 @@ export function createFilm() {
     },
     setPixelRatio(ratio) {
       uniforms.uCell.value = 1.4 * Math.max(0.5, ratio);
+    },
+    /** Close the vignette in: k 0 (as designed) .. 1 (VIGNETTE_CLOSE smaller). */
+    setVignette(k) {
+      uniforms.uClose.value = 1 - VIGNETTE_CLOSE * Math.min(1, Math.max(0, k));
     },
     dispose() {
       geometry.dispose();

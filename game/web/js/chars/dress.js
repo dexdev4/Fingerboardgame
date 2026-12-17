@@ -31,6 +31,7 @@
 //   dress.attach("tether", "pole")                                   or hang it from another prop
 //   dress.placeProp("pole", [x, y, z], [qx, qy, qz, qw])             or hold it anywhere in the figure's
 //                                                                     own space (between sockets, planted)
+//   dress.showProp("irons", true)                                    show (or hide) a prop: one earned
 //   dress.glowRGB("flame", r, g, b, mix, gain)                       setGlow without allocating (linear RGB)
 //   dress.setBounceDim(0.5)                                          dims the light inside (setBounce × this)
 //   dress.setShadow("planar", { light })                             how it shows its shadow (below)
@@ -268,6 +269,13 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     props,
     attach,
     placeProp,
+    /** Show or hide a prop (Stook's irons once earned); false when the figure has no such prop. */
+    showProp(name, on) {
+      const obj = props[name];
+      if (!obj) return false;
+      obj.visible = !!on;
+      return true;
+    },
     /** "blob" | "none" | "proxy": the shadow this character has (from its info). */
     shadow: kind,
     /** The shadow-only mesh (or null). */

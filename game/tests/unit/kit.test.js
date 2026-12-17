@@ -4,7 +4,7 @@
 //     replace a built-in one; their definitions are checked once; the stubs make nothing yet;
 //   - the zombies' keys have profiles (the base with undead.js's overrides);
 //   - every clip has `snaps`; the acting channels grip, cup, hang and alert exist (0..1, 0 in
-//     every built-in clip);
+//     every built-in clip; in range in Stook's moves, whose staff hold goes up to 2);
 //   - a carry layer takes the arms over on its `over` clips only, by its weight: the hands reach
 //     its points, its acting channels follow, it rides the chest in its `ride` clips and jolts
 //     back over a hit's snap window; at weight 0 nothing changes;
@@ -236,14 +236,23 @@ test("kit: every clip has snaps; the channels grip, cup, hang and alert are 0 in
   const pose = makePose();
   assert.equal(pose.act.length, ACT.length);
   for (const pk of Object.keys(PROFILES)) {
-    const set = makeClips(rig, PROFILES[pk]);
+    const P = PROFILES[pk], set = makeClips(rig, P);
+    // Stook's moves (moves.js: the clips it adds, and the signature when the profile names
+    // "strike") use the new channels: within 0..1 there, and the staff's hold within 0..2 (2 is
+    // the planted shaft). Every built-in clip keeps them at 0.
+    const plain = P.moves ? new Set(makeClips(rig, { ...P, moves: undefined }).names) : null;
+    const fromMoves = (name) => !!plain && (!plain.has(name) || (name === "signature" && P.signature === "strike"));
     for (const name of set.names) {
-      const c = set.get(name);
+      const c = set.get(name), moved = fromMoves(name);
       assert.ok(Array.isArray(c.snaps), `${pk} ${name} snaps`);
       for (const [a, b] of c.snaps) assert.ok(a >= 0 && a < b && b <= c.duration + 1 / 60, `${pk} ${name} snap [${a}, ${b}]`);
       for (let i = 0; i <= 6; i++) {
         set.sample(name, (i / 6) * c.duration, pose);
-        for (const n of ["grip", "cup", "hang", "alert"]) assert.equal(pose.act[A[n]], 0, `${pk} ${name} ${n}`);
+        for (const n of ["grip", "cup", "hang", "alert"]) {
+          if (moved) assert.ok(pose.act[A[n]] >= 0 && pose.act[A[n]] <= 1, `${pk} ${name} ${n} ${pose.act[A[n]]}`);
+          else assert.equal(pose.act[A[n]], 0, `${pk} ${name} ${n}`);
+        }
+        if (moved) assert.ok(pose.act[A.hold] >= 0 && pose.act[A.hold] <= 2, `${pk} ${name} hold ${pose.act[A.hold]}`);
       }
     }
     assert.ok(set.get("jump").snaps.length && set.get("hurt").snaps.length, "the jump's push and the hurt's jolt");

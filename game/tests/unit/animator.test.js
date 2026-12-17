@@ -43,6 +43,10 @@ const PROFILE_KEYS = ["dummy", "hero", "vampire", "werewolf"];
 const GAITS = ["walk", "run", "sneak"];
 /** Clips whose feet never leave the floor together (the lowest sole stays on it). */
 const GROUNDED = ["idle", "walk", "sneak", "land", "hurt", "cheer", "signature"];
+/** A profile whose signature is the moves' Strike a Light (Stook's: it hangs on the post). */
+const strikeMoves = (profileKey) => !!PROFILES[profileKey].moves && PROFILES[profileKey].signature === "strike";
+/** GROUNDED for a profile: Strike a Light leaves the floor. */
+const grounded = (profileKey, clipName) => GROUNDED.includes(clipName) && !(clipName === "signature" && strikeMoves(profileKey));
 
 const sets = new Map();
 /** The clip set for a rig and a profile (cached: building one plans the gaits). */
@@ -155,8 +159,13 @@ for (const rigKey of Object.keys(RIGS)) {
     test(`${name}: soles on the floor, knees fold only backward`, () => {
       const { rig, clips } = clipsFor(rigKey, pk);
       const pose = makePose(), fk = makeFK(), left = points(), right = points(), fwd = [0, 0, 0], pelvisFwd = [0, 0, 0];
+      // The hinge-direction bound is the built-in clips' (gaits, idle, air, hurt, cheer). Stook's
+      // moves (moves.js) turn the hips over a planted foot in the lunges and the sweep, and lie,
+      // roll and collapse: moves.test checks those clips; here they keep the hinge and sole checks.
+      const builtIn = PROFILES[pk].moves ? new Set(makeClips(rig, { ...PROFILES[pk], moves: undefined }).names) : null;
       for (const clipName of clips.names) {
         const clip = clips.get(clipName);
+        const fromMoves = !!builtIn && (!builtIn.has(clipName) || (clipName === "signature" && strikeMoves(pk)));
         let lowMin = Infinity, lowMax = -Infinity;
         for (const t of times(clip, 240)) {
           clips.sample(clipName, t, pose);
@@ -174,11 +183,11 @@ for (const rigKey of Object.keys(RIGS)) {
             qrot(fwd, fk.rot[B[leg] - 1], [1, 0, 0]);
             qrotInv(pelvisFwd, fk.rot[B.Hips], fwd);
             const off = Math.acos(Math.min(1, pelvisFwd[0])) / DEG;
-            assert.ok(off < 50, `${clipName} ${leg}: knee hinge ${off.toFixed(0)}° off the pelvis's side axis at ${t.toFixed(2)}`);
+            if (!fromMoves) assert.ok(off < 50, `${clipName} ${leg}: knee hinge ${off.toFixed(0)}° off the pelvis's side axis at ${t.toFixed(2)}`);
           }
         }
         assert.ok(lowMin > -0.004, `${clipName}: no sole sinks into the floor (${(lowMin * 100).toFixed(2)} cm)`);
-        if (GROUNDED.includes(clipName)) assert.ok(lowMax < 0.01, `${clipName}: a sole stays on the floor (${(lowMax * 100).toFixed(2)} cm)`);
+        if (grounded(pk, clipName)) assert.ok(lowMax < 0.01, `${clipName}: a sole stays on the floor (${(lowMax * 100).toFixed(2)} cm)`);
       }
     });
 
@@ -681,9 +690,10 @@ for (const rigKey of Object.keys(RIGS)) {
     // The IK aims the middle of the hand at the brim, so the wrist sits up to half a hand away.
     const off = Math.hypot(v[0], v[2]);
     assert.ok(off < 0.06 + 0.6 * rig.hand, `wrist ${off.toFixed(3)} m off the head's axis (hand ${rig.hand.toFixed(3)} m)`);
+    // Strike a Light from the moves (plant, climb, hang, then the burst) peaks later: up to 0.75.
     for (const key of PROFILE_KEYS) {
-      const sig = clipsFor(rigKey, key).clips.get("signature");
-      assert.ok(sig.marks.peak > 0.15 * sig.duration && sig.marks.peak < 0.6 * sig.duration, `${key}: peak at ${sig.marks.peak} of ${sig.duration}`);
+      const sig = clipsFor(rigKey, key).clips.get("signature"), late = strikeMoves(key) ? 0.75 : 0.6;
+      assert.ok(sig.marks.peak > 0.15 * sig.duration && sig.marks.peak < late * sig.duration, `${key}: peak at ${sig.marks.peak} of ${sig.duration}`);
     }
   });
 }

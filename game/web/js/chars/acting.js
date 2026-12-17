@@ -10,7 +10,8 @@
 // startle, air, impact, squat, joy, charge, burst, dark, gape, rise, hunger, glare, hush, hitch,
 // lull, fuss, hold, draw, look), the clips' jaw, how much of a gait / run / glide is playing,
 // footfalls (a sole touching down, found from the pose), the head's lift, the body's acceleration,
-// and a few settable inputs (health, lookAt, ground).
+// and a few settable inputs (health, lookAt, ground, post, postLie, alert). The animator's marks
+// come in through onMark (an attack's `active` counts a swish).
 //
 //   info field       bones                         what it does
 //   jaw              Jaw                           rest opening + the clips' jaw + chatter (hurt) + a
@@ -22,10 +23,15 @@
 //   eyes             EyeL, EyeR (+ glow channels)  gaze drift (≤ gaze m), a pip sliding over (look),
 //                                                  fear / surprise scale, coals when hurt or dark
 //                                                  (relighting one at a time)
-//   flame            Flame (+ glow, inner light)   flicker, stretch in the run, lean away from travel,
-//                                                  scale = health, gutters when hurt, a bead that
-//                                                  swells with the charge, the strike flare (burst);
-//                                                  the light inside (dress.setBounce) follows it
+//   flame            Flame (+ glow, inner light)   flicker, stretch in the run, lean away from travel;
+//                                                  health is the flame: flicker rate ×(0.5 + 0.5h),
+//                                                  bead and inner light ×(0.4 + 0.6h), guttering at
+//                                                  h ≤ 0.25, a 6-frame flare on a blow; cupped (cup)
+//                                                  the flame ×0.35 (as hot) and the light ×0.6,
+//                                                  hung on the post (hang) the light ×0.12;
+//                                                  dimmer when hurt, a bead that swells with the
+//                                                  charge, the strike flare (burst); the light inside
+//                                                  (dress.setBounce) follows it
 //   coat             CoatL, CoatR, CoatHem         hinges: flap with the gait, fly open (burst), the
 //                                                  hem flips up in the air and kicks on landings
 //   hat              Hat                           lifts in the air, lands late, slams down on
@@ -56,9 +62,18 @@
 //                                                  turning first to lookAt
 //   moods            (glow channels eyes, halo)    eye colour by mood: calm, hungry, ashamed, lull;
 //                                                  the halo on stress and in the Lull
-//   pole, napkin     props                         drawn from home to hand and back (act.draw: 0 home,
-//                                                  1 in the hand, 2 planted on the ground); a prop
-//                                                  that gets planted is carried at its stowed lean
+//   pole.bo          the pole prop                 Stook's bo staff: slung on the chest (stabilised
+//                                                  against the chest's pitch, a small spring), in the
+//                                                  right hand or both (act draw 1, grip), planted at
+//                                                  acting.post or lying there (draw 2, postLie), and
+//                                                  the latch between (see the section); the hat tips
+//                                                  forward on the post (act hang)
+//   pole, napkin     props                         (without bo) drawn from home to hand and back
+//                                                  (act.draw: 0 home, 1 in the hand, 2 planted on the
+//                                                  ground); a prop that gets planted is carried at its
+//                                                  stowed lean
+//   alertEyes        (glow channels)               the Unburied's pips: colour and gain by act alert
+//                                                  (or acting.alert), low when blinded (dark)
 //   ladle            RightHand (a rig bone)        held like a sceptre (act.hold), leaning forward
 //                                                  and out, the bowl always under his chin
 //
@@ -69,8 +84,9 @@
 import { A, B, makeFK, makePose, poseFK, soleLow } from "./clips.js";
 import { makeHinge, makeSpring } from "./animator.js";
 import {
-  DEG, TAU, clamp, clamp01, lerp, qarc, qaxis, qbasis, qcopy, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qypr, smooth, smoothstep, vcopy, vcross, vnorm, vset,
+  DEG, TAU, clamp, clamp01, lerp, qarc, qaxis, qbasis, qcopy, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qypr, smooth, smoothstep, vcopy, vcross, vlen, vnorm, vreject, vset,
 } from "./quat.js";
+import { STAFF, slingPitch } from "./staff.js";
 
 /** "#rrggbb" → linear RGB (as THREE.Color does with colour management on). */
 export function linear(hex) {
@@ -105,7 +121,7 @@ export function createActing({ figure, rig, extras, clips }) {
   let scale = 1;
   const v0 = [0, 0, 0], v1 = [0, 0, 0], v2 = [0, 0, 0], q0 = [0, 0, 0, 1], q1 = [0, 0, 0, 1], q2 = [0, 0, 0, 1];
   // Counters for a sound layer (footfalls, the bell's clonks, the jaw's clacks).
-  const events = { steps: 0, clonks: 0, clacks: 0 };
+  const events = { steps: 0, clonks: 0, clacks: 0, thunks: 0, swishes: 0 };
   // Footfalls: whether each sole is down, and the ones that touched down this step.
   const down = [true, true];
   let stepL = false, stepR = false;
@@ -215,6 +231,12 @@ export function createActing({ figure, rig, extras, clips }) {
   }
 
   // ---- Stook's flame and the light inside ----
+  // Health h (0..1) is his flame (combat design §5): it flickers at (0.5 + 0.5h) of its rate, the
+  // bead and the light inside are (0.4 + 0.6h) of full, and at h ≤ 0.25 it gutters (the flicker
+  // twice as deep); a blow (a drop in health) flares it for 6 frames. Cupped in the mitt (act cup)
+  // the flame shrinks to 0.35 of that (design §4.1) but burns as hot (its glow keeps the gain of
+  // its uncupped size), and the light inside falls to 0.6, so a sliver still shows in profile;
+  // hung on the post (act hang) the light is 0.12.
   const health = { value: 1 };
   if (info.flame && ex[info.flame.bone || "Flame"]) {
     const F = info.flame, e = ex[F.bone || "Flame"];
@@ -223,13 +245,30 @@ export function createActing({ figure, rig, extras, clips }) {
     const root = linear(F.root || "#6fd3ff"), col = [0, 0, 0];
     const lean = [0, 0], sY = [1, 0], sAll = [1, 0];
     const light = dress?.innerLight ?? 1;
+    const ph = [0, 1.3, 0.4];
+    let was = 1, flare = 0;
+    resets.push(() => {
+      was = health.value;
+      flare = 0;
+    });
     pre.push(() => {
-      const dark = act[A.dark], burst = act[A.burst];
-      const flick = 1 + 0.07 * Math.sin(TAU * (F.flickerHz || 7) * time) + 0.05 * Math.sin(TAU * 11.7 * time + 1.3) + 0.03 * Math.sin(TAU * 3.1 * time + 0.4);
-      let base = clamp(health.value, 0, 1) * lerp(1, 0.3, act[A.hurt]);
+      const dark = act[A.dark], burst = act[A.burst], h = clamp(health.value, 0, 1);
+      if (h < was - 1e-3) flare = 0.1;
+      was = h;
+      flare = Math.max(0, flare - dt);
+      const rate = 0.5 + 0.5 * h, deep = h <= 0.25 ? 2 : 1;
+      ph[0] += TAU * (F.flickerHz || 7) * rate * dt;
+      ph[1] += TAU * 11.7 * rate * dt;
+      ph[2] += TAU * 3.1 * rate * dt;
+      const flick = 1 + deep * (0.07 * Math.sin(ph[0]) + 0.05 * Math.sin(ph[1]) + 0.03 * Math.sin(ph[2]));
+      const cupped = clamp01(act[A.cup]), cup = lerp(1, 0.35, cupped), cupLight = lerp(1, 0.6, cupped);
+      let base = (0.4 + 0.6 * h) * lerp(1, 0.3, act[A.hurt]) * cup * (flare > 0 ? 1.6 : 1);
       base = lerp(base, (F.bead ?? 0.25) * (1 + 1.6 * act[A.charge]), dark * (1 - burst));
       base = lerp(base, F.strike ?? 2.5, burst);
       const s = follow(sAll, base, 16, 0.7) * flick;
+      // The flame's size as if uncupped (the bead and the strike take no cup): cupped, the flame
+      // is smaller, not cooler.
+      const heat = s / lerp(cup, 1, Math.max(dark, burst));
       const stretch = follow(sY, 1 + ((F.runStretch ?? 1.6) - 1) * Math.max(run, 0.6 * act[A.air]), 10, 0.8);
       vset(e.scl, s, s * stretch, s);
       // Leaning away from the way he travels (behind him in the cage when he runs).
@@ -237,8 +276,9 @@ export function createActing({ figure, rig, extras, clips }) {
       qx(e.q, l);
       // The glow: pilot blue as it pinches to a bead, white in the strike.
       mixRGB(col, root, WHITE, burst);
-      glowRGB(F.channel || "flame", col, Math.max(dark * (1 - burst), burst), clamp(0.3 + 0.7 * s, 0.2, 2.5));
-      dress?.setBounce?.(light * clamp(s * (1 + burst), 0, 6) * (1 - 0.85 * dark * (1 - burst)));
+      glowRGB(F.channel || "flame", col, Math.max(dark * (1 - burst), burst), clamp(0.3 + 0.7 * heat, 0.2, 2.5));
+      const hang = lerp(1, 0.12, clamp01(act[A.hang]) * (1 - burst));
+      dress?.setBounce?.(light * clamp(heat * cupLight * (1 + burst), 0, 6) * (1 - 0.85 * dark * (1 - burst)) * hang);
       // His lights going out darken him too, and the burst lights only the cage and the ground
       // ahead (rib bars): the skull and the hat brim stay dark.
       dress?.setKeyDim?.(1 - Math.max(0.5 * dark, 0.85 * burst));
@@ -298,7 +338,7 @@ export function createActing({ figure, rig, extras, clips }) {
         if (ang > max) qslerp(hatW, headW, hatW, max / ang);
       } else qcopy(hatW, headW);
       const ty = (H.lift ?? 0.08) * Math.max(act[A.air], 0.6 * act[A.startle]) - (H.slamDrop ?? 0.04) * act[A.impact];
-      const tp = -(H.pitch ?? 12) * Math.max(act[A.startle], 0.5 * act[A.joy]) + (H.pitch ?? 12) * 0.6 * act[A.hurt] * (1 - act[A.startle]) + (H.slamPitch ?? 12) * act[A.impact];
+      const tp = -(H.pitch ?? 12) * Math.max(act[A.startle], 0.5 * act[A.joy]) + (H.pitch ?? 12) * 0.6 * act[A.hurt] * (1 - act[A.startle]) + (H.slamPitch ?? 12) * act[A.impact] + 10 * act[A.hang];
       vset(e.pos, 0, clamp(follow(y, ty, 13, 0.35), -(H.slamDrop ?? 0.04), H.lift ?? 0.08), 0);
       qmulInv(e.q, headW, hatW);
       qx(q0, follow(pitch, tp, 15, 0.4) * DEG);
@@ -712,7 +752,7 @@ export function createActing({ figure, rig, extras, clips }) {
   const draws = [];
   if (dress) {
     const pole = info.pole, napkin = info.napkin;
-    if (pole?.sockets && dress.props?.pole) draws.push({ prop: "pole", home: pole.sockets.stowed, hand: pole.sockets.held, plant: !!pole.planted, foot: pole.foot || [0, -0.5, 0] });
+    if (pole?.sockets && !pole.bo && dress.props?.pole) draws.push({ prop: "pole", home: pole.sockets.stowed, hand: pole.sockets.held, plant: !!pole.planted, foot: pole.foot || [0, -0.5, 0] });
     if (napkin?.socket && dress.props?.napkin) draws.push({ prop: "napkin", home: napkin.socket, hand: napkin.held, plant: false, foot: null });
     for (const d of draws) {
       Object.assign(d, { state: -1, pa: [0, 0, 0], ra: [0, 0, 0, 1], pb: [0, 0, 0], rb: [0, 0, 0, 1], pp: [0, 0, 0], rp: [0, 0, 0, 1], latched: false, pos: [0, 0, 0], rot: [0, 0, 0, 1] });
@@ -759,6 +799,356 @@ export function createActing({ figure, rig, extras, clips }) {
     qrot(v1, d.rp, d.foot);
     vset(d.pp, fx - v1[0], -v1[1] + 0.005, fz - v1[2]);
   }
+  // ---- the bo staff (info.pole.bo): slung, in one hand or two, planted, lying ----
+  // Where it is comes from act draw (0 slung, 1 in the hand, 2 on the ground), grip (0 the right
+  // fist alone .. 1 both hands: the staff on the line from the right fist to the left), hold (the
+  // point the right fist holds: 0 the rear grip .. 1 the front grip, which is where he takes it
+  // from the sling over his shoulder) and the view's acting.post / postLie (where the sim's staff
+  // stands or lies, root space; its y is not used: the ground is acting.ground).
+  //   slung   the stowed socket on the chest, turned back about its upper loop against
+  //           (1 − pitchFollow) of the chest's pitch from the idle's (staff.js slingPitch), plus a
+  //           cone spring (≤ bo.spring°) from the body's acceleration
+  //   hand    the held socket (grip 0), or the line between the fists (grip 1); never below the ground
+  //   ground  planted: its foot at acting.post (else where he set it down, plantBehind behind
+  //           him, latched in the world), sunk plantDepth, plumb, the hook toward him; lying
+  //           (postLie 1): flat along his facing, its foot at acting.post, on its widest side
+  // The ways between: slung → hand only when a clip's draw rises with the right fist on the
+  // staff where it hangs (the draw, and the stow back, carry it in the fist: the sling's turn up
+  // to draw 0.25, then a slerp to the hand's at 1); hand → ground travels from the fist to the
+  // post as draw goes 1 → 2 (thunks + 1 at 2); ground → hand when draw falls from 2 with the
+  // fist near the shaft. Anything else between slung and the ground is a latch: it switches at
+  // once (when the post is set or cleared, or draw crosses 1), never through the hand. A drawn
+  // clip played over a slung staff for 0.75 s takes it into the hands (0.2 s); lying down falls
+  // over 0.3 s. A cut (a still pose, or draw jumping ≥ 0.5 in one step) puts it where draw says.
+  const where = { post: false, at: [0, 0, 0], lie: 0, alert: 0 };
+  const staff = { state: -1, pos: [0, 0, 0], rot: [0, 0, 0, 1] };
+  const bo = dress && info.pole?.bo && dress.props?.pole && sockets[info.pole.sockets?.stowed] && sockets[info.pole.sockets?.held] ? info.pole.bo : null;
+  if (bo) {
+    const SLUNG = 0, HAND = 1, GROUND = 2;
+    const P = info.pole, stowName = P.sockets.stowed, held = sockets[P.sockets.held], hb = B[held.bone];
+    const rear = bo.grips?.rear ?? STAFF.grips.rear, front = bo.grips?.front ?? STAFF.grips.front;
+    const foot = P.foot || [0, -rear, 0], tip = P.tip || [0, STAFF.length - rear, 0];
+    const radius = bo.radius ?? STAFF.radius, depth = bo.plantDepth ?? STAFF.plantDepth, behind = bo.plantBehind ?? STAFF.plantBehind;
+    const pivotY = foot[1] + (bo.pivot ?? STAFF.stow.pivot), pf = bo.pitchFollow ?? STAFF.stow.pitchFollow, cone = (bo.spring ?? STAFF.stow.spring) * DEG;
+    const heldL = [-held.position[0], held.position[1], held.position[2]];
+    // How far below its axis the lying staff's lowest point is (its own meshes, widest side down).
+    let lieDrop = radius;
+    for (const c of dress.props.pole.children || []) {
+      const a = !c.userData?.prop && c.geometry?.attributes?.position;
+      if (a) for (let i = 0; i < a.count; i++) lieDrop = Math.max(lieDrop, a.getX(i) + (c.position?.x || 0));
+    }
+    const chestPitch = (f) => {
+      qrot(v0, f.rot[B.Spine2], vset(v1, 0, 1, 0));
+      return Math.atan2(v0[2], v0[1]);
+    };
+    // The chest's rest pitch: the idle's mean (the stow was fitted to it).
+    let restPitch = 0;
+    if (clips.get?.("idle")) {
+      const n = 48, f = makeFK(), p = makePose(), dur = clips.get("idle").duration || 2;
+      for (let k = 0; k < n; k++) restPitch += chestPitch(poseFK(rig, clips.sample("idle", (dur * k) / n, p), f)) / n;
+    } else restPitch = 18.2 * DEG;
+    let state = -1, dWas = 0, slow = 0, from = 2, toGround = false, back = false, lieWas = false, postWas = false, gr = 0;
+    let blendT = 0, blendDur = 0;
+    const gP = [0, 0, 0], gQ = [0, 0, 0, 1]; // the ground transform, latched in the world
+    const bP = [0, 0, 0], bQ = [0, 0, 0, 1]; // a blend's start, in the world
+    const sP = [0, 0, 0], sQ = [0, 0, 0, 1], hP = [0, 0, 0], hQ = [0, 0, 0, 1], tP = [0, 0, 0], tQ = [0, 0, 0, 1];
+    const gR = [0, 0, 0], gL = [0, 0, 0], ax = [0, 0, 0], ay = [0, 0, 0], az = [0, 0, 0], w0 = [0, 0, 0], w1 = [0, 0, 0], qa = [0, 0, 0, 1];
+    const sx = [0, 0], sz = [0, 0];
+    const out = staff.pos, outQ = staff.rot;
+    /** p (root) → world, into o. */
+    const toWorldP = (o, p) => {
+      qrot(o, rootRot, p);
+      return vset(o, rootPos[0] + o[0] * scale, rootPos[1] + o[1] * scale, rootPos[2] + o[2] * scale);
+    };
+    const toRootP = (o, p) => qrotInv(o, rootRot, vset(o, (p[0] - rootPos[0]) / scale, (p[1] - rootPos[1]) / scale, (p[2] - rootPos[2]) / scale));
+    /** The slung transform (sP, sQ). */
+    function slung() {
+      socketXform(stowName, sP, sQ);
+      const a = slingPitch(chestPitch(fk), restPitch, pf);
+      // The spring: the top lags the body's acceleration (root space), within a cone.
+      qrotInv(v2, rootRot, hipA);
+      let wx = follow(sx, clamp(-0.5 * DEG * v2[2], -cone, cone), 9, 0.3), wz = follow(sz, clamp(0.5 * DEG * v2[0], -cone, cone), 9, 0.3);
+      const m = Math.sqrt(wx * wx + wz * wz);
+      if (m > cone) {
+        wx *= cone / m;
+        wz *= cone / m;
+      }
+      qx(q0, a + wx);
+      qmul(q0, qaxis(q1, 0, 0, 1, wz), q0);
+      // About the pivot (the upper loop), in the root's frame.
+      qrot(v0, sQ, vset(v1, 0, pivotY, 0));
+      vset(v1, -v0[0], -v0[1], -v0[2]);
+      qrot(v1, q0, v1);
+      vset(sP, sP[0] + v0[0] + v1[0], sP[1] + v0[1] + v1[1], sP[2] + v0[2] + v1[2]);
+      qmul(sQ, q0, sQ);
+    }
+    /** The right fist's grip point (gR) and the left's (gL). */
+    function fists() {
+      const R = fk.rot[hb], L = fk.rot[B.LeftHand];
+      qrot(gR, R, held.position);
+      vset(gR, fk.pos[hb][0] + gR[0], fk.pos[hb][1] + gR[1], fk.pos[hb][2] + gR[2]);
+      qrot(gL, L, heldL);
+      vset(gL, fk.pos[B.LeftHand][0] + gL[0], fk.pos[B.LeftHand][1] + gL[1], fk.pos[B.LeftHand][2] + gL[2]);
+    }
+    /** Turn (q, p) about the point `at` so that neither end of the staff is below the ground. */
+    function aboveGround(p, q, at) {
+      const gy = gr + radius;
+      for (let e = 0; e < 2; e++) {
+        qrot(v0, q, e ? tip : foot);
+        const ex = p[0] + v0[0] - at[0], ey = p[1] + v0[1] - at[1], ez = p[2] + v0[2] - at[2];
+        if (at[1] + ey >= gy) continue;
+        const L = Math.sqrt(ex * ex + ey * ey + ez * ez);
+        if (L < 1e-4) continue;
+        const ny = clamp(gy - at[1], -L, L), h = Math.sqrt(ex * ex + ez * ez), hn = Math.sqrt(L * L - ny * ny);
+        vset(w0, ex / L, ey / L, ez / L);
+        if (h > 1e-6) vset(w1, (ex / h) * (hn / L), ny / L, (ez / h) * (hn / L));
+        else vset(w1, hn / L, ny / L, 0);
+        qarc(qa, w0, w1);
+        qmul(q, qa, q);
+        qrot(v0, qa, vset(v0, p[0] - at[0], p[1] - at[1], p[2] - at[2]));
+        vset(p, at[0] + v0[0], at[1] + v0[1], at[2] + v0[2]);
+      }
+    }
+    /** The hand transform (hP, hQ): the held socket, slerped by grip to the line between the fists. */
+    function inHand(grip, hold) {
+      fists();
+      qmul(hQ, fk.rot[hb], held.quaternion);
+      if (grip > 0.001) {
+        vset(ay, gL[0] - gR[0], gL[1] - gR[1], gL[2] - gR[2]);
+        if (vlen(ay) > 0.05) {
+          vnorm(ay, ay);
+          qrot(az, hQ, vset(v1, 0, 0, 1));
+          vreject(az, az, ay);
+          if (vlen(az) > 1e-3) {
+            vnorm(az, az);
+            vcross(ax, ay, az);
+            qbasis(q0, ax, ay, az);
+            qslerp(hQ, hQ, q0, grip);
+          }
+        }
+      }
+      carried(hP, hQ, hold);
+      aboveGround(hP, hQ, gR);
+    }
+    /** The origin when the right fist holds it at `hold` (0 rear grip .. 1 front) with the turn q. */
+    function carried(p, q, hold) {
+      qrot(v0, q, vset(v1, 0, lerp(rear, front, hold) - rear, 0));
+      return vset(p, gR[0] - v0[0], gR[1] - v0[1], gR[2] - v0[2]);
+    }
+    /** The ground spot's turn and place, latched in the world (gQ, gP): planted or lying. */
+    function latchGround(lie) {
+      // Where its foot goes (root space): the post, else beside or behind him.
+      const fx = where.post ? where.at[0] : 0, fz = where.post ? where.at[2] : lie ? 0.35 : -behind;
+      if (lie) {
+        vset(ax, 0, -1, 0);
+        vset(ay, 0, 0, 1);
+      } else {
+        vset(ay, 0, 1, 0);
+        // The hook (−z) toward him.
+        vset(az, fx - fk.pos[B.Hips][0], 0, fz - fk.pos[B.Hips][2]);
+        if (vlen(az) < 0.03) vset(az, 0, 0, -1);
+        vnorm(az, az);
+        vcross(ax, ay, az);
+      }
+      vcross(az, ax, ay);
+      qbasis(tQ, ax, ay, az);
+      groundAt(tP, tQ, fx, fz, lie);
+      toWorldP(gP, tP);
+      qmul(gQ, rootRot, tQ);
+      lieWas = lie;
+    }
+    /** The origin that puts the foot at (fx, fz) on the ground: sunk upright, or lying on its side. */
+    function groundAt(p, q, fx, fz, lie) {
+      qrot(v0, q, foot);
+      return vset(p, fx - v0[0], lie ? gr + lieDrop : gr - depth - v0[1], fz - v0[2]);
+    }
+    /** The ground target (tP, tQ): at the post when there is one, else where it was latched. */
+    function onGround() {
+      qmulInv(tQ, rootRot, gQ);
+      if (where.post) groundAt(tP, tQ, where.at[0], where.at[2], lieWas);
+      else toRootP(tP, gP);
+    }
+    function blend(dur) {
+      toWorldP(bP, out);
+      qmul(bQ, rootRot, outQ);
+      blendT = 0;
+      blendDur = dur;
+    }
+    /** How far the right fist's grip point is from the staff's shaft (its transform p, q). */
+    function fistOff(p, q) {
+      qrotInv(v0, q, vset(v0, gR[0] - p[0], gR[1] - p[1], gR[2] - p[2]));
+      const s = clamp(v0[1], foot[1], tip[1]);
+      return Math.sqrt(v0[0] * v0[0] + (v0[1] - s) * (v0[1] - s) + v0[2] * v0[2]);
+    }
+    post.push(() => {
+      const d = clamp(act[A.draw], 0, 2), grip = clamp01(act[A.grip]), hold = clamp(act[A.hold], 0, 2);
+      const lie = where.post && where.lie > 0.5;
+      gr = (ground.y - rootPos[1]) / scale;
+      // ---- where it goes ----
+      if (!(dt > 0) || state < 0 || Math.abs(d - dWas) >= 0.5) {
+        // A cut: straight where draw says.
+        blendDur = 0;
+        toGround = back = false;
+        slow = 0;
+        if (where.post || d >= 1.5) {
+          // Cut into the ground from the sling or the hand (not set there at the start): a thunk.
+          if (state >= 0 && state !== GROUND && dt > 0 && !lie) events.thunks++;
+          state = GROUND;
+          latchGround(lie);
+        } else state = d >= 0.5 ? HAND : SLUNG;
+      } else if (state === SLUNG) {
+        if (where.post) {
+          // The sim put it in the ground (or dropped it) without a hand phase: the latch.
+          state = GROUND;
+          latchGround(lie);
+          if (lie) blend(0.3);
+          else events.thunks++;
+        } else if (d > 0.001 && d < 1) {
+          // A draw: only once the right fist is on the staff where it hangs.
+          slung();
+          fists();
+          qrot(v0, sQ, vset(v1, 0, lerp(rear, front, hold) - rear, 0));
+          const ox = sP[0] + v0[0] - gR[0], oy = sP[1] + v0[1] - gR[1], oz = sP[2] + v0[2] - gR[2];
+          if (ox * ox + oy * oy + oz * oz < 0.15 * 0.15) {
+            state = HAND;
+            blend(0.08);
+          }
+        }
+        if (state === SLUNG && d >= 0.999 && d <= 1.5 && grip >= 0.999) {
+          slow += dt;
+          if (slow > 0.75) {
+            state = HAND;
+            blend(0.2);
+          }
+        } else slow = 0;
+      } else if (state === HAND) {
+        if (lie) {
+          state = GROUND;
+          latchGround(true);
+          blend(0.3);
+        } else if (d > 1.0005) {
+          if (!toGround) {
+            toGround = true;
+            from = Math.min(1.9, Math.max(1, dWas));
+            latchGround(false);
+          }
+          if (d >= 1.999) {
+            state = GROUND;
+            toGround = false;
+            events.thunks++;
+          }
+        } else {
+          toGround = false;
+          if (d <= 0.001) state = SLUNG;
+        }
+      } else if (state === GROUND) {
+        if (where.post) {
+          back = false;
+          if (lie !== lieWas || !postWas) {
+            // Set again where the sim says (or it fell over): settle there.
+            const was = lieWas;
+            latchGround(lie);
+            blend(lie && !was ? 0.3 : 0.12);
+          }
+        } else if (postWas) {
+          // The sim took it off the ground: keep it where it was, until the clip moves it.
+          toWorldP(gP, out);
+          qmul(gQ, rootRot, outQ);
+          from = d;
+          back = false;
+        }
+        if (!where.post) {
+          if (d < 1.999 && !back && from > d + 1e-4 && from > 1.0005) {
+            // Leaving the ground: into the hand when the fist is on the shaft.
+            inHand(grip, hold);
+            onGround();
+            if (fistOff(tP, tQ) < 0.35) back = true;
+          }
+          if (d >= 1.999) from = 2;
+          if (back && d <= 1.0005) {
+            state = HAND;
+            back = false;
+          } else if (!back && d <= 1.0005) {
+            // The latch: straight to where draw says (a pull too fast for the fist to stay on it
+            // blends into the hand).
+            if (d < 0.5) state = SLUNG;
+            else {
+              state = HAND;
+              blend(0.15);
+            }
+          }
+        }
+      }
+      // ---- the transform ----
+      if (state === SLUNG) {
+        slung();
+        vcopy(out, sP);
+        qcopy(outQ, sQ);
+      } else if (state === HAND) {
+        inHand(grip, hold);
+        if (toGround) {
+          onGround();
+          const w = smooth((d - from) / (2 - from));
+          vset(out, lerp(hP[0], tP[0], w), lerp(hP[1], tP[1], w), lerp(hP[2], tP[2], w));
+          qslerp(outQ, hQ, tQ, w);
+        } else if (d < 0.999) {
+          // Drawn from (or stowed into) the sling, carried in the fist.
+          slung();
+          qslerp(outQ, sQ, hQ, smooth((d - 0.25) / 0.75));
+          carried(out, outQ, hold);
+          const w = smooth(d / 0.1);
+          vset(out, lerp(sP[0], out[0], w), lerp(sP[1], out[1], w), lerp(sP[2], out[2], w));
+          qslerp(outQ, sQ, outQ, w);
+        } else {
+          vcopy(out, hP);
+          qcopy(outQ, hQ);
+        }
+      } else {
+        onGround();
+        if (back) {
+          inHand(grip, hold);
+          const w = smooth((from - d) / (from - 1));
+          vset(out, lerp(tP[0], hP[0], w), lerp(tP[1], hP[1], w), lerp(tP[2], hP[2], w));
+          qslerp(outQ, tQ, hQ, w);
+        } else {
+          vcopy(out, tP);
+          qcopy(outQ, tQ);
+        }
+      }
+      if (blendT < blendDur) {
+        const w = smooth(blendT / blendDur);
+        toRootP(v2, bP);
+        qmulInv(q2, rootRot, bQ);
+        vset(out, lerp(v2[0], out[0], w), lerp(v2[1], out[1], w), lerp(v2[2], out[2], w));
+        qslerp(outQ, q2, outQ, w);
+        blendT += dt;
+      }
+      // Pulled out (on its way to the hand) it is in the hand already.
+      staff.state = state === GROUND && back && d < 1.999 ? HAND : state;
+      dress.placeProp("pole", out, outQ);
+      dWas = d;
+      postWas = where.post;
+    });
+    resets.push(() => {
+      state = -1;
+      sx[0] = sx[1] = sz[0] = sz[1] = 0;
+    });
+  }
+
+  // ---- the Unburied's pips: how aware they are (info.alertEyes) ----
+  // act alert (or acting.alert, which the view sets: 0 unaware .. 1 hunting; the larger counts)
+  // runs the pips through the info's colours and gains; blinded (act dark) the gain falls to `blind`.
+  if (info.alertEyes?.channels?.length && info.alertEyes.colours?.length) {
+    const E = info.alertEyes, cols = E.colours.map(linear), n = cols.length, gains = E.gains || [], chans = E.channels;
+    const col = [0, 0, 0];
+    pre.push(() => {
+      const a = clamp01(Math.max(act[A.alert], where.alert)) * (n - 1), i = Math.min(Math.max(0, n - 2), Math.floor(a)), t = n > 1 ? a - i : 0;
+      mixRGB(col, cols[i], cols[Math.min(n - 1, i + 1)], t);
+      const g = lerp(lerp(gains[i] ?? 1, gains[Math.min(n - 1, i + 1)] ?? 1, t), E.blind ?? 0.1, clamp01(act[A.dark]));
+      for (let k = 0; k < chans.length; k++) glowRGB(chans[k], col, 1, g);
+    });
+  }
+
   if (draws.length) {
     post.push(() => {
       for (let k = 0; k < draws.length; k++) {
@@ -917,7 +1307,7 @@ export function createActing({ figure, rig, extras, clips }) {
     set ground(y) {
       ground.y = y;
     },
-    /** Counters for a sound layer: footfalls, the bell's clonks, the jaw's clacks. */
+    /** Counters for a sound layer: footfalls, the bell's clonks, the jaw's clacks, the staff's thunks into the ground and the attacks' swishes. */
     events,
     /** How far the head is lifted (or thrown back) from standing (degrees), as the jaw's gate sees it. */
     get lift() {
@@ -925,6 +1315,37 @@ export function createActing({ figure, rig, extras, clips }) {
     },
     /** Props being drawn ({ prop, home, hand, state }). */
     draws,
+    /**
+     * Where the sim's staff stands or lies (root space [x, y, z], written each frame by the view;
+     * y is not used: the ground is acting.ground), or null while it is on him. Copied.
+     */
+    get post() {
+      return where.post ? where.at : null;
+    },
+    set post(p) {
+      where.post = !!p;
+      if (p) vset(where.at, p[0], p[1], p[2]);
+    },
+    /** 1: the staff at acting.post lies flat (dropped: the heap); 0: it stands planted. */
+    get postLie() {
+      return where.lie;
+    },
+    set postLie(v) {
+      where.lie = v;
+    },
+    /** 0..1: how aware an Unburied is (its pips; the larger of this and the clips' act alert). */
+    get alert() {
+      return where.alert;
+    },
+    set alert(v) {
+      where.alert = v;
+    },
+    /** The bo staff as placed this step: { state: 0 slung, 1 in hand, 2 on the ground (−1 none yet), pos, rot } (root space). */
+    staff,
+    /** The animator's marks: an attack's active start is a swish. */
+    onMark(mark) {
+      if (mark === "active") events.swishes++;
+    },
     /**
      * Forget the motion so far (the figure was put somewhere else at once: anim.reset() calls
      * this): the body's speed, the feet, the hat's own turn, the shadow head's lead, and lookAt

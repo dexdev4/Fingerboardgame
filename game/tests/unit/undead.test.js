@@ -117,7 +117,8 @@ test("undead: the zombies' profiles come from UNDEAD with their variant", () => 
 
 test("undead: a profile with `undead` and no variant gets the Laid-Out's clips", () => {
   const rig = makeRig(DEFAULT_REST, {});
-  const plain = makeClips(rig, { ...PROFILES.hero, undead: {} }).names;
+  // The hero without his moves (moves.js would add Stook's own clips on top).
+  const plain = makeClips(rig, { ...PROFILES.hero, moves: undefined, undead: {} }).names;
   const laidout = makeClips(rig, PROFILES.laidout).names;
   assert.deepEqual([...plain].sort(), [...laidout].sort());
   for (const name of ["swipe", "grab", ...COMMON]) assert.ok(plain.includes(name), name);

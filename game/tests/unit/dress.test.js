@@ -186,6 +186,35 @@ test("dress: a prop the info marks hidden (Stook's irons) starts unseen, on the 
   assert.equal(hidden, 0, "none of the irons' meshes is drawn");
 });
 
+test("dress: showProp shows the earned irons on the staff's foot (drawn, in the hand too) and hides them again", { skip }, async () => {
+  const fs = await figure("stook");
+  const { pole, irons } = fs.props;
+  const drawn = () => {
+    const list = [];
+    fs.root.traverseVisible((o) => o.isMesh && list.push(o));
+    let n = 0;
+    irons.traverse((o) => o.isMesh && (n += list.includes(o) ? 1 : 0));
+    return n;
+  };
+  assert.equal(drawn(), 0, "hidden until earned");
+  assert.equal(fs.dress.showProp("irons", true), true, "the figure has the irons");
+  assert.ok(irons.visible && drawn() > 0, "earned: drawn");
+  assert.ok(irons.parent === pole, "still on the staff");
+  pole.updateWorldMatrix(true, false);
+  const foot = new THREE.Vector3().fromArray(fs.info.pole.foot).applyMatrix4(pole.matrixWorld);
+  assert.ok(worldOf(irons).p.distanceTo(foot) < 0.002, "on its foot");
+  // Moving the staff keeps them shown (attach() leaves visibility alone).
+  fs.dress.attach("pole", "held");
+  assert.ok(irons.visible && drawn() > 0, "shown in the hand");
+  fs.dress.attach("pole");
+  assert.equal(fs.dress.showProp("irons", false), true);
+  assert.equal(drawn(), 0, "hidden again");
+  // A prop the figure does not have: nothing happens.
+  assert.equal(fs.dress.showProp("nope", true), false, "no such prop");
+  const fp = await figure("pomp");
+  assert.equal(fp.dress.showProp("irons", true), false, "Pomp has no irons");
+});
+
 test("dress: the shadow proxy is never drawn as itself", { skip }, async () => {
   const fw = await figure("woolgather");
   const { proxy } = fw.dress;
