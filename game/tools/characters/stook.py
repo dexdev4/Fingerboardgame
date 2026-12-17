@@ -3,8 +3,8 @@ as its scarecrow, with the last hearth flame burning in his ribs.
 
 The pieces live in helper modules: _stook_head (skull, jaw, teeth, pips), _stook_body (bones,
 boots, the Hearth-end), _stook_cloth (the Wages Coat, the Kind Face, mitten, yoke stubs,
-breeches, ropes), _stook_hat (the harvest hat), _stook_straw (28 clumps) and _stook_pole (the
-lamp-pole and its tether, separate props)."""
+breeches, ropes, the staff's sling), _stook_hat (the harvest hat), _stook_straw (28 clumps) and
+_stook_pole (the bo staff, its tether and the irons shoe, separate props)."""
 
 import numpy as np
 
@@ -64,6 +64,7 @@ def build():
     hat.add_hat(ch, rig)
     straw.add_straw(ch, rig, coat)
     pole.add_pole(ch, rig, body.CHANNEL[0])
+    cloth.add_sling(ch, rig)
 
     # the forty-second patch: six 5 cm bands round the right upper sleeve, hidden until earned
     Ja, d = coat.J["Right"], coat.d["Right"]

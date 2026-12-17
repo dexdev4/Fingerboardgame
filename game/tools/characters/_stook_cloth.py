@@ -1,6 +1,7 @@
 """Stook's clothes: the Wages Coat (with its pecked windows, back hole, rear flap and hinged front
 panels), the turned-up right collar, the Kind Face sack collar, the red mitten pocket, the
-toggle, the yoke stubs, the sacking breeches, rope braces, belt and pole loop, wrist ropes.
+toggle, the yoke stubs, the sacking breeches, rope braces, belt, wrist ropes, and the bo staff's
+sling (two hemp loops; no strap across the chest).
 
 The coat's skinning follows the bible: torso on Spine2, front panels on CoatL / CoatR (the top
 6 cm graded back to Spine2), the rear flap on CoatHem, sleeves Spine2 -> Arm (lower 60% on Arm).
@@ -457,7 +458,6 @@ def hips_to_chest(rig):
 
 
 KNOT = V(-0.15, 0.962, 0.02)
-LOOP = V(0.08, 0.95, -0.16)
 
 
 def belt():
@@ -470,14 +470,87 @@ def belt():
     end = tail[-1]
     for k, d in enumerate((V(-0.012, -0.03, 0.006), V(0.006, -0.032, 0.0), V(-0.002, -0.03, -0.01))):  # frayed
         ms.append(tube_mesh([end, end + d * 0.5 + V(0.002 * k, 0, 0), end + d], [0.004, 0.003, 0.0012], seg=4))
-    # the loop on the belt's back that holds the pole's foot
-    pole_dir = normalize(V(-0.2, 1.22, -0.4))
-    u = normalize(np.cross(pole_dir, V(1, 0, 0)))
-    w = np.cross(pole_dir, u)
-    loop = [LOOP + 0.028 * (np.cos(a) * u + np.sin(a) * w) for a in np.linspace(0, 2 * np.pi, 11)]
-    ms.append(tube_mesh(loop, 0.007, seg=4))
-    ms.append(tube_mesh([V(0.08, 0.962, -0.128), LOOP + V(0, 0.01, 0.02)], 0.007, seg=4))
     return join_meshes(ms)
+
+
+def _belt_point(t_deg, out=0.0085):
+    """A point on the belt's rope (the ring in belt()), `out` metres out from its centreline."""
+    t = np.radians(t_deg)
+    c = V(0.15 * np.sin(t), 0.964 + 0.004 * np.sin(3 * t), -0.006 + 0.13 * np.cos(t))
+    n = normalize(V(np.sin(t) / 0.15, 0, np.cos(t) / 0.13))
+    return c + n * out
+
+
+def _sag(a, b, drop, n):
+    """n points along a rope from a to b hanging `drop` metres at its middle (a quadratic curve)."""
+    m = (a + b) / 2 - V(0, 2 * drop, 0)
+    t = np.linspace(0, 1, n)[:, None]
+    return (1 - t) ** 2 * a + 2 * t * (1 - t) * m + t ** 2 * b
+
+
+def _wrap(c, axis, rho, n=9):
+    """A rope ring round the staff's shaft: centre c, the shaft's direction `axis`, radius rho."""
+    u = normalize(np.cross(axis, V(0, 0, 1)))
+    w = np.cross(axis, u)
+    return [c + rho * (np.cos(a) * u + np.sin(a) * w) for a in np.linspace(0, 2 * np.pi, n)]
+
+
+def _toward(c, axis, p):
+    """The unit direction from the shaft's axis at c toward p, square to the shaft."""
+    d = p - c
+    return normalize(d - axis * (d @ axis))
+
+
+SLING_R = 0.0068                    # hemp, a little thinner than the braces
+LOW_KNOT = _belt_point(145)          # tied into the belt behind his left hip
+UP_KNOT = V(0.0, 1.205, -0.112)      # tied round the braces where they cross, showing in the coat's back hole
+
+
+def sling():
+    """The bo staff's sling (design: two hemp loops, no strap across the chest).
+    The lower loop is tied into the belt behind his left hip and hangs a short rope round the
+    shaft 0.48 m up from its foot; the slack upper loop comes out of the coat's back hole from the
+    braces' cross and goes round the shaft 1.0 m up (where the slung staff pivots). Returns the
+    two meshes and the lower one's skinning (belt end on Hips, shaft end on Spine2)."""
+    from characters import _stook_pole as pole
+    low = []
+    c, a = pole.shaft_point(pole.LOW_LOOP), pole.shaft_dir(pole.LOW_LOOP)
+    rho = float(pole.shaft_r(pole.LOW_LOOP - pole.GRIP)) + SLING_R + 0.0015
+    low.append(tube_mesh(_wrap(c, a, rho), SLING_R, seg=3))
+    near = c + _toward(c, a, LOW_KNOT) * rho
+    low.append(tube_mesh(_sag(LOW_KNOT, near, 0.012, 5), SLING_R, seg=4))
+    k = LOW_KNOT
+    low.append(tube_mesh([k + V(0.004, 0.014, 0.002), k + V(0.0, 0.0, -0.004), k + V(-0.003, -0.014, 0.0)], 0.0105, seg=4))   # the knot
+    up = []
+    c2, a2 = pole.shaft_point(pole.PIVOT), pole.shaft_dir(pole.PIVOT)
+    rho2 = float(pole.shaft_r(pole.PIVOT - pole.GRIP)) + SLING_R + 0.0015
+    up.append(tube_mesh(_wrap(c2, a2, rho2), SLING_R, seg=3))
+    d = _toward(c2, a2, UP_KNOT)
+    w = np.cross(a2, d)
+    for sgn in (1, -1):                                        # the doubled rope: one strand to each side of the shaft
+        end = c2 + rho2 * (np.cos(np.radians(65)) * d + sgn * np.sin(np.radians(65)) * w)
+        start = UP_KNOT + V(0, 0, -0.004) + sgn * w * 0.006
+        up.append(tube_mesh(_sag(start, end, 0.042, 5), SLING_R, seg=4))
+    k = UP_KNOT
+    up.append(tube_mesh([k + V(0.013, 0.004, 0.0), k + V(0.0, -0.002, -0.006), k + V(-0.013, 0.004, 0.0)], 0.0105, seg=4))   # the knot
+    span = c - LOW_KNOT
+
+    def low_skin(rig):
+        def f(pos):
+            t = np.clip(((pos - LOW_KNOT) @ span) / (span @ span), 0, 1)
+            s = smoothstep(0.2, 0.85, t)
+            full = np.zeros((len(pos), rig.n))
+            full[:, rig.i["Hips"]] = 1 - s
+            full[:, rig.i["Spine2"]] = s
+            return top4(full + 1e-6 * (np.arange(rig.n) == rig.i["Hips"]))
+        return f
+    return join_meshes(low), join_meshes(up), low_skin
+
+
+def add_sling(ch, rig):
+    low, up, low_skin = sling()
+    ch.add_mesh("sling_low", low, HEMP, low_skin(rig), pattern="rope")
+    ch.add_mesh("sling_up", up, HEMP, "Spine2", pattern="rope")
 
 
 def wrist_rope(rig):
