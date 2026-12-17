@@ -40,6 +40,8 @@ import { PALETTE } from "../render/palette.js";
 export const CAST_KEY = 0.7;
 /** Gravity for jumps (m/s²): a little stronger than Earth's, so jumps feel snappy, not floaty. */
 export const GRAVITY = 17;
+/** A figure whose run is a glide glides above GLIDE_ABOVE × its walking pace, and walks again under GLIDE_BELOW ×. */
+const GLIDE_ABOVE = 1.3, GLIDE_BELOW = 1.15;
 const TAU = Math.PI * 2;
 /** An angle wrapped into (-π, π]. */
 export const wrapAngle = (a) => a - TAU * Math.floor((a + Math.PI) / TAU);
@@ -93,6 +95,11 @@ export class Actor {
     /** Walk playback above which the gait changes up to a run, and the walk/run ratio below which it changes back. */
     this.walkMax = 1.45;
     this.runBelow = 1.2;
+    /**
+     * Its run is a glide (Pomp's suit carries him): above GLIDE_ABOVE × its walking pace it
+     * glides, even when locked to a walk, rather than scurrying its short legs (back under GLIDE_BELOW).
+     */
+    this.glides = !!this.anim.info("run")?.glide;
     /**
      * "walk" | "run" | null: the gait to move in whatever the speed (a stroll follower keeping
      * step with the hero walks when he walks, at his pace); null picks it from the speed.
@@ -188,6 +195,7 @@ export class Actor {
     // A locked gait, except a run too slow for its own legs (setting off, slowing down) walks.
     if (lock === "walk" || lock === "run") g = lock === "run" && s < w * this.runBelow ? "walk" : lock;
     else g = this.gait === "run" ? (s > w * this.runBelow ? "run" : "walk") : s > w * this.walkMax ? "run" : "walk";
+    if (this.glides && s > w * (this.gait === "run" ? GLIDE_BELOW : GLIDE_ABOVE)) g = "run";
     if (this.showClip === "sneak" && s < this.gaitSpeed.sneak * 1.5) g = "sneak";
     this.gait = g;
     a.play(g, { fade: 0.25, speed: s / this.gaitSpeed[g] });

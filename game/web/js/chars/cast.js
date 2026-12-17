@@ -218,5 +218,49 @@ export function figureFromModel(key, model, opts = {}, fallback = false) {
     innerLight: opts.innerLight ?? (fallback ? entry?.innerLight ?? 0 : entry?.innerLight),
     glow: opts.glow ?? (fallback ? undefined : entry?.glow),
   });
-  return { key, root, bones, rest, meshes: dress.meshes, props: dress.props, dress, info, fallback };
+  return { key, root, bones, rest, meshes: dress.meshes, props: dress.props, dress, info, fallback, head: measureHead(gltf, dress.meshes, bones) };
+}
+
+const heads = new WeakMap();
+/**
+ * The head as sculpted, in the Head bone's frame (metres, the bind pose): the drawn vertices skinned
+ * mostly to Head or a bone under it (jaw, lids, ears, hat). `min`/`max` its box, `low` the lowest
+ * vertex (the chin, or Woolgather's nose at the end of his muzzle), `top` the highest (the crown,
+ * hat or ear tips), `front` the foremost (the snout). Measured once per model; null without a Head
+ * bone. The gallery frames the face on it and the acting layer keeps Pomp's ladle off it.
+ * @returns {{ min: number[], max: number[], low: number[], top: number[], front: number[] } | null}
+ */
+export function measureHead(gltf, meshes, bones) {
+  if (heads.has(gltf)) return heads.get(gltf);
+  const head = bones.Head;
+  let out = null;
+  if (head) {
+    const under = new Set();
+    head.traverse((o) => o.isBone && under.add(o));
+    const m4 = new THREE.Matrix4(), v = new THREE.Vector3();
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], low = [0, Infinity, 0], top = [0, -Infinity, 0], front = [0, 0, -Infinity];
+    for (const m of meshes) {
+      if (!m.isSkinnedMesh) continue;
+      const bi = m.skeleton.bones.indexOf(head);
+      if (bi < 0) continue;
+      m4.multiplyMatrices(m.skeleton.boneInverses[bi], m.bindMatrix);
+      const P = m.geometry.attributes.position, si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      for (let i = 0; i < P.count; i++) {
+        let best = 0, w = -1;
+        for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > w) { w = sw.getComponent(i, k); best = si.getComponent(i, k); }
+        if (!under.has(m.skeleton.bones[best])) continue;
+        v.fromBufferAttribute(P, i).applyMatrix4(m4);
+        for (let a = 0; a < 3; a++) {
+          min[a] = Math.min(min[a], v.getComponent(a));
+          max[a] = Math.max(max[a], v.getComponent(a));
+        }
+        if (v.y < low[1]) v.toArray(low);
+        if (v.y > top[1]) v.toArray(top);
+        if (v.z > front[2]) v.toArray(front);
+      }
+    }
+    if (min[0] <= max[0]) out = { min, max, low, top, front };
+  }
+  heads.set(gltf, out);
+  return out;
 }

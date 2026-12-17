@@ -53,9 +53,10 @@ game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, mo
 game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera); the
                                followers keep the bible's formation (Pomp 1.2 m ahead in the near
                                lane, Woolgather 1.5 m behind in the far lane), each on the hero's
-                               path a little later (Pomp 0.15 s, Woolgather 0.45 s), and walk while
-                               he walks, run while he runs and stand while he stands
-                               (`actor.gaitLock`)
+                               path a little later (Pomp 0.08 s, Woolgather 0.45 s), walk while he
+                               walks, run while he runs (`actor.gaitLock`), never overrun their
+                               places, and when he stands step onto them, clear of his screen
+                               x-range (the overlap dim is for passing him)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
 game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK); anim-test
                                takes &ppm=64 (fixed pixels per metre) and &glow=1 (black, unlit: only
@@ -178,9 +179,9 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   touch three.js objects.
 - **Colours** come from `render/palette.js` (world) and CSS tokens (UI). No stray hex values.
   The world's own lights (lanterns, jack-o'-lanterns, lit windows, the lamp light they cast) stay
-  under the hero's: a pale, greyed tallow (value about 0.8 or less, saturation under about 0.5,
-  halos behind the panes so additive glints do not burn to white), so Stook's flame and pips are
-  the brightest, warmest thing on screen (bible §4).
+  under the hero's: a pale, greyed tallow (value at most 0.85, chroma at most 0.42, halos
+  behind the panes so additive glints do not burn to white), so Stook's flame and pips are
+  the brightest, warmest thing on screen (bible §4; tests/unit/palette.test.js).
 - **Performance budget** (mid-range phone, WebView): 60 fps, at most ~120 draw calls and ~150k
   triangles per frame **including the shadow pass** on the frames that redraw the shadow map
   (`view.stats` counts both, from `renderer.info`; `view.stats.redraw` keeps the last frame that

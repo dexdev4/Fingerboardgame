@@ -338,40 +338,51 @@ test("acting/Pomp: the jaw stays shut past speech until the head is up and back;
   assert.ok(flick > 40, `the wilted scroll flicks up (${flick.toFixed(0)})`);
 });
 
-test("acting/Pomp: the ladle is carried bowl-up like a sceptre, the bowl always below his eyes and ahead of his face", { skip }, async () => {
+test("acting/Pomp: the ladle stays off his face in profile: under his chin line, never across his mouth or at his lips", { skip }, async () => {
   const a = await actor("pomp");
-  const hand = a.fig.bones.RightHand, L = a.fig.info.ladle, ladle = a.fig.props.ladle;
-  const shaft = new THREE.Vector3(), q = new THREE.Quaternion();
-  const bowl = new THREE.Vector3(), eyeR = new THREE.Vector3(), eyeL = new THREE.Vector3();
-  // The bowl's middle in the prop's frame (y up the shaft from the grip), and its radius; the
-  // pupil sits about 2 cm above the middle of a 9 cm eye, so the eye's bottom is 6 cm under it.
-  const BOWL = [0, 0.4, 0.018], R = 0.055, EYE = 0.06;
+  const hand = a.fig.bones.RightHand, head = a.fig.bones.Head, H = a.fig.head, ladle = a.fig.props.ladle;
+  assert.ok(H && H.min[1] < 0 && H.max[1] > 0.2 && H.front[2] > 0.15, "the head is measured from the model");
+  const p = new THREE.Vector3(), bowl = new THREE.Vector3(), fist = new THREE.Vector3(), c = new THREE.Vector3(), eye = new THREE.Vector3();
+  // The bowl's middle in the prop's frame (y up the shaft from the grip) and its radius.
+  const BOWL = [0, 0.4, 0.018], R = 0.055;
   for (const clip of ["idle", "walk", "run", "sneak", "jump", "fall", "land", "hurt", "cheer", "signature"]) {
-    const carry = ["idle", "walk", "run", "sneak"].includes(clip);
-    let gap = Infinity, lean = 0, back = Infinity, inward = Infinity, ahead = Infinity, beside = Infinity;
+    const carry = ["idle", "walk", "run"].includes(clip);
+    let face = Infinity, chin = Infinity, eyes = Infinity, back = Infinity, inward = Infinity, ahead = Infinity;
     play(a, clip, carry ? 3 : undefined, () => {
       ladle.localToWorld(bowl.set(BOWL[0], BOWL[1], BOWL[2]));
-      eyeR.setFromMatrixPosition(a.fig.bones.Pupil_R.matrixWorld);
-      eyeL.setFromMatrixPosition(a.fig.bones.Pupil_L.matrixWorld);
-      // Seen from any side, nothing of the bowl rises to his eyes (in profile it never reads
-      // as a lorgnette), whatever the arm does.
-      gap = Math.min(gap, Math.min(eyeR.y, eyeL.y) - EYE - (bowl.y + R));
+      ladle.localToWorld(fist.set(0, 0, 0));
+      // His face in profile (y, z: the side view the game is played in), as posed: the head's
+      // box from the chin to the crown and from the head joint forward to the snout.
+      let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const y of [H.min[1], H.max[1]]) for (const z of [0, H.max[2]]) {
+        c.set(0, y, z).applyMatrix4(head.matrixWorld);
+        y0 = Math.min(y0, c.y); y1 = Math.max(y1, c.y); z0 = Math.min(z0, c.z); z1 = Math.max(z1, c.z);
+      }
+      // The shaft beyond the fist (the fist itself may come up beside his face) and the bowl
+      // stay outside it: nothing across his mouth, no bowl at his lips.
+      for (let s = 10; s <= 40; s++) {
+        p.lerpVectors(fist, bowl, s / 40);
+        const r = s > 32 ? R : 0.01, dy = Math.max(y0 - p.y, p.y - y1), dz = Math.max(z0 - p.z, p.z - z1);
+        face = Math.min(face, (dy > 0 && dz > 0 ? Math.hypot(dy, dz) : Math.max(dy, dz)) - r);
+      }
+      // The bowl's top stays under his chin (the head's lowest point as posed), so it never
+      // rises to his mouth or eyes either.
+      for (const v of [H.low, H.front]) chin = Math.min(chin, c.set(v[0], v[1], v[2]).applyMatrix4(head.matrixWorld).y - (bowl.y + R));
+      eye.setFromMatrixPosition(a.fig.bones.Pupil_R.matrixWorld);
+      eyes = Math.min(eyes, eye.y - (bowl.y + R));
       if (!carry) return;
-      hand.getWorldQuaternion(q);
-      shaft.set(0, Math.sin(L.tilt * DEG), Math.cos(L.tilt * DEG)).applyQuaternion(q);
-      lean = Math.max(lean, Math.acos(shaft.y) / DEG);
-      back = Math.min(back, shaft.z); // he faces +Z: forward is +
-      inward = Math.min(inward, -shaft.x); // the right hand is at -X: out is +
-      ahead = Math.min(ahead, bowl.z - eyeR.z);
-      beside = Math.min(beside, eyeR.x - bowl.x);
+      p.subVectors(bowl, fist);
+      back = Math.min(back, p.z); // he faces +Z: forward is +
+      inward = Math.min(inward, -p.x); // the right hand is at -X: out is +
+      ahead = Math.min(ahead, bowl.z - z1);
     });
-    assert.ok(gap > 0.015, `${clip}: the bowl's top ${gap.toFixed(3)} m under his eyes`);
+    assert.ok(face > 0, `${clip}: the shaft and bowl ${(face * 100).toFixed(1)} cm clear of his head in profile`);
+    assert.ok(chin > 0.015, `${clip}: the bowl's top ${(chin * 100).toFixed(1)} cm under his chin`);
+    assert.ok(eyes > 0.15, `${clip}: and ${(eyes * 100).toFixed(1)} cm under his eye`);
     if (!carry) continue;
-    assert.ok(lean < 80, `${clip}: bowl-up, the shaft within ${lean.toFixed(1)} deg of upright`);
-    assert.ok(back > 0 && inward > 0, `${clip}: it leans forward and out, never back or over his head`);
-    // In profile the bowl rides out ahead of his face; from the front it stands beside his jowl.
-    assert.ok(ahead > 0.12, `${clip}: the bowl ${ahead.toFixed(3)} m in front of the eye`);
-    assert.ok(beside > 0.12, `${clip}: the bowl ${beside.toFixed(3)} m out beside the eye`);
+    // At the shelf it is carried forward and out, the bowl well ahead of his snout.
+    assert.ok(back > 0 && inward > 0, `${clip}: it points forward and out, never back across him`);
+    assert.ok(ahead > 0.12, `${clip}: the bowl ${ahead.toFixed(3)} m ahead of his snout`);
   }
 });
 

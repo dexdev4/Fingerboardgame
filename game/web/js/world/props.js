@@ -150,17 +150,22 @@ function crow(c, x, y, z, yaw = 0, s = 1) {
   }
 }
 
-/** The pole the hero climbed down from: a crooked post, a lashed crossbar, cut ropes, straw. */
+/**
+ * The pole the hero climbed down from: a crooked post, a lashed crossbar, cut ropes, straw. It
+ * is tall: the crossbar and what hangs from it stay above the party's heads (Woolgather's ear
+ * tips) in the stroll's camera wherever they stand, so the cross never sits on a head; only the
+ * bare post can pass behind one. POLE gives the cross's box for the browser test.
+ */
 function scarecrowPole(c, rand, x, z) {
   const y = heightAt(x, z);
-  const H = 3.25, lean = 0.05;
+  const H = 3.95, lean = 0.05;
   const postX = (h) => x + lean * (h + 0.35) + 0.035 * Math.sin(((h + 0.35) / H) * 5);
   c.lit.add(post(H, 0.088, 0.06, { radial: 6, rows: 6, bend: (t) => [lean * H * t + 0.035 * Math.sin(t * 5), 0.02 * Math.sin(t * 3)] }), place(x, y - 0.35, z), C.woodPale, { tint: footTint(y, y + 1, C.woodDark, 0.8) });
   // The crossbar rises a little to the right; barY(d) is its top d metres from its left end.
-  const barLeft = x - 1.04, barZ = z + 0.085, slope = 0.1, barH = y + 2.24;
+  const barLeft = x - 1.04, barZ = z + 0.085, slope = 0.1, barH = y + POLE.bar;
   const barY = (d) => barH + d * slope;
   c.lit.add(post(2.02, 0.047, 0.04, { radial: 5, rows: 4, bend: (t) => [0.03 * Math.sin(t * Math.PI), 0] }), place(barLeft, barH, barZ, 0, 0, -Math.PI / 2 + slope), C.woodPale, { tint: footTint(y + 2, y + 2.6, C.wood, 0.3) });
-  const jx = postX(2.3), jy = barY(jx - barLeft);
+  const jx = postX(POLE.bar + 0.06), jy = barY(jx - barLeft);
   // The lashing, and the rope ends that held the scarecrow up.
   for (const roll of [0.7, -0.7]) c.lit.add(new THREE.TorusGeometry(0.1, 0.02, 4, 8), place(jx, jy, z + 0.06, 0, 0, roll, [0.75, 1.25, 1]), C.rope);
   const rope = (px, py, pz, length, drift) => {
@@ -169,20 +174,20 @@ function scarecrowPole(c, rand, x, z) {
     c.lit.add(new THREE.SphereGeometry(0.024, 5, 4), place(px + drift, py - length, pz), C.rope, { sway: (0.045 * length) / 0.4, phase: windPhase(px, pz) });
     for (let i = 0; i < 3; i++) c.strands.blade(px + drift, py - length, pz, rand.range(-0.04, 0.04), -rand.range(0.06, 0.12), 0, 0.016, C.rope, C.straw, (0.06 * length) / 0.4);
   };
-  rope(jx + 0.06, jy - 0.04, z + 0.14, 0.42, 0.05);
-  rope(jx - 0.07, jy - 0.02, z + 0.13, 0.27, -0.03);
+  rope(jx + 0.06, jy - 0.04, z + 0.14, 0.3, 0.05);
+  rope(jx - 0.07, jy - 0.02, z + 0.13, 0.2, -0.03);
   for (const d of [0.14, 1.86]) {
     const px = barLeft + d, py = barY(d);
     c.lit.add(new THREE.TorusGeometry(0.058, 0.016, 4, 7), place(px, py, barZ, Math.PI / 2), C.rope);
-    rope(px + 0.01, py - 0.05, barZ + 0.02, d < 1 ? 0.5 : 0.34, d < 1 ? -0.04 : 0.05);
+    rope(px + 0.01, py - 0.05, barZ + 0.02, d < 1 ? 0.24 : 0.2, d < 1 ? -0.04 : 0.05);
     // Straw that stayed behind where the sleeves were tied.
     for (let i = 0; i < 6; i++) c.strands.blade(px, py - 0.02 + rand.range(-0.02, 0.03), barZ + 0.03, (d < 1 ? -1 : 1) * rand.range(0.08, 0.24), rand.range(-0.12, 0.1), 0, 0.02, C.stubble, C.straw, 0.012);
   }
-  for (let i = 0; i < 7; i++) c.strands.blade(postX(2.72) + rand.range(-0.05, 0.05), y + 2.72 + rand.range(-0.06, 0.06), z + 0.08, rand.range(-0.16, 0.16), rand.range(0.02, 0.2), 0, 0.02, C.stubble, C.straw, 0.012);
+  for (let i = 0; i < 7; i++) c.strands.blade(postX(POLE.bar + 0.48) + rand.range(-0.05, 0.05), y + POLE.bar + 0.48 + rand.range(-0.06, 0.06), z + 0.08, rand.range(-0.16, 0.16), rand.range(0.02, 0.2), 0, 0.02, C.stubble, C.straw, 0.012);
   // A scrap of his coat still caught on the bar.
   const sx = barLeft + 1.42, sy = barY(1.42) - 0.03, sz = barZ + 0.05;
-  c.strands.quad([sx - 0.02, sy - 0.46, sz, 0.05], [sx + 0.16, sy - 0.33, sz, 0.035], [sx + 0.2, sy, sz, 0], [sx, sy, sz, 0], C.cloth.clone().multiplyScalar(0.6), C.cloth);
-  c.strands.quad([sx + 0.03, sy - 0.66, sz, 0.08], [sx + 0.11, sy - 0.42, sz, 0.045], [sx + 0.06, sy - 0.38, sz, 0.04], [sx - 0.02, sy - 0.46, sz, 0.05], C.cloth.clone().multiplyScalar(0.5), C.cloth.clone().multiplyScalar(0.6));
+  c.strands.quad([sx - 0.02, sy - 0.21, sz, 0.05], [sx + 0.16, sy - 0.15, sz, 0.035], [sx + 0.2, sy, sz, 0], [sx, sy, sz, 0], C.cloth.clone().multiplyScalar(0.6), C.cloth);
+  c.strands.quad([sx + 0.03, sy - 0.3, sz, 0.08], [sx + 0.11, sy - 0.19, sz, 0.045], [sx + 0.06, sy - 0.17, sz, 0.04], [sx - 0.02, sy - 0.21, sz, 0.05], C.cloth.clone().multiplyScalar(0.5), C.cloth.clone().multiplyScalar(0.6));
   // The heap of straw he left at the foot.
   c.lit.add(roughen(new THREE.SphereGeometry(1, 8, 5), 0.12, 5), place(x + 0.1, y - 0.02, z + 0.1, 0, 0, 0, [0.5, 0.13, 0.42]), C.stubble, { tint: footTint(y - 0.1, y + 0.12, C.earth, 0.7) });
   for (let i = 0; i < 26; i++) {
@@ -190,7 +195,7 @@ function scarecrowPole(c, rand, x, z) {
     c.strands.blade(x + 0.1 + Math.cos(a) * r, heightAt(x, z) + 0.03, z + 0.15 + Math.sin(a) * r * 0.6, rand.range(-0.2, 0.2), rand.range(0.02, 0.1), 0, 0.022, C.stubble, C.straw, 0.004);
   }
   // The crows have moved in.
-  crow(c, postX(2.9) - 0.02, y + 2.9, z + 0.01, 0, 1.05);
+  crow(c, postX(H - 0.35) - 0.02, y + H - 0.35, z + 0.01, 0, 1.05);
   crow(c, barLeft + 0.5, barY(0.5) + 0.04, barZ, Math.PI, 0.95);
   c.clear.push({ x, z, r: 0.7 });
 }
@@ -206,7 +211,16 @@ function lantern(c, x, y, z, { swing = 0.03, power = 1, pool = true } = {}) {
   c.lit.add(new THREE.ConeGeometry(0.125, 0.11, 4), place(x, y - 0.205, z, Math.PI / 4), C.iron, opt);
   c.lit.add(new THREE.BoxGeometry(0.18, 0.022, 0.18), place(x, y - 0.47, z), C.iron, opt);
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.lit.add(new THREE.BoxGeometry(0.016, 0.21, 0.016), place(x + sx * 0.075, y - 0.36, z + sz * 0.075), C.iron, opt);
-  c.glow.add(new THREE.BoxGeometry(0.125, 0.19, 0.125), place(x, y - 0.365, z), C.candle, { ...opt, tint: (v, col) => col.lerp(C.hot, smooth((v.y - (y - 0.46)) / 0.19) * 0.7) });
+  // The panes: lit glass, hottest in the middle of each face and toward the top, a step darker
+  // at the frame (the hottest point is C.hot, still under the hero's flame).
+  c.glow.add(new THREE.BoxGeometry(0.125, 0.19, 0.125, 3, 4, 3), place(x, y - 0.365, z), C.candle, {
+    ...opt,
+    tint: (v, col) => {
+      const u = Math.min(Math.abs(v.x - x), Math.abs(v.z - z)) / 0.0625, w = (v.y - (y - 0.39)) / 0.12;
+      const core = Math.max(0, 1 - u * u) * Math.max(0, 1 - w * w);
+      col.lerp(C.hot, 0.3 + 0.7 * core).multiplyScalar(0.62 + 0.38 * core);
+    },
+  });
   const gy = y - 0.365, weight = (swing * 0.365) / 0.4;
   // Soft halos behind the pane (it hides their middle), so they glow round it without adding
   // to it: the pane stays a step below the hero's flame (palette.js).
@@ -607,6 +621,13 @@ function cart(c, rand, x, z, yaw) {
 }
 
 // ---------------------------------------------------------------- the whole field
+
+/**
+ * The scarecrow pole's cross, in metres above the ground at its foot (PLACES.pole): the
+ * crossbar's height at its left end, and the box (x from the foot, y) round the bar, the rope
+ * ends and coat scrap under it, and the crow on top.
+ */
+export const POLE = { bar: 2.95, cross: { x: [-1.1, 1.02], y: [2.6, 3.9] } };
 
 /** Where the cast stands and where the light sources are, for the stage. */
 export const PLACES = {

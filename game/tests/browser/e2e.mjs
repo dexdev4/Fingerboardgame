@@ -270,7 +270,7 @@ async function desktop(browser, base) {
     const hx = x.stroll.hero.x, f = x.stroll.hero.facing, p = byKey(x, "pomp"), w = byKey(x, "woolgather");
     return (!p || Math.abs((p.x - hx) * f - 1.2) <= slack) && (!w || Math.abs((w.x - hx) * f + 1.5) <= slack);
   };
-  expect(formation(s0, 0.05) && s0.stroll.followers.every((f) => f.overlap < 0.05), `they start in formation (${s0.stroll.followers.map((f) => `${f.key} ${(f.x - s0.hero.x).toFixed(2)} m`).join(", ")})`);
+  expect(formation(d, 0.05) && s0.followers.every((f) => f.overlap < 0.05), `they start in formation (${s0.followers.map((f) => `${f.key} ${(f.x - s0.hero.x).toFixed(2)} m`).join(", ")})`);
   await page.keyboard.down("ArrowRight");
   // Until he breaks into a run, they walk with him: never a run beside a walking hero.
   let walkedWith = 0, ranBeside = "";
@@ -296,8 +296,8 @@ async function desktop(browser, base) {
   const stop = await until(page, (x) => x.stroll.hero.speed === 0 && x.stroll.followers.every((f) => f.speed === 0), 12000);
   expect(stop.ok, "he slows to a stop when let go, and so do they");
   expect(stop.d.stroll.followers.every((f) => f.clip === "idle" || f.clip === "cheer"), "and they idle");
-  const settled = await until(page, (x) => x.stroll.followers.every((f) => f.speed === 0 && f.overlap < 0.2) && formation(x, 0.1), 4000);
-  expect(settled.ok, `at rest in formation, clear of him (${settled.d.stroll.followers.map((f) => `${f.key} ${(f.x - settled.d.stroll.hero.x).toFixed(2)} m, overlap ${f.overlap.toFixed(2)}`).join(", ")})`);
+  const atRest = await until(page, (x) => x.stroll.followers.every((f) => f.speed === 0 && f.overlap < 0.2) && formation(x, 0.1), 4000);
+  expect(atRest.ok, `at rest in formation, clear of him (${atRest.d.stroll.followers.map((f) => `${f.key} ${(f.x - atRest.d.stroll.hero.x).toFixed(2)} m, overlap ${f.overlap.toFixed(2)}`).join(", ")})`);
   // Turn round: a quick turn, then he walks left.
   const xr = stop.d.stroll.hero.x;
   await page.keyboard.down("ArrowLeft");

@@ -31,7 +31,7 @@ import * as THREE from "three";
 import { PALETTE } from "../render/palette.js";
 import { Batch, Strands, rng } from "./build.js";
 import { buildGround, plantStubble, plantVerge, heightAt, LANE_HALF } from "./ground.js";
-import { buildProps, PLACES } from "./props.js";
+import { buildProps, PLACES, POLE } from "./props.js";
 import { buildSky, buildStars, buildFlats, MOON } from "./backdrop.js";
 import { buildFog, buildGlints, buildBats, scatterFireflies } from "./atmosphere.js";
 import { litMaterial, groundMaterial, glowMaterial, flatsMaterial, swayAt, flickerAt } from "./shading.js";
@@ -61,7 +61,8 @@ const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow 
  * Build the stage.
  * @param {{ quality?: "high" | "low" }} [options]
  * @returns {{ scene: THREE.Scene, update(dt: number, camera?: THREE.Camera): void,
- *   spots: { lineup: THREE.Vector3[], hero: THREE.Vector3, pole: THREE.Vector3, tree: THREE.Vector3, gate: THREE.Vector3 },
+ *   spots: { lineup: THREE.Vector3[], hero: THREE.Vector3, pole: THREE.Vector3, tree: THREE.Vector3, gate: THREE.Vector3,
+ *            poleCross: THREE.Box3 (the scarecrow pole's crossbar, what hangs from it and its crow) },
  *   walk: { minX: number, maxX: number, z: number, halfDepth: number }, dispose(): void, quality: string,
  *   lights: { moon: THREE.DirectionalLight, fill: THREE.HemisphereLight, lamps: THREE.PointLight[] },
  *   frame(camera: THREE.PerspectiveCamera, view: string, x?: number): void, heightAt(x: number, z: number): number,
@@ -200,12 +201,14 @@ export function createStage({ quality = "high" } = {}) {
 
   const lineup = [new THREE.Vector3(-1.3, 0, -0.1), new THREE.Vector3(0, 0, 0.2), new THREE.Vector3(1.3, 0, -0.1)];
   const spot = ([x, z]) => new THREE.Vector3(x, heightAt(x, z), z);
+  const pole = spot(PLACES.pole);
+  const poleCross = new THREE.Box3(new THREE.Vector3(pole.x + POLE.cross.x[0], pole.y + POLE.cross.y[0], pole.z - 0.15), new THREE.Vector3(pole.x + POLE.cross.x[1], pole.y + POLE.cross.y[1], pole.z + 0.2));
   update(0, null);
 
   return {
     scene,
     update,
-    spots: { lineup, hero: lineup[1], pole: spot(PLACES.pole), tree: spot(PLACES.tree), gate: spot(PLACES.gate) },
+    spots: { lineup, hero: lineup[1], pole, poleCross, tree: spot(PLACES.tree), gate: spot(PLACES.gate) },
     walk: { minX: -14, maxX: 14, z: 0, halfDepth: LANE_HALF },
     dispose,
     quality,

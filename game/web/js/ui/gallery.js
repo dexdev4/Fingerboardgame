@@ -11,7 +11,11 @@
 // and cheers widen the framing for as long as they last (and the zoom gives way to them), so
 // raised hands and the top of a jump stay in the picture. The figure is framed above the stage
 // bar, which stands on a band of night (game.css): zoomed in, the body passes behind that edge
-// of the stage instead of under the dots and the slider.
+// of the stage instead of under the dots and the slider. The face shot frames the whole head as
+// sculpted (figure.head: chin or muzzle tip to crown, hat or ear tips), so Woolgather's muzzle
+// and Stook's jaw stay above the band. A jump raises the framing by the jump's known peak from
+// the moment it is chosen, at any zoom, so the face never leaves the top of the picture and the
+// camera does not swing out to the whole figure for a hop.
 //
 // body[data-character] = the selected key, body[data-yaw] = its turntable angle (degrees),
 // body[data-clip] = the clip it is playing, body[data-game-size] = "1" | "0",
@@ -22,7 +26,7 @@
 import { CAST } from "../chars/cast.js";
 import { STAGE_VIEWS } from "../world/stage.js";
 import { trackGestures, onSwipe, haptic } from "../engine/input.js";
-import { wrapAngle } from "./troupe.js";
+import { wrapAngle, GRAVITY } from "./troupe.js";
 import { h, cut, sketch, press, ICONS } from "./dom.js";
 import { LINEUP_SLOT } from "./title.js";
 
@@ -113,15 +117,17 @@ export function createGallery(ctx) {
   let sel = 0, yaw = 0, yawVel = 0, dragging = false, zoom = 0, gameSize = false, loop = "idle";
   let area = { shiftX: 0, shiftY: 0, w: 1, h: 1 }; // the part of the screen not under the card
   let active = false;
-  // How much the framing is widened for a jump or a cheer (0..1, eased), and what was last
-  // written to the body's data attributes.
-  let reach = 0, framed = 0, shownYaw = NaN, shownClip = null, shownArrived = null;
-  // Each character's face (world x, y, z), followed slowly, and the head's size from its rest pose.
-  const face = actors.map(() => ({ x: 0, y: 0, z: 0, live: false }));
-  const headSize = actors.map((a) => {
-    let y = 0;
-    for (const b of ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head"]) y += a.figure.rest[b]?.y ?? 0;
-    return Math.max(0.12, a.height - y * a.scale);
+  // How much the framing is widened for a cheer or a tall signature (0..1, eased), how far (m)
+  // it is raised for a jump (eased), and what was last written to the body's data attributes.
+  let reach = 0, framed = 0, lift = 0, shownYaw = NaN, shownClip = null, shownArrived = null;
+  // Each character's face, followed slowly: the middle of its head (world x, y on the ground,
+  // z), the head's height `h` and half-width `w` (m) as posed.
+  const face = actors.map(() => ({ x: 0, y: 0, z: 0, h: 0.4, w: 0.2, live: false }));
+  // The head's points in the Head bone's frame (chin or muzzle tip, snout, crown or ear tips),
+  // from the model (chars/cast.js measureHead); without one, a tenth of the height above the joint.
+  const headPoints = actors.map((a) => {
+    const hd = a.figure.head;
+    return hd ? [hd.low, hd.front, hd.top, [hd.min[0], hd.max[1], 0], [hd.max[0], hd.max[1], 0]] : [[0, -0.05 * a.height, 0.05], [0, 0.1 * a.height, 0]];
   });
   const pos = { x: 0, y: 0, z: 0 }, look = { x: 0, y: 0, z: 0 };
 
@@ -300,18 +306,20 @@ export function createGallery(ctx) {
       return;
     }
     // From the whole figure to the face: frame a box of height hb around the aim point, wide
-    // enough for wb; the aim slides from the middle of the body to the face as it zooms. While
-    // a jump, a cheer or a tall signature plays (`reach`), the box takes in the top of the jump,
-    // raised hands or Pomp at Full Height, and the zoom gives way to it (`framed`), so the
-    // whole move stays above the stage's front edge (the band under the stage bar) at any zoom.
+    // enough for wb; the aim slides from the middle of the body to the face as it zooms. The face
+    // box is the whole head as posed (chin or muzzle tip to crown) with a margin, so at full zoom
+    // its lowest point sits just above the stage's front edge (the band under the stage bar).
+    // While a cheer or a tall signature plays (`reach`), the box takes in raised hands or Pomp at
+    // Full Height and the zoom gives way to it (`framed`); a jump raises the box by its peak
+    // (`lift`) instead, so the whole move stays above the band at any zoom.
     const z = framed;
     const fov = 34 - 8 * z, t = Math.tan((fov * Math.PI) / 360);
-    const bodyH = a.height * 1.2, faceH = Math.max(0.42, a.height * 0.3);
-    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * z) + reach * (0.3 * a.height + 0.6);
-    const wb = Math.max(0.85, a.height * 0.5) * (hb / bodyH);
     const f = face[a.index], k = Math.min(1, z * 1.15);
+    const bodyH = a.height * 1.2, faceH = Math.max(0.3, f.h * 1.12 + 0.06);
+    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * z) + reach * (0.3 * a.height + 0.6) + lift;
+    const wb = Math.max(Math.max(0.85, a.height * 0.5) * (hb / bodyH), (2 * f.w + 0.12) * k);
     const cx = a.x + (f.x - a.x) * k, cz = a.z + (f.z - a.z) * k;
-    const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3);
+    const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3) + lift / 2;
     const d = Math.max(hb / (2 * t * (area.h / H)), wb / (2 * t * (area.w / H)));
     pos.x = cx;
     pos.y = cy + d * (0.01 + 0.06 * z); // about level on the whole figure (the back row's heads stay low), a little above the face
@@ -322,24 +330,39 @@ export function createGallery(ctx) {
     director.aim(pos, look, fov, { shiftX: area.shiftX, shiftY: area.shiftY, smooth });
   }
 
-  /** Where each face is: a little above the head joint (by the head's own size), followed slowly. */
+  /**
+   * Where each face is: the span of its head's points as posed (chin or muzzle tip to crown or
+   * ear tips), on the ground (a jump is framed by `lift`, so the camera holds still through it),
+   * followed slowly.
+   */
   function trackFace(dt) {
     for (let n = 0; n < actors.length; n++) {
       const a = actors[n], f = face[a.index], head = a.figure.bones.Head;
-      let x = a.x, y = a.height * 0.88, z = a.z;
+      let x = a.x, y = a.height * 0.88, z = a.z, hh = 0.3 * a.height, hw = 0.25 * a.height;
       if (head) {
         head.updateWorldMatrix(true, false);
-        const e = head.matrixWorld.elements;
+        const e = head.matrixWorld.elements, pts = headPoints[a.index];
+        let lo = Infinity, hi = -Infinity, wx = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const py = e[1] * p[0] + e[5] * p[1] + e[9] * p[2] + e[13];
+          const px = e[0] * p[0] + e[4] * p[1] + e[8] * p[2];
+          if (py < lo) lo = py;
+          if (py > hi) hi = py;
+          wx = Math.max(wx, Math.abs(px));
+        }
         x = e[12];
-        // Zoomed in, the camera follows the face up into a jump; framing the whole figure, the
-        // widened box (reach) takes the jump in instead, and the camera holds still.
-        y = e[13] - a.y * (1 - Math.min(1, framed * 1.5)) + headSize[a.index] * 0.45;
+        y = (lo + hi) / 2 - a.y;
         z = e[14];
+        hh = hi - lo;
+        hw = wx;
       }
       const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1;
       f.x += (x - f.x) * k;
       f.y += (y - f.y) * k;
       f.z += (z - f.z) * k;
+      f.h += (hh - f.h) * k;
+      f.w += (hw - f.w) * k;
       f.live = true;
     }
   }
@@ -363,7 +386,7 @@ export function createGallery(ctx) {
       active = false;
       dragging = false;
       yawVel = 0;
-      reach = framed = 0;
+      reach = framed = lift = 0;
       shownYaw = NaN;
       shownClip = shownArrived = null;
       delete document.body.dataset.character;
@@ -401,10 +424,14 @@ export function createGallery(ctx) {
       }
       // The button that is lit follows what is actually playing.
       if (!a.action && a.mode === "ground") markMove(loop);
-      // Widen the framing at once for a jump or a cheer (or as much as the character's signature
-      // asks: the signature clip's `reach`, Pomp's Full Height all of it), and ease back afterwards.
-      const wide = a.mode !== "ground" || a.action === "cheer" ? 1 : a.action === "signature" ? a.anim.info("signature")?.reach || 0 : 0;
-      reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 1.6)));
+      // Widen the framing at once for a cheer (or as much as the character's signature asks: the
+      // signature clip's `reach`, Pomp's Full Height all of it), and ease back once it is over.
+      // A jump raises it by the jump's peak (from its take-off speed) from the moment it is
+      // chosen, and lets go as it lands.
+      const wide = a.action === "cheer" ? 1 : a.action === "signature" ? a.anim.info("signature")?.reach || 0 : 0;
+      reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 4)));
+      const peak = a.mode === "windup" || a.mode === "air" ? (a.power * a.power) / (2 * GRAVITY) + 0.05 : 0;
+      lift += (peak - lift) * (1 - Math.exp(-dt * (peak > lift ? 12 : 4)));
       framed = zoom * (1 - reach);
       trackFace(dt);
       aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);

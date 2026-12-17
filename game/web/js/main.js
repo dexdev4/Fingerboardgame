@@ -266,6 +266,7 @@ async function boot() {
         actors: troupe.actors.map((a) => ({
           key: a.key, name: a.cast.name, fallback: a.figure.fallback, scale: a.scale, height: a.height, visible: a.root.visible && !!a.root.parent, shadow: a.shadow,
           x: a.x, y: a.y, z: a.z, yaw: a.yaw, speed: a.speed, mode: a.mode, clip: a.anim.current, clipTime: a.anim.time, dim: a.dim,
+          steps: a.anim.acting?.events.steps ?? 0, // footfalls so far (none in a glide)
         })),
         gallery: screens.cast.state,
         stroll: screens.stroll.state,
@@ -277,6 +278,32 @@ async function boot() {
       redrawShadows: () => view.updateShadows(),
       loseContext: () => view.renderer.forceContextLoss(),
       restoreContext: () => view.renderer.forceContextRestore(),
+      /** Where actor i's head is on screen (CSS px [x, y]): its measured points (chars/cast.js measureHead: low, front, top) and its eyes. */
+      headOnScreen(i) {
+        const a = troupe.actors[i], head = a?.figure.bones.Head, hd = a?.figure.head;
+        if (!head || !hd) return null;
+        const v = new THREE.Vector3(), W = window.innerWidth, H = window.innerHeight;
+        const at = () => (v.project(camera), [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H]);
+        head.updateWorldMatrix(true, false);
+        const out = {};
+        for (const k of ["low", "front", "top"]) out[k] = (v.fromArray(hd[k]).applyMatrix4(head.matrixWorld), at());
+        out.eyes = Object.keys(a.figure.bones).filter((n) => /^(Pupil|Eye)/.test(n)).map((n) => (v.setFromMatrixPosition(a.figure.bones[n].matrixWorld), at()));
+        return out;
+      },
+      /** The scarecrow pole's cross (stage.spots.poleCross) on screen: its CSS-px rectangle [left, top, right, bottom]. */
+      poleOnScreen() {
+        const b = stage.spots.poleCross, v = new THREE.Vector3(), W = window.innerWidth, H = window.innerHeight;
+        const r = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let k = 0; k < 8; k++) {
+          v.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).project(camera);
+          const x = ((v.x + 1) / 2) * W, y = ((1 - v.y) / 2) * H;
+          r[0] = Math.min(r[0], x);
+          r[1] = Math.min(r[1], y);
+          r[2] = Math.max(r[2], x);
+          r[3] = Math.max(r[3], y);
+        }
+        return r;
+      },
       go,
     },
   };

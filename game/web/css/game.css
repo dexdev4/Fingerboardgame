@@ -372,6 +372,20 @@ body[data-screen="stroll"] .screen.stroll {
   background: linear-gradient(180deg, var(--night) 0%, var(--night-deep) 100%);
 }
 
+/* The stage-edge band (.stagebar::before) continued under the card's bottom edge to the bottom
+   and the right edge of the screen. */
+.cast .panel::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(100% - 6px);
+  bottom: -100vh;
+  left: 0;
+  right: -100vw;
+  background: var(--night-solid);
+  pointer-events: none;
+}
+
 .cast .card {
   display: flex;
   flex-direction: column;
@@ -510,9 +524,10 @@ body[data-screen="stroll"] .screen.stroll {
 }
 
 /* The stage's front edge: the bar stands on a band of night that runs from just above it to the
-   bottom of the screen, under the card's edge. The character is framed above it (gallery.js
-   layout), so zoomed in the body passes behind the edge of the stage instead of under the
-   controls. */
+   bottom of the screen, under the card's edge, and on below the card to the right edge of the
+   screen (.panel::after), so the world never shows through under the card. The character is
+   framed above it (gallery.js layout), so zoomed in the body passes behind the edge of the stage
+   instead of under the controls. */
 .cast .stagebar::before {
   content: "";
   position: absolute;

@@ -11,14 +11,16 @@
 //
 // The followers keep the bible's formation (section 4, FORMATION): Pomp leads 1.2 m ahead of
 // the hero in the camera-near lane and Old Woolgather trails 1.5 m behind in the far lane
-// (anyone else falls in behind). Each reacts a moment late (its own delay, so they set off and
-// stop one after the other): one behind aims for its place behind where the hero was then, the
-// one ahead for its place ahead of where he is, carried along at the pace he had then. They move
-// in his gait of a moment ago (Actor.gaitLock): they walk when he walks, at his pace (their own
-// legs stepping quicker, never a run beside a walking hero), run when he runs, stand when he
-// stops and turn to look at him; only one left well short of its place hurries there at a run.
-// None goes faster than lets it stop at its place (ARRIVE), so a late one does not overrun it,
-// and once he stands they step onto their places (SETTLE): at rest none overlaps him.
+// (anyone else falls in behind). Their places are measured from where the hero is now; each
+// reacts a moment late (its own delay: they set off, stop, turn and change gait one after the
+// other), going at his pace of a moment ago plus a pull toward its place, then makes up the
+// distance (WALK_CATCH, RUN_CATCH). They move in his gait of a moment ago (Actor.gaitLock):
+// they walk when he walks, at his pace (never a run beside a walking hero: Pomp's suit carries
+// him in a glide, Actor.glides; Woolgather's long stride plays at most WALK_PLAY × its own
+// pace), run when he runs, stand when he stops and turn to look at him; only one left well short
+// of its place hurries there at a run. None goes faster than lets it stop by its place should
+// the hero stop now (ARRIVE), and one a little past its place stands rather than turning round
+// (OVERRUN); once he stands they step onto their places (SETTLE): at rest none overlaps him.
 // When he turns round, the one that was behind stands aside and lets him pass before falling in
 // again, and the one ahead hurries past him to lead; standing still, a turn alone does not send
 // them round him. They hop when he hops. One that stands over his screen x-range (their x-ranges
@@ -54,9 +56,17 @@ const FALL_IN = { gap: -1.4, z: -0.4, delay: 0.3, quick: 1 };
 const FORMATION_STEP = 1.4;
 /** A follower further than this from its place (m) hurries there at a run (more while the hero stands). */
 const HURRY = 1.0, HURRY_STILL = 2.5;
-/** A follower walking keeps up to this × the hero's walking pace (catching up a little). */
-const WALK_CATCH = 1.2;
-/** A follower never goes so fast it could not stop at its place braking this hard (m/s²), so it does not overrun it. */
+/** A follower walking keeps up to this × the hero's walking pace (catching up a little), its steps at most WALK_PLAY × their own speed. */
+const WALK_CATCH = 1.2, WALK_PLAY = 1.45;
+/** Running, up to this × the faster run (it reacts late, then makes the distance up). */
+const RUN_CATCH = 1.25;
+/** A follower that has gone this far (m) past its place stands rather than turning round to step back. */
+const OVERRUN = 0.4;
+/**
+ * A follower goes at most √(v_place² + 2·ARRIVE·distance to its place) (m/s², the approach to a
+ * place that stands): its real brake (9 in steerFollowers) is no softer than the hero's (8), so
+ * it can stop by its place however hard he stops, and does not overrun it into him.
+ */
 const ARRIVE = 5;
 /** When the hero stands, a follower goes on to its place until within SETTLE_END (m), at SETTLE_PACE (m/s) or more, and again once SETTLE off it: at rest they stand where the bible puts them. */
 const SETTLE = 0.15, SETTLE_END = 0.03, SETTLE_PACE = 0.45;
@@ -78,6 +88,8 @@ const BODY_HALF = 0.22;
 const RUN_AFTER = 0.85;
 /** Facing when standing still: three-quarters toward the camera (radians from facing it). */
 const STAND_YAW = 1.12;
+/** The follower ahead of the hero, standing, turns only this far toward him (radians from facing the camera) and looks round at him. */
+const LEAD_YAW = 0.42;
 const HISTORY = 256;
 
 /**
@@ -297,31 +309,43 @@ export function createStroll(ctx) {
     for (let i = 0; i < followers.length; i++) {
       const f = followers[i], s = fState[i];
       past(s.delay);
-      // Its place: ahead of where the hero is, or behind where he was, along the way he was
-      // going a moment ago; his pace then, plus a pull toward the place.
-      const ahead = s.gap > 0, from = ahead ? hero.x : sample.x;
-      const spot = clampX(from + sample.f * s.gap, FOLLOW_MARGIN + 0.05);
-      const spotV = ahead ? facing * hero.speed : sample.v; // how fast its place moves
+      // Its place: the formation's gap from where the hero is now, along the way he was facing
+      // a moment ago (so it changes sides only once the follower has seen him turn). It moves
+      // with him (spotV). The follower goes at his pace of a moment ago (so it sets off and
+      // stops a little after him), plus a pull toward its place, but never faster than its
+      // place moves now while it is past it: no walking on toward him at his old pace.
+      const spot = clampX(hero.x + sample.f * s.gap, FOLLOW_MARGIN + 0.05);
+      const spotV = facing * hero.speed; // how fast its place moves
       const err = spot - f.x;
       const heroStill = Math.abs(sample.v) < 0.08 && hero.speed < 0.08;
-      let v = sample.v + 1.7 * err;
-      // He is coming back toward it (he turned round): stand aside and let him pass, then fall in.
-      const passing = sample.v * err < 0 && Math.abs(err) > 0.6 && Math.abs(sample.v) > 0.3;
+      let pace = sample.v;
+      if (pace * err < 0) pace = Math.sign(pace) * Math.min(Math.abs(pace), Math.max(0, spotV * Math.sign(pace)));
+      let v = pace + 1.7 * err;
+      // He is coming back toward it (he turned round): it stands aside and lets him pass, and
+      // falls in once its place (behind him) has come to it. Already going his way, it is only a
+      // little ahead of its place: it slows instead (it stops only 0.6 m ahead).
+      const along = f.speed > 0.1 && s.facing * sample.v > 0;
+      const passing = sample.v * err < 0 && Math.abs(sample.v) > 0.3 && Math.abs(err) > (along ? 0.6 : 0.05);
       // Standing, he only turned: it keeps the place it has on the other side of him.
-      const mirrored = heroStill && Math.abs(clampX(from - sample.f * s.gap, FOLLOW_MARGIN + 0.05) - f.x) < 0.6;
+      const mirrored = heroStill && Math.abs(clampX(hero.x - sample.f * s.gap, FOLLOW_MARGIN + 0.05) - f.x) < 0.6;
       if (passing || mirrored) v = 0;
       // He stands: it goes on to its place (from wherever it stopped, or once moved off it),
-      // then stands there.
+      // then stands there. A little past it (OVERRUN), it stands where it is rather than
+      // turning round to step back.
       if (passing || mirrored) s.settle = false;
       else if (!heroStill || Math.abs(err) > SETTLE) s.settle = true;
       else if (Math.abs(err) < SETTLE_END) s.settle = false;
       if (heroStill) v = s.settle ? Math.sign(err) * Math.max(SETTLE_PACE, Math.abs(v)) : 0;
+      else if (Math.abs(sample.v) < 0.08) v = 0; // he has set off: it reacts a moment later
       else if (Math.abs(err) < 0.1 && Math.abs(sample.v) < 0.3) v = 0; // setting off: no creeping
-      // No faster than lets it stop at its place as that moves (the place it follows stops before
-      // it does: it must not overrun it, into the hero), nor past it in one frame.
+      // A little past its place (behind it as it faces), it stands rather than turning round,
+      // unless that leaves it over the hero.
+      if (v * s.facing < 0 && err * s.facing < 0 && Math.abs(err) < OVERRUN && s.overlap < 0.5) v = 0;
+      // No faster than lets it stop by its place braking at ARRIVE, should the place (the hero)
+      // stop now as hard as he can: it must not overrun it, into the hero. Nor past it in one frame.
       if (v) {
-        const d = Math.sign(v), left = Math.max(0, err * d);
-        const cap = Math.max(0, spotV * d) + Math.min(Math.sqrt(2 * ARRIVE * left), left / Math.max(dt, 1e-3));
+        const d = Math.sign(v), left = Math.max(0, err * d), sv = Math.max(0, spotV * d);
+        const cap = Math.min(Math.sqrt(sv * sv + 2 * ARRIVE * left), sv + left / Math.max(dt, 1e-3));
         if (Math.abs(v) > cap) v = d * cap;
       }
       // His gait of a moment ago; a run only to catch up when well short of its place.
@@ -329,7 +353,11 @@ export function createStroll(ctx) {
       else if (passing || mirrored || Math.abs(err) < 0.35) s.hurry = false;
       const run = sample.g === 2 || s.hurry;
       f.gaitLock = run ? "run" : "walk";
-      const max = run ? Math.max(f.gaitSpeed.run, hero.gaitSpeed.run) * 1.12 : Math.max(f.gaitSpeed.walk, hero.gaitSpeed.walk) * WALK_CATCH;
+      // Walking, its steps play at most WALK_PLAY × their own pace (Woolgather's stride is long
+      // enough for that to keep up with the hero); a figure that glides (Pomp) has no cap.
+      const max = run
+        ? Math.max(f.gaitSpeed.run, hero.gaitSpeed.run) * RUN_CATCH
+        : Math.min(Math.max(f.gaitSpeed.walk, hero.gaitSpeed.walk) * WALK_CATCH, f.glides ? Infinity : Math.max(f.gaitSpeed.walk * WALK_PLAY, hero.gaitSpeed.walk));
       v = Math.max(-max, Math.min(max, v));
       // Turn round only when nearly stopped (like the hero), braking first.
       const want = Math.sign(v);
@@ -349,9 +377,11 @@ export function createStroll(ctx) {
       const fx = clampX(f.x + step, FOLLOW_MARGIN);
       if (fx !== f.x + step && f.mode === "ground") f.speed = 0;
       f.x = fx;
-      // Facing: the way they go, else three-quarters toward the hero (or the camera when on top of him).
+      // Facing: the way they go, else three-quarters toward the hero (or the camera when on top of
+      // him). The one ahead turns less (LEAD_YAW) and looks round at him: turned fully, it would
+      // show the camera its lesser left side, the ladle hand hidden behind the belly.
       const toHero = hero.x - f.x;
-      const yaw = f.speed > 0.08 || target > 0.08 ? s.facing * Math.PI / 2 : Math.abs(toHero) < 0.3 ? 0 : Math.sign(toHero) * STAND_YAW;
+      const yaw = f.speed > 0.08 || target > 0.08 ? s.facing * Math.PI / 2 : Math.abs(toHero) < 0.3 ? 0 : Math.sign(toHero) * (s.gap > 0 ? LEAD_YAW : STAND_YAW);
       f.turnTo(yaw, 9, dt, false);
       // Over the hero on screen (passing him, or stopped by the end of the lane): a value step
       // down and no rim.
