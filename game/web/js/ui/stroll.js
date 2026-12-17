@@ -19,8 +19,9 @@
 // him in a glide, Actor.glides; Woolgather's long stride plays at most WALK_PLAY × its own
 // pace), run when he runs, stand when he stops and turn to look at him; only one left well short
 // of its place hurries there at a run. None goes faster than lets it stop by its place should
-// the hero stop now (ARRIVE), and one a little past its place stands rather than turning round
-// (OVERRUN); once he stands they step onto their places (SETTLE): at rest none overlaps him.
+// the hero stop now (ARRIVE), nor does a step carry it further past its place than it was (a long
+// frame), and one a little past its place stands rather than turning round (OVERRUN); once he
+// stands they step onto their places (SETTLE): at rest none overlaps him.
 // When he turns round, the one that was behind stands aside and lets him pass before falling in
 // again, and the one ahead hurries past him to lead; standing still, a turn alone does not send
 // them round him. They hop when he hops. One that stands over his screen x-range (their x-ranges
@@ -139,7 +140,7 @@ export function createStroll(ctx) {
   // The hero's recent path: time, x, signed speed, facing, gait (0 standing, 1 walk, 2 run) and
   // whether he took off then.
   const hist = { t: new Float64Array(HISTORY), x: new Float64Array(HISTORY), v: new Float64Array(HISTORY), f: new Int8Array(HISTORY), g: new Uint8Array(HISTORY), jump: new Uint8Array(HISTORY), head: 0, count: 0 };
-  const fState = [0, 1].map(() => ({ facing: 1, overlap: 0, hurry: false, settle: false, gap: 0, z: 0, delay: 0, quick: 1 }));
+  const fState = [0, 1].map(() => ({ facing: 1, overlap: 0, hurry: false, settle: false, gap: 0, z: 0, delay: 0, quick: 1, spot: NaN }));
   const sample = { x: 0, v: 0, f: 1, g: 0 };
 
   function setRun(on) {
@@ -220,6 +221,7 @@ export function createStroll(ctx) {
       s.facing = 1;
       s.overlap = 0;
       s.hurry = s.settle = false;
+      s.spot = NaN; // where its place was last frame
       followers[i].gaitLock = null;
       followers[i].place(clampX(hero.x + s.gap, FOLLOW_MARGIN + 0.05), walk.z + s.z, Math.PI / 2);
     }
@@ -374,7 +376,19 @@ export function createStroll(ctx) {
       if (f.action && target > 0.3) f.cancel();
       // Hop when the hero hopped, a moment later.
       if (jumpedAround(s.delay + 0.12, dt) && f.mode === "ground") f.jump(FOLLOW_JUMP);
-      const step = f.locomote(dt, target, (run ? 5 : 4) * s.quick, brake) * s.facing;
+      let step = f.locomote(dt, target, (run ? 5 : 4) * s.quick, brake) * s.facing;
+      // Following its place, it goes no further past it than it was: a long frame, or a place
+      // that slows quicker than it brakes, must not carry it on past (OVERRUN would then leave it
+      // standing there). It keeps pace with the place instead.
+      const adv = (spot - s.spot) * s.facing, before = (f.x - s.spot) * s.facing;
+      if (step * s.facing > 0 && adv >= 0 && before < OVERRUN) {
+        const most = Math.max(0, -before) + adv;
+        if (step * s.facing > most) {
+          step = most * s.facing;
+          f.speed = most / dt;
+        }
+      }
+      s.spot = spot;
       const fx = clampX(f.x + step, FOLLOW_MARGIN);
       if (fx !== f.x + step && f.mode === "ground") f.speed = 0;
       f.x = fx;

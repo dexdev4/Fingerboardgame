@@ -211,9 +211,13 @@ function lantern(c, x, y, z, { swing = 0.03, power = 1, pool = true } = {}) {
   c.lit.add(new THREE.ConeGeometry(0.125, 0.11, 4), place(x, y - 0.205, z, Math.PI / 4), C.iron, opt);
   c.lit.add(new THREE.BoxGeometry(0.18, 0.022, 0.18), place(x, y - 0.47, z), C.iron, opt);
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.lit.add(new THREE.BoxGeometry(0.016, 0.21, 0.016), place(x + sx * 0.075, y - 0.36, z + sz * 0.075), C.iron, opt);
-  // The panes: lit glass, hottest in the middle of each face and toward the top, a step darker
-  // at the frame (the hottest point is C.hot, still under the hero's flame).
-  c.glow.add(new THREE.BoxGeometry(0.125, 0.19, 0.125, 3, 4, 3), place(x, y - 0.365, z), C.candle, {
+  // The panes: lit glass, hottest in the middle of each face a little below half height, a step
+  // darker at the frame (the hottest point is C.hot, still under the hero's flame). Only the four
+  // sides: the cap and the base hide the top and the bottom.
+  const panes = new THREE.BoxGeometry(0.125, 0.19, 0.125, 3, 4, 3);
+  panes.setIndex(Array.from(panes.index.array).filter((_, k) => k < panes.groups[2].start || k >= panes.groups[4].start));
+  panes.clearGroups();
+  c.glow.add(panes, place(x, y - 0.365, z), C.candle, {
     ...opt,
     tint: (v, col) => {
       const u = Math.min(Math.abs(v.x - x), Math.abs(v.z - z)) / 0.0625, w = (v.y - (y - 0.39)) / 0.12;

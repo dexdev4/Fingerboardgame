@@ -66,8 +66,10 @@ game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, lead
                                up at most 1.2× (walking; steps at most 1.4× their own pace) or
                                1.25× (running); Pomp glides (`actor.glides`) when his walk would be
                                too quick. Their speed is capped so they can stop on their places
-                               (ARRIVE); one that has gone less than 0.4 m past its place stands
-                               rather than turning back (OVERRUN); the one ahead turns less at rest
+                               (ARRIVE), and a step never takes one further past its place than it
+                               was (a long frame keeps it at its place's pace); one that has gone
+                               less than 0.4 m past its place stands rather than turning back
+                               (OVERRUN); the one ahead turns less at rest
                                and looks round at him (LEAD_YAW). When he stands they step onto
                                their places, clear of his screen x-range (the overlap dim is for
                                passing him)
