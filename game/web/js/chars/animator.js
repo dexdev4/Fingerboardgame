@@ -48,9 +48,13 @@ const BOIL = 0.3;
  * Taking hold of the hat or letting go of it (the clips' `viaArm` differ), the hand goes round by
  * his side (clips.js, blendPose) over at least VIA_FADE, and a cut while it is on its way keeps
  * that length. Out of the air (fall → land) the arms take at least AIR_ARM_FADE, so the landing's
- * squash does not fling them down in three frames.
+ * squash does not fling them down in three frames. Out of a one-shot that ends with a hand still
+ * up (the stow, the drop and the lamp leave the right hand at the sling), the clip's `exitArm`
+ * when it was played to its end (a clip cut short keeps the usual fade, so a hit stays quick).
  */
 export const ARM_FADE = 0.2, ARM_LAG = 1.5, VIA_FADE = 0.7, AIR_ARM_FADE = 0.35;
+/** A clip's `exitArm` (s) lengthens the arms' fade out of it when it was played to within this of its end (s). */
+const EXIT_AT = 0.05;
 /**
  * How fast a carry layer eases in or out by default (weight per second, along a smoothstep): on
  * Stook, a mitt folded over the flame lets go of it in 1/3 s turning the forearm at most 13° a
@@ -281,7 +285,8 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *       (at least `fade`): a combat move with the staff in hand starts from the guard, so its arms
  *       may snap with the body. Without it the arms take max(fade × (ground loop to ground loop ?
  *       ARM_LAG : 1), ARM_FADE, after an airborne clip AIR_ARM_FADE). A hand changing its
- *       waypoint hold (clips' viaArm) still takes VIA_FADE either way.
+ *       waypoint hold (clips' viaArm) still takes VIA_FADE either way (or the new clip's
+ *       `viaFade`, the draw's: off the hat into the reach for the sling).
  *   anim.carry(name, weight = 1, rate)
  *       eases carry layer `name` (profile.carry: what the arms hold over the clips it lists, e.g.
  *       the staff at guard, a mitt cupped over the flame) toward `weight` at `rate` per second
@@ -473,8 +478,11 @@ export function createAnimator(figure, profile, { twos = false, extra = [] } = {
       }
       fadeT = 0;
       fadeDur = fade;
-      fadeArm = armFade !== undefined ? Math.max(armFade, fade) : Math.max(fade * (ground ? ARM_LAG : 1), ARM_FADE, cur.clip.air ? AIR_ARM_FADE : 0);
-      fadeVia = via ? Math.max(fadeArm, VIA_FADE) : fadeArm;
+      // Out of a clip that ends with a hand up at the shoulder (its `exitArm`), played to its end.
+      const exit = cur.clip.exitArm > 0 && cur.time >= cur.clip.duration - EXIT_AT ? cur.clip.exitArm : 0;
+      fadeArm = armFade !== undefined ? Math.max(armFade, fade) : Math.max(fade * (ground ? ARM_LAG : 1), ARM_FADE, cur.clip.air ? AIR_ARM_FADE : 0, exit);
+      // A clip may take the hat hand on its way quicker (its `viaFade`: the draw out of a run).
+      fadeVia = via ? Math.max(fadeArm, clip.viaFade ?? VIA_FADE) : fadeArm;
     } else {
       fadeT = fadeDur = fadeArm = fadeVia = 0;
       under.on = false;

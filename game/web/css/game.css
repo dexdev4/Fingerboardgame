@@ -915,9 +915,17 @@ body[data-screen="play"] .screen.play {
   pointer-events: none;
 }
 
+/* Lighter fills than the stroll's controls: the right thumb's arc sits over the ground a few
+   metres ahead of him, where the zombies he is watching stand (the outline and icon still read). */
 .playpad .ctl {
   position: absolute;
   pointer-events: auto;
+  background: rgba(13, 10, 24, 0.2);
+}
+
+.playpad .ctl.held,
+.playpad .ctl:active {
+  background: rgba(255, 140, 50, 0.3);
 }
 
 .playpad .ctl::after {
@@ -1003,7 +1011,6 @@ body[data-screen="play"] .screen.play {
   width: 78px;
   height: 78px;
   border-color: var(--line);
-  background: rgba(13, 10, 24, 0.36);
   border-radius: 48% 52% 50% 47%;
 }
 

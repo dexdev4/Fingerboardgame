@@ -39,7 +39,7 @@ export const HERO_FRAMES = {
   climbPost: { total: 42, marks: { feetOff: 18, caught: 38 } }, // an existing empty post
   hook: { total: 15, marks: { caught: 4 } },
   drop: { total: 54, marks: { unhook: 6, ground: 21, pull: 33, seat: 50 } },
-  dropDrawn: { total: 33, marks: { unhook: 6, ground: 21, pull: 30 } },
+  dropDrawn: { total: 46, marks: { unhook: 6, ground: 21, pull: 30 } }, // the pull swings into the guard (16 f)
   dropPost: { total: 30, marks: { unhook: 6, ground: 24 } },
   pull: { total: 24, marks: { grip: 8, free: 16 } }, // his staff out of an empty post (after a drag-down)
   leap: { total: 33, marks: { unhook: 4, airborne: 8, free: 14, land: 30 } },

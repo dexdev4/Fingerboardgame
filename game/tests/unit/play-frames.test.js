@@ -60,7 +60,7 @@ test("frames: totals and marks are design.md's", () => {
   const H = HERO_FRAMES;
   const want = {
     draw: 33, drawStrike: 27, stow: 36, jab: 26, sweep: 30, crook: 43, pin: 30, dodge: 27, parry: 27,
-    plantStowed: 39, plantDrawn: 24, climb: 33, climbPost: 42, hook: 15, drop: 54, dropDrawn: 33, dropPost: 30,
+    plantStowed: 39, plantDrawn: 24, climb: 33, climbPost: 42, hook: 15, drop: 54, dropDrawn: 46, dropPost: 30,
     pull: 24, leap: 33, postStrike: 66, hit: 27, knocked: 108, roll: 24, lightLamp: 96, heap: 84, relight: 72,
   };
   for (const [k, n] of Object.entries(want)) assert.equal(H[k].total, n, `${k} total`);

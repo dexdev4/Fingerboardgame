@@ -140,6 +140,20 @@ test("hero: inputs are buffered 8 f (a press counts on its own step and the 7 af
   assert.equal(sim.hero.state, H.IDLE);
   sim.step();
   assert.equal(sim.hero.state, H.ATTACK);
+  // A Hands tap is kept the same way: tapped in the hit stop beside a dark lamp, he lights it
+  // when the stop ends (review A-R7: the tap used to be lost).
+  const l = arena({ x: 19.5 });
+  l.hero.frozen = 5;
+  l.input.handsDown = l.input.handsUp = true;
+  steps(l, 1);
+  until(l, () => l.hero.state !== H.IDLE, 12);
+  assert.equal(l.hero.state, H.LIGHT);
+  // Its buffer is the same 8 f: a tap 9 f before he can act is gone.
+  const g = arena({ x: 19.5 });
+  g.hero.frozen = 9;
+  g.input.handsDown = g.input.handsUp = true;
+  steps(g, 20);
+  assert.equal(g.hero.state, H.IDLE);
 });
 
 test("hero: the cup forces sneak speed and drops on draw, jump, dodge, plant and a hit; no cup or run while drawn", () => {
@@ -220,7 +234,7 @@ test("hero: draw-strike: Attack with the staff slung draws into a Jab (27 f, in 
   assert.deepEqual(noises, [NUMBERS.noise.draw]);
   const out = heroPresentation(sim.hero, {});
   assert.equal(out.clip, "drawStrike");
-  assert.equal(out.armFade, undefined);
+  assert.equal(out.armFade, 0.1);
   toT(sim, H.DRAW, 11);
   assert.equal(sim.hero.staff, STAFF_AT.SLUNG);
   sim.step();
@@ -313,6 +327,34 @@ test("hero: where the staff is, state by state (design §2.6)", () => {
     if (last !== l.hero.staff) seen.push((last = l.hero.staff), l.hero.t);
   });
   assert.deepEqual(seen, [STAFF_AT.SLUNG, 0, STAFF_AT.HAND, HF.lightLamp.marks.dip, STAFF_AT.SLUNG, HF.lightLamp.marks.snuff]);
+  // A hit while lighting leaves it where the clip has it: in his hand only from the dip to the
+  // snuff (review A-R6: a hit after the snuff left the re-slung staff in his hand).
+  const { dip, snuff } = HF.lightLamp.marks;
+  for (const tt of [10, dip, 40, snuff - 1, snuff + 2, 90]) {
+    const s = arena({ x: 19.5 });
+    s.input.handsHeld = true;
+    press(s, "handsDown");
+    toT(s, H.LIGHT, tt);
+    hitHero(s.hero, s, -1, 0.3);
+    assert.equal(s.hero.staff, tt >= dip && tt < snuff ? STAFF_AT.HAND : STAFF_AT.SLUNG, `hit at the lamp's t ${tt}`);
+  }
+  // At a gate with it drawn he slings it first (the stow), then lifts while Hands is held; let go
+  // during the stow and he only slings it (review A-R2: the lift used to start with it in hand).
+  const GATED = { ...FLAT, barriers: [{ x: 0.5, kind: "gate", height: 1.4, lift: 2.5 }] };
+  for (const hold of [true, false]) {
+    const g = createSim({ level: GATED, seed: 1, numbers: CALM });
+    g.clearFoes();
+    g.teleport(0);
+    g.hero.staff = STAFF_AT.HAND;
+    g.input.handsHeld = true;
+    press(g, "handsDown");
+    assert.deepEqual([g.hero.state, g.hero.sub], [H.STOW, SUB.STOW_TO_LIFT]);
+    if (!hold) g.input.handsHeld = false;
+    until(g, () => g.hero.state !== H.STOW, 60, () => assert.notEqual(g.hero.state, H.LIFT));
+    assert.equal(g.hero.state, hold ? H.LIFT : H.IDLE, hold ? "held: the lift" : "let go: idle");
+    assert.equal(g.hero.staff, STAFF_AT.SLUNG);
+    if (hold) until(g, () => g.hero.state !== H.LIFT, 30, () => assert.equal(g.hero.staff, STAFF_AT.SLUNG));
+  }
 });
 
 test("hero: Attack and Staff do nothing while the staff stands in the ground away from him", () => {
@@ -333,7 +375,7 @@ test("hero: Attack and Staff do nothing while the staff stands in the ground awa
   assert.equal(sim.hero.state, H.AIR);
 });
 
-test("hero: heroPresentation.armFade is the fade for drawn combat starts, undefined for gaits, draw-strike and a slung dodge", () => {
+test("hero: heroPresentation.armFade is the fade for drawn combat starts, 0.2 for chained links, 0.1 for the draws, undefined for gaits and a slung dodge", () => {
   const out = {};
   const look = (sim) => heroPresentation(sim.hero, out);
   const d = arena({ drawn: true });
@@ -355,7 +397,7 @@ test("hero: heroPresentation.armFade is the fade for drawn combat starts, undefi
     s.hero.sub = sub;
     const o = look(s);
     assert.equal(o.clip, sub === 1 ? "sweep" : "crook");
-    assert.equal(o.armFade, o.fade);
+    assert.equal(o.armFade, 0.2, "a chained link: the arms come round from the swing before");
   }
   for (const [state, sub, clip] of [[H.PIN, 0, "pin"], [H.PARRY, SUB.PARRIED, "parried"]]) {
     d.hero.state = state;
@@ -364,7 +406,7 @@ test("hero: heroPresentation.armFade is the fade for drawn combat starts, undefi
     assert.equal(o.clip, clip);
     assert.equal(o.armFade, o.fade);
   }
-  // Gaits, the draw-strike and a slung dodge: undefined.
+  // Gaits and a slung dodge: undefined; the draws: 0.1 (the reach starts where the arm hangs).
   const g = arena();
   g.input.move = 1;
   steps(g, 30);
@@ -387,7 +429,11 @@ test("hero: heroPresentation.armFade is the fade for drawn combat starts, undefi
   const ds = arena();
   press(ds, "attack");
   assert.equal(look(ds).clip, "drawStrike");
-  assert.equal(out.armFade, undefined);
+  assert.equal(out.armFade, 0.1);
+  const dr = arena();
+  press(dr, "staff");
+  assert.equal(look(dr).clip, "draw");
+  assert.equal(out.armFade, 0.1);
   const sd = arena();
   press(sd, "dodge");
   assert.equal(look(sd).clip, "dodge");
@@ -529,4 +575,13 @@ test("hero: lighting the end lamp ends the level", () => {
   sim.input.move = 1;
   steps(sim, 30);
   assert.equal(sim.hero.x, x);
+  // "Back to the last lamp" (sim.relight) does nothing once the level is done: no soft-lock with
+  // him standing at the end lamp, sim.done still set and no second end (review A-R3).
+  let relit = 0;
+  sim.relight();
+  steps(sim, 90, () => sim.events.drain((e) => e.type === "relight" && relit++));
+  assert.deepEqual([sim.done, sim.hero.state, relit], [true, H.DONE, 0]);
+  // Again (sim.restart) starts the level over: not done, no deaths counted.
+  sim.restart();
+  assert.deepEqual([sim.done, sim.hero.state, sim.hero.deaths], [false, H.IDLE, 0]);
 });

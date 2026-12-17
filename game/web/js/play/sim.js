@@ -261,8 +261,10 @@ export function createSim({ level = LEVEL1, weapon = "staff", seed = 1, numbers 
     sim.emit("end", sim.hero.x, sim.lastLamp, 0);
   };
 
-  /** Back at the last lit lamp (or the start): flame 1, staff slung, foes not laid to rest reset. */
+  /** Back at the last lit lamp (or the start): flame 1, staff slung, foes not laid to rest reset. Not once the level is done. */
   sim.relight = () => {
+    // The level is won (the end lamp is lit): nothing takes him back (the end card comes).
+    if (sim.done) return;
     const hero = sim.hero;
     const lamp = sim.lastLamp >= 0 ? sim.lamps[sim.lastLamp] : null;
     resetHero(hero, lamp ? lamp.x : level.start.x, level.start.facing);
@@ -295,6 +297,7 @@ export function createSim({ level = LEVEL1, weapon = "staff", seed = 1, numbers 
     sim.events.head = sim.events.count = 0;
     for (const t of EVENT_TYPES) counts[t] = 0;
     resetHero(sim.hero, level.start.x, level.start.facing);
+    sim.hero.deaths = 0; // a count per run: a restart is a new run
     for (let i = 0; i < sim.foes.length; i++) {
       const f = sim.foes[i];
       f.dead = false;

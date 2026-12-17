@@ -6,9 +6,11 @@
 //   - clean poses: finite, unit quaternions; a sole on the floor where he stands (the sim's rise
 //     added where he hangs on the staff), none under it; no joint under the floor lying down;
 //   - no arm bone turns more than 15° (8° about itself) a frame in the chest's frame outside the
-//     clip's snaps, the signature included;
+//     clip's snaps, the signature included; inside them, the staff reaches (draw, draw-strike,
+//     stow, plant, lamp) and the drops' let-go stay under 60° (40° about itself);
 //   - the combat clips start within 3° per arm bone of the guard;
-//   - the parry's staff lies crosswise (within 10°) by frame 3 and holds there to frame 9; the
+//   - the parry's staff lies crosswise (within 10° of square to his facing), rising 25–45° to his
+//     left so the side camera sees it, by frame 3 and holds there to frame 9; the
 //     jab's head end is 1.25 m ahead of him at frame 8, still going forward; the lamp's wick end
 //     is at the lamp (1.95 m) when it is lit;
 //   - carried (the `staff` layer) over idle, walk, sneak, jump, fall, land, hurt and hit, both
@@ -185,32 +187,54 @@ test("moves: clean poses; a sole on the floor where he stands, none under it, no
   assert.deepEqual(fails, []);
 });
 
-test("moves: no arm bone turns more than 15° (8° about itself) a frame in his chest's frame outside the snaps, the signature included", { skip }, async () => {
-  const { rig, set } = await stook();
+/**
+ * The worst per-frame turn and twist (degrees) of his arm bones in his chest's frame through a
+ * clip, inside its snaps (`snap: true`) or outside them: { turn, twist, at, atTw }.
+ */
+function armWorst(rig, set, name, snap) {
   const MEASURED = ["Arm", "ForeArm", "Hand"].flatMap((b) => ["Left" + b, "Right" + b]);
   // Each bone's own axis (toward its child joint; the hand's along the forearm).
   const axis = MEASURED.map((n) => norm(rig.off[n.endsWith("Hand") ? B[n] : B[n] + 1]));
-  const pose = makePose(), fk = makeFK(), fails = [];
-  for (const name of MOVES) {
-    const c = set.get(name), n = frames(c);
-    let prev = null, turn = 0, twist = 0, at = "", atTw = "";
-    for (let f = 0; f <= n; f++) {
-      const t = c.loop ? (f % n) / 60 : f / 60;
-      set.sample(name, t, pose);
-      poseFK(rig, pose, fk);
-      const chest = qinv(fk.rot[B.Spine2]), cur = MEASURED.map((b) => qm(chest, fk.rot[B[b]]));
-      if (prev && !inSnap(c, f / 60)) {
-        MEASURED.forEach((b, k) => {
-          const a = qangle(prev[k], cur[k]) / DEG, d = qm(qinv(prev[k]), cur[k]);
-          let w = Math.abs(2 * Math.atan2(dot(d, axis[k]), d[3])) / DEG;
-          if (w > 180) w = 360 - w;
-          if (a > turn) [turn, at] = [a, `${b}@${f}`];
-          if (w > twist) [twist, atTw] = [w, `${b}@${f}`];
-        });
-      }
-      prev = cur;
+  const pose = makePose(), fk = makeFK(), c = set.get(name), n = frames(c);
+  let prev = null, turn = 0, twist = 0, at = "", atTw = "";
+  for (let f = 0; f <= n; f++) {
+    const t = c.loop ? (f % n) / 60 : f / 60;
+    set.sample(name, t, pose);
+    poseFK(rig, pose, fk);
+    const chest = qinv(fk.rot[B.Spine2]), cur = MEASURED.map((b) => qm(chest, fk.rot[B[b]]));
+    if (prev && inSnap(c, f / 60) === snap) {
+      MEASURED.forEach((b, k) => {
+        const a = qangle(prev[k], cur[k]) / DEG, d = qm(qinv(prev[k]), cur[k]);
+        let w = Math.abs(2 * Math.atan2(dot(d, axis[k]), d[3])) / DEG;
+        if (w > 180) w = 360 - w;
+        if (a > turn) [turn, at] = [a, `${b}@${f}`];
+        if (w > twist) [twist, atTw] = [w, `${b}@${f}`];
+      });
     }
+    prev = cur;
+  }
+  return { turn, twist, at, atTw };
+}
+
+test("moves: no arm bone turns more than 15° (8° about itself) a frame in his chest's frame outside the snaps, the signature included", { skip }, async () => {
+  const { rig, set } = await stook();
+  const fails = [];
+  for (const name of MOVES) {
+    const { turn, twist, at, atTw } = armWorst(rig, set, name, false);
     if (turn > 15 || twist > 8) fails.push(`${name}: ${turn.toFixed(1)}° (${at}), twist ${twist.toFixed(1)}° (${atTw})`);
+  }
+  assert.deepEqual(fails, []);
+});
+
+test("moves: the reaches for the slung staff and the hand-overs on the post turn no arm bone 60° (40° about itself) a frame, even inside the snaps", { skip }, async () => {
+  // The reach is an even slerp from the standing arm to the grab and the let-go a fixed-end slerp
+  // to the next pose, so no bone takes the long way round (the IK reach flipped the upper arm
+  // about 150° in a frame; the drawn drop swung 140° into the guard).
+  const { rig, set } = await stook();
+  const fails = [];
+  for (const name of ["draw", "drawStrike", "stow", "plant", "lightLamp", "drop", "dropDrawn", "dropPost"]) {
+    const { turn, twist, at, atTw } = armWorst(rig, set, name, true);
+    if (turn > 60 || twist > 40) fails.push(`${name}: ${turn.toFixed(1)}° (${at}), twist ${twist.toFixed(1)}° (${atTw})`);
   }
   assert.deepEqual(fails, []);
 });
@@ -232,7 +256,7 @@ test("moves: the combat clips start within 3° per arm bone of the guard", { ski
 
 // ---- the staff in his hands ----------------------------------------------------------------------
 
-test("moves: the parry lies the staff crosswise by frame 3 and holds it to 9; the jab's head end is 1.25 m ahead at 8; the lamp is lit at 1.95 m", { skip }, async () => {
+test("moves: the parry lies the staff crosswise and rising by frame 3 and holds it to 9; the jab's head end is 1.25 m ahead at 8; the lamp is lit at 1.95 m", { skip }, async () => {
   const { fig, rig, set } = await stook();
   const pose = makePose(), fk = makeFK();
   const at = (name, f) => {
@@ -241,8 +265,13 @@ test("moves: the parry lies the staff crosswise by frame 3 and holds it to 9; th
     return heldStaff(fig, fk);
   };
   for (let f = 3; f <= 9; f++) {
-    const s = at("parry", f), across = Math.acos(Math.min(1, Math.abs(s.dir[0]))) / DEG;
+    // Crosswise: square to his facing (within 10° of his frontal plane), rising from his right hip
+    // to over his left shoulder, so from the side camera (which looks along his x) it spans most
+    // of a metre up and down instead of showing its end (review B-R6).
+    const s = at("parry", f), across = Math.asin(Math.min(1, Math.abs(s.dir[2]))) / DEG, rise = Math.asin(s.dir[1]) / DEG;
     assert.ok(across <= 10, `parry @${f}: ${across.toFixed(1)}° from crosswise`);
+    assert.ok(rise >= 25 && rise <= 45 && s.dir[0] > 0, `parry @${f}: it rises ${rise.toFixed(1)}° toward his left`);
+    assert.ok(STAFF.length * s.dir[1] >= 0.75, `parry @${f}: seen side-on it spans ${(STAFF.length * s.dir[1]).toFixed(2)} m up and down`);
     assert.ok(Math.abs(s.gap - (STAFF.grips.front - STAFF.grips.rear)) < 0.02, `parry @${f}: both fists on the grips (${s.gap.toFixed(3)} m apart)`);
   }
   const j7 = at("jab", 7).head[2], j8 = at("jab", 8).head[2];

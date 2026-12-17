@@ -331,6 +331,44 @@ test("combat: the last ember, once per lit lamp", () => {
   assert.equal(sim.hero.staff, STAFF_AT.DROPPED);
 });
 
+test("combat: in a grab the last ember's 90 f hold the grip's drain off: time to shake free", () => {
+  // Grabbed at 0.12: the contact leaves 0.02 and the first tick (30 f) would put the flame out,
+  // so the ember fires there. Its i-frames stop the next ticks (review A-R5: he died one tick,
+  // 30 f, after it).
+  const grabbed = () => {
+    const sim = arena({ staff: STAFF_AT.SLUNG });
+    sim.hero.dodgeStreak = 2;
+    sim.setHealth(0.12);
+    sim.spawn("laidout", 1.2, { facing: -1, alert: "hunting" });
+    for (let i = 0; i < 90 && sim.hero.state !== H.GRABBED; i++) run(sim, 1);
+    assert.equal(sim.hero.state, H.GRABBED);
+    return sim;
+  };
+  {
+    // No presses: the ember, then 90 f of grip with no drain before the next tick takes him.
+    const sim = grabbed();
+    const ev = run(sim, 200);
+    const ember = only(ev, "ember"), death = only(ev, "death");
+    assert.equal(ember.length, 1);
+    assert.equal(death.length, 1);
+    assert.ok(death[0].frame - ember[0].frame >= HERO_TIMERS.emberIframes, `died ${death[0].frame - ember[0].frame} f after the ember`);
+  }
+  {
+    // Five presses after the ember shake him free with the ember's flame left.
+    const sim = grabbed(), ev = [];
+    let emberAt = -1, presses = 0;
+    for (let i = 0; i < 160; i++) {
+      sim.input.attack = emberAt >= 0 && presses < 5 && (sim.frame - emberAt) % 8 === 1;
+      if (sim.input.attack) presses++;
+      ev.push(...run(sim, 1));
+      if (emberAt < 0 && only(ev, "ember").length) emberAt = sim.frame;
+    }
+    assert.equal(only(ev, "free").length, 1, "shaken free");
+    assert.equal(only(ev, "death").length, 0);
+    assert.ok(Math.abs(sim.hero.health - NUMBERS.health.ember) < 1e-9, `left at the ember's flame (${sim.hero.health})`);
+  }
+});
+
 test("combat: seeded luck: crit 10% and stumble 8% within ±2% over 10k rolls; a seed replays exactly", () => {
   for (const seed of [1, 7, 12345]) {
     const rng = makeRng(seed);

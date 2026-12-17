@@ -312,7 +312,7 @@ test("hide: leap and drop off the post, with their timings", () => {
     sim.input.handsDown = true;
     sim.input.handsHeld = true;
   }
-  assert.deepEqual([HF.leap.total, HF.drop.total, HF.dropDrawn.total], [33, 54, 33]);
+  assert.deepEqual([HF.leap.total, HF.drop.total, HF.dropDrawn.total], [33, 54, 46]);
   for (const w of ways) {
     const sim = arena({ x: w.level ? 0 : 3 });
     if (w.drawn) sim.hero.staff = STAFF_AT.HAND;

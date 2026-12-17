@@ -76,7 +76,9 @@ game/web/js/ui/troupe.js       createTroupe: an Actor per cast member (walk/run/
                                look at rest, the figures' shadows: blob, planar or none) driven by the screens
 game/web/js/ui/director.js     createDirector(camera): critically damped camera moves + lens shift
 game/web/js/ui/overlay.js      loading lantern, notices (context lost), the curtain between screens
-game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, two buttons)
+game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, three buttons: Meet the cast,
+                               Take a stroll, Into the fields; the logo is capped at 34vh (phones 32vh) so
+                               the tagline ends above Stook's hat and the staff's head)
 game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size); the
                                figure is framed above the stage bar, which stands on a band of night
                                (the stage's front edge, game.css; it runs on under the card to the
@@ -136,7 +138,9 @@ game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test
                                box in CSS px), game.test.poleOnScreen() (the cross's rectangle).
                                Then the play screen on a 873×393 phone, stepped through
                                game.test.play (below): controls, sneaking, hiding, a fight with hit
-                               stop, death and relight, pause, the end card, the irons, the budget
+                               stop, death and relight, pause (Back, a hidden tab, a lost and
+                               restored picture under the card mid-fight), the end card (Back
+                               before it brings it up), the irons, the budget (x 10, 12, 18, both tiers)
 game/android/                  WebView shell + build.sh (npm run game:apk → build/unlit-fallows.apk)
 ```
 
@@ -259,8 +263,10 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   (`info.pole.bo`, `_stook_pole.py`; the sling in `_stook_cloth.py`, `info.sling`) carries the same
   numbers and staff.test.js checks them against the GLB, so change both together. The controller
   has three states, `acting.staff.state`: SLUNG 0, HAND 1, GROUND 2. Slung → hand only when a
-  clip's draw rises with the right fist on the staff where it hangs (within 0.15 m), or after a
-  drawn clip has played over it for 0.75 s; hand → ground travels from the fist to `acting.post`
+  clip's draw rises with the right fist on the staff where it hangs (within 0.15 m), or, when the
+  fist misses it (a draw out of a run, the hand still coming off the hat; a landing), once the
+  draw reaches 0.5: the staff comes to the fist over 0.08–0.2 s (distance / 4 m/s), so a
+  draw-strike's jab never goes out empty-handed; hand → ground travels from the fist to `acting.post`
   as draw goes 1 → 2 (a thunk); ground → hand when draw falls from 2 with the fist near the
   shaft. Anything else between slung and the ground is a **latch**: it switches at once when the
   post is set or cleared, never through the hand. A cut (draw jumping ≥ 0.5 in a step) puts it
@@ -284,8 +290,10 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   the clips with it (moves.js, undead.js), never one without the other.
 - **Arm smoothness.** No arm bone (Shoulder, Arm, ForeArm, Hand) turns more than **15° in a frame,
   or 8° about itself**, measured in the chest's frame at 60 fps, outside a clip's `snaps` (the
-  windows where a clip snaps the body on purpose: the jump's push, the hurt's jolt). The cheer
-  may reach 25°/25°. arms.test.js checks it on Stook's real model driven like the stroll (18
+  windows where a clip snaps the body on purpose: the jump's push, the hurt's jolt, the staff
+  moves' reach and swing). Inside the snaps nothing takes the long way round: the reaches for the
+  slung staff (draw, draw-strike, stow, plant, the lamp) and the drops' let-go of the crossbar stay
+  under 60° (40° about itself) a frame (moves.test.js). The cheer may reach 25°/25°. arms.test.js checks it on Stook's real model driven like the stroll (18
   scripted moments: gait changes, stops, turns, jumps, a hit, the cheer), moves.test.js on every
   move including the signature, and the other characters' clips stay within 2° a frame of what
   they were before the rule. How it is kept:
@@ -294,7 +302,19 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
     at least `AIR_ARM_FADE` (0.35 s); into the air the fades stay short, keeping the arms' fold.
     A cut into an unfinished fade keeps it running underneath (a clip shown less than 5% is
     swapped instead). `armFade` overrides it per call: a combat move with the staff in hand
-    starts from the guard, so its arms may move with the body.
+    starts from the guard, so its arms may move with the body; heroPresentation gives the fade
+    for drawn combat starts and the posts' drop, leap and strike, 0.2 s for the string's chained
+    links (sweep, crook), 0.1 s for the draws and 0.05 s up his own staff.
+  - A clip's `exitArm` (s): in its last `EXIT_AT` (0.05 s) the arms' fade into the next clip is
+    at least that long, so a clip that ends with the hand still on its way (the stow, the drop,
+    the lamp: 0.45 s) is lowered to the idle instead of swung there. A clip's `viaFade` (s)
+    replaces `VIA_FADE` for the run's hat hand coming off (the draws: 0.5 s, inside the reach's snap).
+  - The reach for the slung staff is an even slerp per right-arm joint from the standing arm (P0)
+    to the clip's own pose at the grab (moves.js `reach`); after the seat `lower` eases it a
+    little way back down toward P0 (the exit fade does the rest). The grab and seat poses are
+    sampled before the clips are baked. The IK keys alone spun the upper arm about 150° about
+    itself between keys. The drawn drop lets go of the crossbar on fixed-end slerps into the
+    guard (dropDrawn, 46 f).
   - Arm spec: `a.pole` (same frame as `at`, its length up to 1 is its weight) is the way the
     elbow points. A second `reachTo` in the same frame hands over rather than replacing.
   - The fold (`in`) leans on the forward axis while the arm passes shoulder height (`keepIn`
@@ -308,6 +328,19 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   gleaner 7,256 triangles, two primitives each), a cool moonlit rim (0x7d86a8 × 0.45), the cast
   key at `ENEMY_KEY` (0.45, under the cast's 0.7 so Stook wins the read), a blob shadow, and two
   corpse-violet eye pips on glow channels that never pour light (`alertEyes`). No warm orange.
+- **The Unburied's clips** (chars/undead.js): `UNDEAD` holds each variant's profile overrides
+  (merged over the base by profiles.js: the gaits `shamble` and `lurch`, the jaw and cloth
+  springs, the posture) and `undeadClips` makes their clips; a clip of a built-in name replaces
+  it (idle, walk = shamble, run = lurch, fall = the knockdown). Timings come from `FOE_FRAMES`,
+  ground speeds from `FOES` (the step length is solved from the rig so planted feet stand still
+  at exactly that speed); backing away is `lurch` at a negative speed. The Gleaner goes on all
+  fours: its hands are IK points on the floor, planted like feet and moved along one path, never
+  faded between two hips-frame reaches (the second reach would overwrite the first). Floor clips
+  (fall, down, getUp, sleep, wake, collapse, climb) are keyed in the world and set down so the
+  lowest part rests on the floor, and rising sits up, draws the feet in and stands. Every gape is
+  keyed to start once the head is back, and acting enforces it with the model's
+  `jaw.headBackFirst`. `gnaw` finishes the pose twice: once with both hands down to find the
+  mouth, then again with the right fist moved from its planted spot up to it.
 - **Pure logic is three-free.** `quat.js`, `clips.js`, `profiles.js`, `moves.js`, `undead.js`,
   `staff.js`, `acting.js`, the blending core and everything in `play/` use plain arrays
   (`[x, y, z, w]` quaternions) so `node --test` can run them; only thin adapters touch three.js
@@ -362,7 +395,11 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   the JS engine is tolerated.
 - **Android**: `window.game = { onBack(): boolean, onPause(), onResume() }`. `onBack` returns
   false on the title screen so the app closes; on the play screen it opens the pause card (on
-  the card it resumes, on the end card it goes to the title), and `onPause` opens the card too. `window.AndroidBridge?.vibrate(ms)` is optional.
+  the card it resumes, on the end card it goes to the title; once the end lamp is lit it brings
+  the end card up at once, and the pause card never opens again until Again), and `onPause`
+  opens the card too, as does a browser tab going hidden (`visibilitychange`). While a screen
+  change is pending (the curtain coming down, the play screen building) it returns true and does
+  nothing. A WebGL restore under a held loop (the pause card) draws one frame, as a resize does. `window.AndroidBridge?.vibrate(ms)` is optional.
   The shell (package `app.unlitfallows`) compiles against API 23 with Java 8 (no lambdas, no
   AndroidX). Because the WebView often reports no `env(safe-area-inset-*)`, the shell reads the
   display cut-out's safe insets (API 28, by reflection) whenever the window insets change and
@@ -473,10 +510,12 @@ stage.dispose()
 // the fallow layout only (the stroll's are [], null and no-ops):
 stage.beacons[i]          // { x, z, height, radius, end, lit, k }: the level's lamps
 stage.setBeacon(i, k)     // 0 dead (dark iron, a cold wick) .. 1 relit, up to 1.5 for a flare: one instanced
-                          // flame mesh and glint halos (light × BEACON_POWER 1.6); allocates nothing
+                          // flame mesh and glint halos (light × BEACON_POWER 1.6); allocates nothing.
+                          // The stage's point lamps go to the nearest powered sources; dead ones are passed over
 stage.gate                // { x, open, lift, latch (where his hands go), hinge, ... }
 stage.setGate(open, lift) // the leaf swings open 0..1; while shut its bar rises 0..1 (two draws, no shadow)
-stage.posts               // [{ x, z, kind, hook (the hook's throat, world), radius }]
+stage.posts               // [{ x, z, kind, hook (the hook's throat, world), radius }]; a post's hook is at
+                          // POST_HOOK, the height of the hook on his own planted staff (fallow.js)
 stage.spots               // { start, lamps, posts, decoys, gate, lych, shoe, lineup, hero }
 
 // engine/renderer.js
@@ -575,7 +614,8 @@ sim.relight(); sim.restart(); sim.noise(x, radius, loud)
 sim.spawn(key, x, opts); sim.clearFoes(); sim.teleport(x); sim.setHealth(v); sim.setWeapon(key);
 sim.snapshot()             // test hooks (snapshot allocates)
 heroPresentation(hero, out)  // { clip, once, fade, armFade, at, carry, cup, speed, serial, staff }:
-                           // armFade = fade for combat starts with the staff in hand, else undefined
+                           // armFade = fade for combat starts with the staff in hand and off the
+                           // post, 0.2 chained links, 0.1 the draws, 0.05 up his staff, else undefined
 foePresentation(foe, out)  // { clip, once, at, speed (negative backing off), attack }
 
 // ui/play.js

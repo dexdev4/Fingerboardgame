@@ -1,5 +1,6 @@
 // What a zombie notices (design.md §6.2–6.3): sight ahead only, its range from Stook's light and
-// the zone's light, a detection meter that fills by distance, light, zone and motion, feel close
+// the zone's light, a detection meter that fills by distance, light, zone and motion, face to face
+// (seen within `sense.face` in front: suspicious at once, hunting within 0.5 s), feel close
 // behind, hearing, and decay. A posted Stook is not seen or heard (the hide rules in brain.js
 // decide when he is found anyway); the frames he spends planting and climbing are seen as
 // walking, and a zombie that sees them with its meter ≥ 0.6, or hunting, is marked saw-hide.
@@ -127,6 +128,11 @@ export function perceive(foe, hero, sim, dt) {
       if (d <= R) {
         fill += fillRate(d, R, le, zone, hero.motion, S);
         foe.seen = true;
+        if (d <= S.face) {
+          // Face to face: no creeping up on one that is looking at him.
+          if (foe.meter < N.alert.suspicious) foe.meter = N.alert.suspicious;
+          if (fill < S.faceRate) fill = S.faceRate;
+        }
       }
     } else if (d <= S.feel && !ahead && foe.awake) {
       // Feel: close behind it. Sleepers only hear (they wake on a full meter, sense.sleepWake).

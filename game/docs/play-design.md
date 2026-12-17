@@ -39,8 +39,9 @@ What shows changes with the situation, so the thumbs never have to look:
 - **Grabbed:** Attack and Dodge become Shake, with a ring of five pips. The rest dims.
 - **Dead:** every control hides while the curtain falls.
 
-A tap that comes while he cannot act yet (mid-swing, landing, getting up) is kept for 8 frames
-and used as soon as it can be.
+A tap that comes while he cannot act yet (mid-swing, landing, getting up, the hit stop of a blow)
+is kept for 8 frames and used as soon as it can be, a tap of Hands included. Holding Hands at the
+gate with the staff drawn puts it on his back first, then lifts.
 
 The phone buzzes on a hit landed (short), a hit taken (longer), a parry (two short) and when a
 zombie starts hunting him (two short).
@@ -70,7 +71,8 @@ moment and settle smaller.
 - **It comes back** only in two places: in a relit lamp's light (+0.5 a second) and hanging on
   the post (+0.03 a second, up to 0.6). Walking about does not heal him.
 - **The last ember:** once per lamp he lights, a blow that would put the flame out leaves it at
-  a sliver instead (0.05), with 1.5 s in which nothing can hurt him. Use it to run.
+  a sliver instead (0.05), with 1.5 s in which nothing can hurt him, a grip's squeeze included.
+  Use it to run, or to shake free.
 - **A weak flame is harder to see:** the light the dead see is his light × (0.6 + 0.4 × the
   flame).
 
@@ -102,6 +104,8 @@ moment and settle smaller.
   | in a hedge's cover, cupped | × 0.5 |
 
 - **Feel:** within 1 m behind, a zombie notices him whatever the light.
+- **Face to face:** within 1.2 m in front of one that can see him, it is suspicious at once and
+  hunting within half a second, however dark or cupped he is. Sneaking only works out of its face.
 - **The meter:** while it can see him, each zombie's awareness fills, faster when he is close,
   bright and moving. Walking 4 m in front of one in the open, it is suspicious in under half a
   second and hunting in about 1.3 s. Sneaking 2 m away, it takes about 1.4 s to grow suspicious
@@ -142,8 +146,9 @@ but within 10 m shows a small green arrow at the screen's edge.
 
 A zombie's own eyes say the same thing: two violet pips that brighten as it grows aware.
 
-**Lamps are safe.** The dead never step into a relit lamp's light (4 m round it). A hunter stops
-at the edge, groans and gives up after 6 s, and it ignores him there until he leaves the light.
+**Lamps are safe.** The dead never step into a relit lamp's light (4 m round it), nor strike
+into it: a hunter stops at the edge, groans and gives up after 6 s however near the edge he
+stands, and it ignores him there until he leaves the light.
 Lighting a lamp drives out any zombie inside its light and cuts their routes short at its edge.
 
 ## 4. Hiding: the scarecrow
@@ -182,7 +187,7 @@ standing in the ground. Tap Hands at it to pull it out (0.4 s) before he can fig
 
 | way | how | length | notes |
 |---|---|---|---|
-| Drop | Hands | 0.9 s (0.55 s if he planted from his hands) | slides down, pulls the staff out and puts it on his back. The pull is heard within 2.5 m |
+| Drop | Hands | 0.9 s (0.77 s if he planted from his hands: he pulls it into the guard) | slides down, pulls the staff out and puts it on his back. The pull is heard within 2.5 m |
 | Leap | Jump | 0.55 s | kicks off the post, yanks the staff free in the air and lands 1.5 m away along the way you hold (or the way he faces) with the staff in his hands |
 | Strike a Light | Attack | 1.1 s | the burst, then down with the staff in his hands |
 
@@ -235,7 +240,8 @@ Attack with the staff on his back draws and jabs in one move.
   away from the nearest attacker. Nothing can hurt him on frames 4–18. He can attack again from
   frame 22.
 - **Parry** (Dodge while holding toward an attacker, staff drawn, or L): the staff swings
-  crosswise and catches an attack that lands on frames 2–9. The attacker staggers for 1.2 s and
+  crosswise, rising from his right hip to over his left shoulder (from the side a bar across his
+  front), and catches an attack that lands on frames 2–9. The attacker staggers for 1.2 s and
   his next hit within that time counts double. A parried grab or Glean trips the zombie flat. The
   Thresher's overhead cannot be parried. A parry that catches nothing leaves him open until it
   ends (0.45 s).
@@ -361,19 +367,22 @@ Lamp A           Z1 patrols       post, Z2         stile (4)        Thresher, ga
 | **The Lych Path** (16 to 26) | Z5, a Gleaner, prowls 17 to 23 on the near path, so a staff planted in its way gets bumped. A decoy at 19. Lamp C at 25, and the lych-gate beyond it with an iron shoe behind bars | run: he is faster than it. It attacks as he passes, so dodge through its rake or glean (or take the hit). Lighting Lamp C ends the level |
 
 At most three of the dead are on the screen at once. Lighting Lamp C brings up the end card,
-"The lamp is lit.", with **Again** (the level from the start) and **Title**.
+"The lamp is lit.", with **Again** (the level from the start) and **Title**. Once it is lit there
+is no pause card: Back, Esc and ❚❚ bring the end card up at once.
 
 ## 10. Camera and screen
 
 - The camera looks at the field from the side, at about 64 px per metre on a phone (about 12 m
   of the path across the screen), and never zooms.
-- It leads 1 m ahead of the way he faces (not while he hangs on the post). With a zombie hunting
+- It leads 1.8 m ahead of the way he faces (not while he hangs on the post), so on a phone he
+  stands about a third of the way in and a zombie 6 m ahead (as far as one sees) is drawn left
+  of the right thumb's buttons, not behind them. With a zombie hunting
   him within 7 m, it shifts 35% toward it, keeping Stook in the middle 60% of the screen. It
   stops 6 m short of the field's ends.
 - On a death it holds on the heap; the relight cuts to the lamp behind the curtain.
 - **Pause** ("The night holds still"): Resume, Back to the last lamp, Controls (both tables of
-  section 1) and Leave the field. Nothing moves under it. Android's Back opens it and closes it,
-  and so does leaving the app.
+  section 1) and Leave the field. Nothing moves under it. Android's Back opens it and closes it;
+  leaving the app (or hiding the browser tab) opens it, and it is up on return.
 
 ## 11. How it plays, measured
 

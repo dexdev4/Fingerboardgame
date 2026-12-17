@@ -52,6 +52,12 @@ import {
 const PASSES = 3;
 /** The most a held hand turns from its authored angles to take the staff through its fist (degrees). */
 const AIM_MAX = 180;
+/**
+ * The arms' fade out of a clip that ends with the right hand up at the sling (the stow, the drop,
+ * the lamp; the clip's `exitArm`, s): the animator takes at least this long to bring the arms to
+ * the next clip's, so the hand comes down off the shoulder at about 8° a frame, not 30.
+ */
+const EXIT_ARM = 0.45;
 
 /** A hero action's length and marks (its marks, and each window's first frame), in seconds. */
 export function heroTiming(action) {
@@ -630,17 +636,26 @@ export function moveClips(kit, profile) {
     ],
   });
 
-  // The parry: the staff crosswise in front of his chest (along the hips' x) by frame 3, held to
-  // frame 9, the hook turned out toward the blow.
-  const PARRY_LINE = g({ x: -0.24, y: 0.36, z: 0.3, yaw: 90, pitch: 0, hx: 0, hy: 0.3, hz: 1 });
+  // The parry: the staff crosswise in front of his chest (across the blow, square to his facing)
+  // by frame 3, held to frame 9, the hook turned out toward the blow. It rises from his right hip
+  // to over his left shoulder (PARRY_RISE), so from the side camera it reads as a block across
+  // him, not the end of a staff seen end-on.
+  const PARRY_RISE = 35;
+  const PARRY_LINE = g({ x: -0.24, y: 0.24, z: 0.3, yaw: 90, pitch: PARRY_RISE, hx: 0, hy: 0.3, hz: 1 });
   const PARRY_BODY = { drop: 0.03, pY: -8, sP: -4, cP: -2, hP: -4 };
+  /** The staff's line a fraction u of the way from the guard to the block. */
+  const parryTo = (u) => Object.fromEntries(LINE.map((k) => [k, GL[k] + (PARRY_LINE[k] - GL[k]) * u]));
   clips.parry = combat("parry", "parry", {
     snaps: [[0, S(9)]],
     body: [[0, {}], [3, PARRY_BODY], [9, PARRY_BODY], [16, { drop: 0.02, pY: -6 }], [26, {}]],
     line: [
       [0, g()],
+      // Into the block at an even pace (the snap's 3 frames, a third each): keyed once at frame
+      // 3, the middle frame took twice its share (the right hand turned 96° in it).
+      [1, parryTo(1 / 3)],
+      [2, parryTo(2 / 3)],
       [3, PARRY_LINE],
-      [9, { ...PARRY_LINE, y: 0.34, z: 0.28 }],
+      [9, { ...PARRY_LINE, y: 0.22, z: 0.28 }],
       [16, g({ x: -0.22, y: 0.26, z: 0.24, yaw: 70, pitch: 2, hx: 0.2, hy: 0.8, hz: 0.6 })],
       [26, g()],
     ],
@@ -859,8 +874,24 @@ export function moveClips(kit, profile) {
     [33, {}],
   ]);
   const a3 = new Float64Array(3);
+  // The reach (frames 0 → UP_AT of the draw, the plant and the lamp) and the way back down after
+  // the staff is seated (the stow, the drop, the lamp's end): each right-arm joint turns from where
+  // it hangs standing (P0) to its hold on the band (the clip's own pose at the grab) at one even
+  // pace. The IK keys of UP_KEYS still place the hand at the grab, but between them the IK's
+  // elbow pole spun the upper arm 150° about itself and back (a flip on screen while the idle
+  // faded out under it).
+  const DRAW_GRAB = newPose(), PLANT_GRAB = newPose(), LAMP_GRAB = newPose(), LAMP_SEAT = newPose(), DROP_SEAT = newPose();
+  /** The right arm of pose (sampled at reach frame f < UP_AT) on the even turn from P0 to grab. */
+  const reach = (pose, grab, f) => slerpChain(pose, P0, grab, 1, smooth(f / UP_AT));
+  /** After the seat (u 0 → 1 over the clip's last frames): the right arm eased a little way down toward P0; the exit fade (exitArm) lowers it the rest of the way. */
+  const lower = (pose, seat, u) => slerpChain(pose, seat, P0, 1, LOWER * smooth(u));
+  const LOWER = 0.15;
   /** The draw's pose at frame f (also the stow's, backward, and the draw-strike's, faster). */
   function drawAt(f, pose) {
+    drawRaw(f, pose);
+    return f < UP_AT ? reach(pose, DRAW_GRAB, f) : pose;
+  }
+  function drawRaw(f, pose) {
     const t = S(f), w = smooth((f - 18) / 15);
     stand(st);
     drawBody(t, bd);
@@ -876,16 +907,23 @@ export function moveClips(kit, profile) {
     return finishGrips(pose);
   }
   // Two parts of the draw are faster than an arm turns in a frame anywhere else (snaps): the
-  // reach from the hip over the shoulder to the band (the upper arm turns about 165° in the
-  // 11 frames to the grab) and the swing from over the shoulder down into the guard (22–29).
-  clips.draw = def("draw", "draw", { snaps: [[S(1), S(UP_AT)], [S(22), S(29)]], sample: (t, pose) => drawAt(t * 60, pose) });
+  // reach from the hip over the shoulder to the band (each joint's one even turn, the upper arm's
+  // about 170° in the 11 frames to the grab) and the swing from over the shoulder down into the
+  // guard (22–29).
+  // Out of a run the right hand comes off the hat (the animator's via) within the reach's snap,
+  // so the reach for the sling and a draw-strike's jab are not left waiting on it.
+  const DRAW_VIA = 0.5;
+  clips.draw = def("draw", "draw", { viaFade: DRAW_VIA, snaps: [[S(1), S(UP_AT)], [S(22), S(29)]], sample: (t, pose) => drawAt(t * 60, pose) });
   // The draw-strike: the same path, faster up to the catch, into the jab's start (the guard).
-  const DS = [[0, 0], [12, 20], [24, 29], [27, 33]];
-  clips.drawStrike = def("drawStrike", "drawStrike", { snaps: [[S(1), S(7)], [S(14), S(27)]], sample: (t, pose) => drawAt(warp(t * 60, DS), pose) });
+  // The reach in 8 frames (the draw's 11), the band up out of the loops in 4; out of a run the
+  // hand still coming off the hat (the via) is part of the first snap.
+  const DS = [[0, 0], [8, UP_AT], [12, 20], [24, 29], [27, 33]];
+  clips.drawStrike = def("drawStrike", "drawStrike", { viaFade: DRAW_VIA, snaps: [[S(1), S(12)], [S(14), S(27)]], sample: (t, pose) => drawAt(warp(t * 60, DS), pose) });
   // The stow: the draw backward (the left hand off by lift, back over the shoulder by over, seated
-  // in the loops by seat), the hand on its way down at the end (the idle takes it from there).
-  const SW = [[0, 33], [10, 29], [22, 20], [32, 11], [36, 6]];
-  clips.stow = def("stow", "stow", { snaps: [[S(10), S(20)], [S(32), S(36)]], sample: (t, pose) => drawAt(warp(t * 60, SW), pose) });
+  // in the loops by seat), the hand starting down at the end; the exit fade (exitArm, 0.45 s)
+  // lowers it the rest of the way on the reach's even turn, backward.
+  const SW = [[0, 33], [10, 29], [22, 20], [32, 11], [36, 8]];
+  clips.stow = def("stow", "stow", { exitArm: EXIT_ARM, snaps: [[S(10), S(20)]], sample: (t, pose) => drawAt(warp(t * 60, SW), pose) });
 
   // ---- planting it, and the posts ---------------------------------------------------------------
   // The planted staff stands plumb STAFF.plantBehind behind his root (he has his back to it), its
@@ -928,6 +966,10 @@ export function moveClips(kit, profile) {
     [39, {}],
   ]);
   function plantAt(f, pose) {
+    plantRaw(f, pose);
+    return f < UP_AT ? reach(pose, PLANT_GRAB, f) : pose;
+  }
+  function plantRaw(f, pose) {
     const t = S(f);
     stand(st);
     plantBody(t, bd);
@@ -1206,7 +1248,7 @@ export function moveClips(kit, profile) {
   }
   // Landed, the right hand stays on the shaft over his head (where the slide down left it) and
   // the left lets go; at pull he yanks the staff up out of the ground and lowers it across his
-  // back into the loops (seat 50), the hand back down to his side.
+  // back into the loops (seat 50), the hand starting down to his side (the exit fade takes it on).
   const OVER_POST = onPost(1.42 * k, { yaw: 0, pitch: 89.9, slide: GAP - 0.06, wL: 1, rpx: -0.8, rpy: 0.3, rpz: 0.6, lpx: 0.8, lpy: 0.3, lpz: 0.6 });
   const dropLine = keyed(LINE, GL, [
     [21, { ...OVER_POST, wL: 0 }],
@@ -1237,11 +1279,14 @@ export function moveClips(kit, profile) {
   // Snaps: the arms in from the crossbar to the shaft before unhook, and the left arm off the
   // shaft over his head as he lands (each joint turning at an even pace: a fast swing, no flip).
   clips.drop = def("drop", "drop", {
-    snaps: [[S(0), S(7)], [S(21), S(28)], [S(50), S(54)]],
+    exitArm: EXIT_ARM,
+    snaps: [[S(0), S(7)], [S(21), S(28)]],
     sample(t, pose) {
       const f = t * 60, u = fromCrossbar("drop", f), ul = smooth((f - 21) / 7);
       if (f >= 21 && ul < 1) dropAt(f, HB, 1);
       dropAt(f, pose, 0);
+      // Seated (50): the hand starts down; the exit fade does the rest.
+      if (f > 50) lower(pose, DROP_SEAT, (f - 50) / 4);
       if (f >= 21) armsMix(pose, HB, ul, 1);
       return armsMix(pose, HA, u);
     },
@@ -1261,11 +1306,11 @@ export function moveClips(kit, profile) {
       return armsMix(pose, HA, u);
     },
   });
-  // Off his own post drawn (33 f): the hand back to the shaft, the pull (30) and straight into the
-  // guard: the swing from the post to the guard is three frames (a snap).
-  const DROP_DRAWN = [[26, 24], [30, 16], [33, 0]];
-  const dropDrawnLine = keyed(LINE, GL, [[21, { ...OVER_POST, wL: 0 }], [26, onPost(FIST_H + 0.02)]]);
-  /** The drawn drop before the pull (f < 26) into pose (wl: the left hand's weight from ground). */
+  // Off his own post drawn (46 f): the hand back to the shaft, the pull (30) and the swing into
+  // the guard at the pull's pace (the planting from the guard, backward: 16 frames, a snap).
+  const DROP_DRAWN = [[28, 24], [30, 16], [38, 6], [46, 0]];
+  const dropDrawnLine = keyed(LINE, GL, [[21, { ...OVER_POST, wL: 0 }], [28, onPost(FIST_H + 0.02)]]);
+  /** The drawn drop before the pull (f < 28) into pose (wl: the left hand's weight from ground). */
   function dropDrawnAt(f, pose, wl) {
     descent("dropDrawn", f, f < 21);
     st.act[A.draw] = 2;
@@ -1279,22 +1324,32 @@ export function moveClips(kit, profile) {
     return finishGrips(pose);
   }
   clips.dropDrawn = def("dropDrawn", "dropDrawn", {
-    snaps: [[S(0), S(7)], [S(21), S(26)], [S(30), S(33)]],
+    snaps: [[S(0), S(7)], [S(21), S(28)], [S(30), S(46)]],
     sample(t, pose) {
       const f = t * 60;
-      if (f >= 26) {
+      if (f >= 28) {
         // The staff leaves the ground over the three frames from pull (draw 2 → 1 evenly).
         plantDrawnAt(warp(f, DROP_DRAWN), pose);
         pose.act[A.draw] = f <= 30 ? 2 : lerp(2, 1, (f - 30) / 3);
         return pose;
       }
-      const u = fromCrossbar("dropDrawn", f), ul = smooth((f - 21) / 5);
-      if (f >= 21 && ul < 1) dropDrawnAt(f, HB, 1);
+      if (f > 21) {
+        // Landed: the left hand lets go over his head and the right slides down the shaft to
+        // behind his back, each arm joint on one even turn from ground to 28 (the IK between
+        // swung the left arm through a half turn and back: a flip).
+        dropDrawnAt(f, pose, 0);
+        const ul = smooth((f - 21) / 7);
+        slerpChain(pose, DD_LAND, DD_BACK, 0, ul);
+        return slerpChain(pose, DD_LAND, DD_BACK, 1, ul);
+      }
+      const u = fromCrossbar("dropDrawn", f);
+      if (f >= 21) dropDrawnAt(f, HB, 1);
       dropDrawnAt(f, pose, 0);
-      if (f >= 21) armsMix(pose, HB, ul, 1);
+      if (f >= 21) armsMix(pose, HB, 0, 1);
       return armsMix(pose, HA, u);
     },
   });
+  const DD_LAND = newPose(), DD_BACK = newPose();
   // His staff out of an empty post (24 f): the planting from the guard, backward: the hand to
   // the shaft (grip 8), the heave (free 16), the guard.
   const PULL = [[0, 20], [8, 16], [16, 6], [24, 0]];
@@ -1588,9 +1643,16 @@ export function moveClips(kit, profile) {
   // even pace (the staff, in the fist, swings with it): from over the shoulder to the dip, up to
   // the lamp, the snuff, and back over the shoulder to the loops.
   const LAMP_TURNS = [[18, 30], [40, 60], [72, 84], [84, 92]];
+  /** The lamp outside its even turns: the reach to the band, and after the seat (92) the hand starting down. */
+  function lampAt(f, pose) {
+    lampRaw(f, pose);
+    if (f < UP_AT) return reach(pose, LAMP_GRAB, f);
+    return f > 92 ? lower(pose, LAMP_SEAT, (f - 92) / 4) : pose;
+  }
   clips.lightLamp = def("lightLamp", "lightLamp", {
     lamp: LAMP_H,
-    snaps: [[S(1), S(UP_AT)], [S(18), S(30)], [S(84), S(96)]],
+    exitArm: EXIT_ARM,
+    snaps: [[S(1), S(UP_AT)], [S(18), S(30)], [S(84), S(92)]],
     sample(t, pose) {
       const f = t * 60;
       for (let n = 0; n < LAMP_TURNS.length; n++) {
@@ -1603,7 +1665,7 @@ export function moveClips(kit, profile) {
         slerpChain(pose, HA, HB, 1, u);
         return pose;
       }
-      return lampRaw(f, pose);
+      return lampAt(f, pose);
     },
   });
   // Lifting a gate (a 1 s loop): squatting, both hands under the latch bar (1.0 m), heaving.
@@ -1825,8 +1887,16 @@ export function moveClips(kit, profile) {
     }
     return out;
   }
+  // The reach's and the seats' poses (the clips' own, sampled once now that every line is keyed,
+  // before the clips are baked from them).
+  drawRaw(UP_AT, DRAW_GRAB);
+  plantRaw(UP_AT, PLANT_GRAB);
+  lampRaw(UP_AT, LAMP_GRAB);
+  lampRaw(92, LAMP_SEAT);
+  dropAt(50, DROP_SEAT, 0);
+  clips.dropDrawn.sample(S(21), DD_LAND);
+  clips.dropDrawn.sample(S(28), DD_BACK);
   for (const [name, c] of Object.entries(clips)) raw[name] = c.sample;
   for (const c of Object.values(clips)) if (!c.loop) bakeClip(c);
-
   return clips;
 }

@@ -131,6 +131,27 @@ test("brain: a lit lamp is a safe zone: the hunter stops at its edge and gives u
   assert.equal(f.shunned, false);
 });
 
+test("brain: a hunter doesn't attack into the light: just inside the edge he takes no blow and it gives him up", () => {
+  // The edge is 4 m from the lamp; standing 0.3 m or 0.8 m inside it, he is within a swipe's reach
+  // of a hunter waiting outside (review A-R4: it used to strike into the light every 2–3 s).
+  for (const inside of [0.3, 0.8]) {
+    const sim = arena({ level: LAMPED });
+    sim.lightLamp(0);
+    sim.teleport(4 - inside);
+    sim.hero.facing = 1;
+    const f = sim.foes[sim.spawn("laidout", 9, { facing: -1, alert: "hunting" })];
+    let lostAt = -1;
+    for (let i = 0; i < 60 * 12; i++) {
+      sim.step();
+      sim.events.drain(() => {});
+      if (f.alert === ALERT.LOST && lostAt < 0) lostAt = sim.frame;
+    }
+    assert.equal(sim.counts.hurt, 0, `${inside} m inside: hurt ${sim.counts.hurt} times`);
+    assert.ok(lostAt > 0, `${inside} m inside: it gave him up`);
+    assert.ok(f.x >= 4 - 1e-9, `${inside} m inside: it never stepped in (${f.x})`);
+  }
+});
+
 test("brain: lighting a lamp evacuates it, clamps points and routes to its edges (Z2 then patrols −8…−3)", () => {
   const sim = createSim({ seed: 1 });
   const z2 = sim.foes[1];

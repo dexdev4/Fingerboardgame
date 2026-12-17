@@ -55,6 +55,11 @@ export const NUMBERS = {
     motion: { still: 0.5, sneak: 0.8, walk: 1.0, run: 1.5, attack: 1.5 },
     /** Within this far behind, a zombie notices at `feelRate`/s whatever the light. */
     feel: 1.0, feelRate: 0.5,
+    /**
+     * Face to face: seen within this far in front, it is at once suspicious and fills at least
+     * `faceRate`/s (suspicious to hunting in 0.5 s), however dark or cupped he is.
+     */
+    face: 1.2, faceRate: 1.4,
     /** After this long with no stimulus the meter falls at `decay`/s. */
     decayAfter: 1.5, decay: 0.12,
     /** A hunter keeps contact while it sees him or he is this close. */
@@ -106,7 +111,11 @@ export const NUMBERS = {
     grabContact: 0.10, grabTick: 0.08, grabThrow: 0.15, drag: 0.10,
   },
   luck: { crit: 0.10, stumble: 0.08, critMul: 2 },
-  camera: { fov: 34, lead: 1.0, toward: 0.35, within: 7, keep: 0.6, endMargin: 6 },
+  /**
+   * The play camera. It leads `lead` m ahead of the way he faces, so on a phone he stands about a
+   * third of the way in and a zombie 6 m ahead (its sight) is drawn left of the right thumb's buttons.
+   */
+  camera: { fov: 34, lead: 1.8, toward: 0.35, within: 7, keep: 0.6, endMargin: 6 },
 };
 
 /**

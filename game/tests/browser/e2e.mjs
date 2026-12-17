@@ -1296,6 +1296,48 @@ async function play(browser, base) {
   await shot(page, "play_10_pause");
   expect((await page.evaluate(() => window.game.onBack())) === true && (await page.evaluate(() => document.body.dataset.paused)) === undefined, "back again resumes");
   expect(!(await debug(page)).paused, "and the loop runs again");
+
+  // A hidden tab is the app going to the background (as Android's onPause): the pause card is up
+  // when it comes back, the loop held for it (review A-R8).
+  await page.evaluate(() => {
+    const p = window.game.test.play;
+    p.spawn("laidout", p.state().hero.x + 1.6, { facing: -1, alert: "hunting" });
+  });
+  await sleep(400);
+  const hid = await page.evaluate(() => {
+    const set = (h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    set(true);
+    const during = window.game.debug().pausedFor.slice();
+    set(false);
+    delete document.hidden;
+    return { during, after: window.game.debug().pausedFor.slice(), card: document.body.dataset.paused };
+  });
+  expect(hid.during.includes("hidden") && hid.card === "1" && hid.after.includes("menu") && !hid.after.includes("hidden"), `a hidden tab mid-fight comes back to the pause card (held for ${hid.after.join(", ")})`);
+  // A lost picture with the card up: once restored the field is drawn again behind the card, not
+  // left black until Resume (review PERF-1); after Resume the fight runs on.
+  await sleep(300);
+  const BAND = [24, 150, 200, 260]; // the field left of the card, above the controls
+  const before = await pixels(page, BAND, NIGHT);
+  await page.evaluate(() => window.game.test.loseContext());
+  await page.waitForSelector("body[data-notice]", { timeout: 5000 }).catch(() => {});
+  await page.evaluate(() => window.game.test.restoreContext());
+  const rest = await until(page, (x) => !x.lost, 8000);
+  await page.waitForFunction(() => !document.body.dataset.notice, null, { timeout: 8000 }).catch(() => {});
+  await sleep(500);
+  const after = await pixels(page, BAND, NIGHT);
+  const off = Math.max(...after.mean.map((v, k) => Math.abs(v - before.mean[k])));
+  const held = await debug(page);
+  expect(rest.ok && held.pausedFor.includes("menu") && off <= 4, `restored under the pause card, the field behind it is drawn again (mean ${after.mean.join(",")} vs ${before.mean.join(",")})`);
+  await shot(page, "play_10_restored_card");
+  const sf = (await state()).frame;
+  expect((await page.evaluate(() => window.game.onBack())) === true && (await page.evaluate(() => document.body.dataset.paused)) === undefined, "back resumes after the restore");
+  await sleep(800);
+  const fight = await state();
+  const dd = await debug(page);
+  expect(fight.frame > sf && dd.calls > 0 && dd.play.foesVisible > 0, `and the fight runs on with the figures drawn (sim frame ${sf} → ${fight.frame}, ${dd.play.foesVisible} zombies shown)`);
   await page.evaluate(() => window.game.onBack());
   await page.getByRole("button", { name: "Leave the field" }).tap();
   await waitScreen(page, "title", 30000);
@@ -1311,11 +1353,16 @@ async function play(browser, base) {
     p.clearFoes();
     p.teleport(24.7);
     p.press("hands", false);
-    for (let k = 0; k < 400 && !p.state().view.end; k++) p.step(1, false);
+    for (let k = 0; k < 400 && !p.state().done; k++) p.step(1, false);
     p.step(1);
     return p.state();
   });
-  expect(r11.done && r11.view.end && r11.view.mode === "done", `lighting the last lamp ends the level: the end card shows (${r11.view.mode})`);
+  // Back (or Esc) in the beat before the end card brings the end card up at once, never the pause
+  // card and its "Back to the last lamp" (review A-R3: that soft-locked the level).
+  const endBack = await page.evaluate(() => [window.game.onBack(), document.body.dataset.end, document.body.dataset.paused, window.game.test.play.state()]);
+  expect(r11.done && !r11.view.end && endBack[0] === true && endBack[1] === "1" && endBack[2] === undefined, "Back while the end lamp is lit shows the end card, not the pause card");
+  const r11b = endBack[3];
+  expect(r11b.done && r11b.view.end && r11b.view.mode === "done", `lighting the last lamp ends the level: the end card shows (${r11b.view.mode})`);
   await sleep(500);
   await shot(page, "play_end");
   await page.getByRole("button", { name: "Again" }).tap();
@@ -1365,6 +1412,15 @@ async function playBudget(browser, base) {
         p.restart();
         p.teleport(10);
         p.spawn("laidout", 8.2, { facing: 1, route: { kind: "guard" } });
+        p.step(4, false);
+      }],
+      ["x 12, by the pen gate: the level's Thresher and three more spawned round him (the sweep's worst frame)", () => {
+        const p = window.game.test.play;
+        p.restart();
+        p.teleport(12);
+        p.spawn("thresher", 13.6, { facing: -1, route: { kind: "guard" } });
+        p.spawn("gleaner", 10.2, { facing: 1, route: { kind: "guard" } });
+        p.spawn("laidout", 15.2, { facing: -1, route: { kind: "guard" } });
         p.step(4, false);
       }],
       ["x 18, a Gleaner hunting toward him and two more spawned", () => {

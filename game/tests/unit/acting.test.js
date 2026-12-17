@@ -657,6 +657,41 @@ test("acting/Stook: both fists hold the staff in the guard, the jab, the sweep, 
   assert.ok(skull > 0.15, `clear of his skull (${skull.toFixed(2)} m)`);
 });
 
+test("acting/Stook: a draw-strike out of a run, a walk or a landing has the staff in his fists by its catch and through the jab", { skip }, async () => {
+  // The run's right hand is on the hat and comes off it by his side (the via fade, 0.7 s), so it
+  // misses the sling: the staff must still come to the fist, never jab empty-handed.
+  const step = (a, n, each) => {
+    for (let i = 0; i < n; i++) {
+      a.anim.update(1 / 60);
+      a.fig.root.updateMatrixWorld(true);
+      a.fig.dress.update(1 / 60);
+      if (each) each(i);
+    }
+  };
+  for (const lead of ["run", "walk", "land"]) {
+    const a = await actor("stook");
+    play(a, "idle", 0.5);
+    if (lead === "land") play(a, "fall", 0.3);
+    a.anim.play(lead, { fade: 0.2, once: lead === "land" });
+    step(a, lead === "land" ? 4 : 60);
+    assert.equal(a.acting.staff.state, 0, `${lead}: slung before the press`);
+    // As the play screen does it (heroPresentation: fade 0.12, then the jab at 0.05).
+    a.anim.play("drawStrike", { fade: 0.12, once: true, restart: true });
+    let took = -1;
+    step(a, 27, (i) => {
+      if (took < 0 && a.acting.staff.state === 1) took = i;
+    });
+    assert.ok(took >= 0 && took <= 24, `${lead}: in his hand by the catch (frame ${took})`);
+    a.anim.play("jab", { fade: 0.05, armFade: 0.05, once: true, restart: true });
+    let off = Infinity;
+    step(a, 12, (i) => {
+      if (i >= 8) off = Math.min(off, onShaft(a)[1]);
+    });
+    assert.equal(a.acting.staff.state, 1, `${lead}: still in his hand in the jab`);
+    assert.ok(off < 0.03, `${lead}: the right fist on the shaft at the jab's hit (${off.toFixed(3)} m)`);
+  }
+});
+
 test("acting/Stook: the staff latches between the sling and the ground without the hand; planting it is a thunk, attacks swish", { skip }, async () => {
   const a = await actor("stook");
   play(a, "idle", 0.5);

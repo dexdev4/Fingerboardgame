@@ -817,9 +817,10 @@ export function createActing({ figure, rig, extras, clips }) {
   // to draw 0.25, then a slerp to the hand's at 1); hand → ground travels from the fist to the
   // post as draw goes 1 → 2 (thunks + 1 at 2); ground → hand when draw falls from 2 with the
   // fist near the shaft. Anything else between slung and the ground is a latch: it switches at
-  // once (when the post is set or cleared, or draw crosses 1), never through the hand. A drawn
-  // clip played over a slung staff for 0.75 s takes it into the hands (0.2 s); lying down falls
-  // over 0.3 s. A cut (a still pose, or draw jumping ≥ 0.5 in one step) puts it where draw says.
+  // once (when the post is set or cleared, or draw crosses 1), never through the hand. A draw
+  // whose fist misses the sling (out of a run or a landing) brings the staff to the fist once
+  // draw reaches 0.5 (over 0.08–0.2 s, by the distance); lying down falls over 0.3 s. A cut (a
+  // still pose, or draw jumping ≥ 0.5 in one step) puts it where draw says.
   const where = { post: false, at: [0, 0, 0], lie: 0, alert: 0 };
   const staff = { state: -1, pos: [0, 0, 0], rot: [0, 0, 0, 1] };
   const bo = dress && info.pole?.bo && dress.props?.pole && sockets[info.pole.sockets?.stowed] && sockets[info.pole.sockets?.held] ? info.pole.bo : null;
@@ -847,7 +848,7 @@ export function createActing({ figure, rig, extras, clips }) {
       const n = 48, f = makeFK(), p = makePose(), dur = clips.get("idle").duration || 2;
       for (let k = 0; k < n; k++) restPitch += chestPitch(poseFK(rig, clips.sample("idle", (dur * k) / n, p), f)) / n;
     } else restPitch = 18.2 * DEG;
-    let state = -1, dWas = 0, slow = 0, from = 2, toGround = false, back = false, lieWas = false, postWas = false, gr = 0;
+    let state = -1, dWas = 0, from = 2, toGround = false, back = false, lieWas = false, postWas = false, gr = 0;
     let blendT = 0, blendDur = 0;
     const gP = [0, 0, 0], gQ = [0, 0, 0, 1]; // the ground transform, latched in the world
     const bP = [0, 0, 0], bQ = [0, 0, 0, 1]; // a blend's start, in the world
@@ -989,7 +990,6 @@ export function createActing({ figure, rig, extras, clips }) {
         // A cut: straight where draw says.
         blendDur = 0;
         toGround = back = false;
-        slow = 0;
         if (where.post || d >= 1.5) {
           // Cut into the ground from the sling or the hand (not set there at the start): a thunk.
           if (state >= 0 && state !== GROUND && dt > 0 && !lie) events.thunks++;
@@ -1003,24 +1003,24 @@ export function createActing({ figure, rig, extras, clips }) {
           latchGround(lie);
           if (lie) blend(0.3);
           else events.thunks++;
-        } else if (d > 0.001 && d < 1) {
-          // A draw: only once the right fist is on the staff where it hangs.
+        } else if (d > 0.001 && d <= 1.5) {
+          // A draw: once the right fist is on the staff where it hangs. If it misses the sling (a
+          // draw out of a run, the hand still on its way down from the hat; out of a landing's
+          // squash), the staff comes to the fist once the clip is half drawn, quicker the nearer
+          // it is: the jab that follows never goes out empty-handed.
           slung();
           fists();
           qrot(v0, sQ, vset(v1, 0, lerp(rear, front, hold) - rear, 0));
           const ox = sP[0] + v0[0] - gR[0], oy = sP[1] + v0[1] - gR[1], oz = sP[2] + v0[2] - gR[2];
-          if (ox * ox + oy * oy + oz * oz < 0.15 * 0.15) {
+          const off = ox * ox + oy * oy + oz * oz;
+          if (off < 0.15 * 0.15) {
             state = HAND;
             blend(0.08);
+          } else if (d >= 0.5) {
+            state = HAND;
+            blend(clamp(Math.sqrt(off) / 4, 0.08, 0.2));
           }
         }
-        if (state === SLUNG && d >= 0.999 && d <= 1.5 && grip >= 0.999) {
-          slow += dt;
-          if (slow > 0.75) {
-            state = HAND;
-            blend(0.2);
-          }
-        } else slow = 0;
       } else if (state === HAND) {
         if (lie) {
           state = GROUND;

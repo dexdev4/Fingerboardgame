@@ -1,5 +1,5 @@
 // What a zombie notices (game/web/js/play/perception.js, design.md §6.2–6.3): sight ahead only,
-// the range formula and its worked examples, the meter's fill times, feel behind, hearing radii
+// the range formula and its worked examples, the meter's fill times, face to face, feel behind, hearing radii
 // by gait, the small-noise cap, loud noises and investigate points, decay, and the Gleaner's ears.
 
 import assert from "node:assert/strict";
@@ -107,6 +107,23 @@ test("perception: fill times (walk at 4 m hunts in 1.33 s; sneak at 2 m takes ov
   const t = foeAt("thresher", 4.5, -1);
   perceive(t, fakeHero(0, L.walk, M.walk), world, DT);
   assert.equal(t.seen, true);
+});
+
+test("perception: face to face (within 1.2 m in front) it is suspicious at once and hunting within 0.5 s, cupped or not", () => {
+  // Review B-R8: a cupped sneak walked straight up to a zombie's face and past it unseen.
+  const S = NUMBERS.sense, A = NUMBERS.alert;
+  for (const [d, hero] of [[1.0, fakeHero(0, L.cupMove, M.sneak, { cupped: true })], [S.face, fakeHero(0, L.cupStill, M.still, { cupped: true })]]) {
+    const foe = foeAt("laidout", d, -1);
+    perceive(foe, hero, world, DT);
+    assert.ok(foe.meter >= A.suspicious, `${d} m: suspicious at once (${foe.meter})`);
+    const t = timeTo(foe, hero, 1);
+    assert.ok(t <= (1 - A.suspicious) / S.faceRate + 0.02 && t <= 0.5, `${d} m: hunting in ${t} s`);
+  }
+  // Behind it, or just outside the face distance, the rule doesn't apply: a cupped sneak at 2 m still takes over 4 s.
+  const behind = foeAt("laidout", 1.0, 1);
+  perceive(behind, fakeHero(0, L.cupMove, M.sneak, { cupped: true }), world, DT);
+  assert.ok(behind.meter < A.suspicious);
+  assert.ok(timeTo(foeAt("laidout", 2, -1), fakeHero(0, L.cupMove, M.sneak, { cupped: true }), 1) >= 4.3);
 });
 
 test("perception: hearing radii by gait, from his footfalls", () => {

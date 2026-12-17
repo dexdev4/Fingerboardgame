@@ -612,11 +612,16 @@ export function createPlay(ctx) {
     }
     const lit = sim.frame < toastUntil;
     if (toast.hidden === lit) toast.hidden = !lit;
-    if (!endShown && endAt >= 0 && sim.frame >= endAt + END_AFTER && hero.state === HSTATE.DONE) {
-      endShown = true;
-      endCard.hidden = false;
-      body.dataset.end = "1";
-    }
+    if (!endShown && endAt >= 0 && sim.frame >= endAt + END_AFTER && sim.done) showEnd();
+  }
+
+  /** The end card (once the end lamp is lit: sim.done, which nothing undoes but Again). */
+  function showEnd() {
+    if (endShown) return;
+    endShown = true;
+    endCard.hidden = false;
+    body.dataset.end = "1";
+    pad.setMode("done"); // at once, not on the next frame (Back can bring it up between frames)
   }
 
   /** The lamps' flames (a flare when lit) and the gate. */
@@ -730,6 +735,9 @@ export function createPlay(ctx) {
   });
   function openMenu() {
     if (menuOpen || !active) return;
+    // Once the end lamp is lit there is no going back to a lamp: Back, Esc and the pause button
+    // bring the end card up at once instead of the pause card.
+    if (sim?.done) return showEnd();
     menuOpen = true;
     pauseCard.hidden = false;
     controlsList.hidden = true;
@@ -824,6 +832,10 @@ export function createPlay(ctx) {
     onBack() {
       if (endShown) {
         ctx.go("title");
+        return true;
+      }
+      if (sim?.done) {
+        showEnd();
         return true;
       }
       if (menuOpen) closeMenu();

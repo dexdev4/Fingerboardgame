@@ -21,7 +21,8 @@
 //   ?stats=1                    a small frame counter in the corner
 //   ?twos=1                     the cast animated "on twos" (poses held 1/12 s, like stop-motion)
 //
-// For the Android shell: window.game = { onBack() → handled?, onPause(), onResume() }, plus
+// For the Android shell: window.game = { onBack() → handled? (true, doing nothing, while a change
+// is pending), onPause(), onResume() } (a hidden browser tab pauses as onPause does), plus
 // debug() (renderer.info and the state of every screen) and test hooks for the browser test.
 // The body says where it is: data-screen = title | cast | stroll | play (loading while it loads),
 // data-ready = "1" once the screen can be used, data-tier = high | low.
@@ -46,7 +47,7 @@ import { createPlay } from "./ui/play.js";
 window.__hhBooted = true;
 
 /** Shown on the title screen (keep in step with versionName in game/android/AndroidManifest.xml). */
-export const VERSION = "0.1";
+export const VERSION = "0.2";
 const SCREENS = ["title", "cast", "stroll", "play"];
 /** Screens that teleport everyone (or change the stage): going into or out of one dips to black. */
 const DIPS = new Set(["stroll", "play"]);
@@ -274,11 +275,28 @@ async function boot() {
     if (view.lost) return; // lost again meanwhile
     notice.hide();
     loop.resume("lost");
+    // Still held (the play screen's pause card after the app came back): draw the field behind
+    // the card once, as onResize does, instead of leaving it black until Resume.
+    if (loop.paused) {
+      director.update(0, view.width, view.height);
+      render();
+    }
   };
+  // A browser tab hidden is the app going to the background (the loop holds itself for "hidden",
+  // engine/loop.js): the play screen's pause card is up on return, as onPause does on Android.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    keys.clear();
+    screens.stroll.release();
+    if (screen === screens.play) screens.play.pauseForApp();
+  });
 
   window.game = {
     /** Android back: true if handled (went back a screen), false to let the app close. */
     onBack() {
+      // A change is under way (the curtain coming down, the play screen building): the press is
+      // taken and does nothing, so the app doesn't close and the screen being left doesn't act.
+      if (pending) return true;
       return screen ? screen.onBack() : false;
     },
     onPause() {

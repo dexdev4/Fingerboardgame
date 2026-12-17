@@ -180,7 +180,7 @@ export function resolveFoeHits(sim) {
         }
       }
       if (heroInvulnerable(hero)) continue;
-      if (hero.state === HSTATE.HEAP || hero.state === HSTATE.DONE) continue;
+      if (hero.state === HSTATE.HEAP || hero.state === HSTATE.DONE || sim.done) continue;
       if (!inReach(f, hero, atk.reach) || barrierBetween(sim, f.x, hero.x)) continue;
       f.hitMask |= bit;
       connect(sim, f, atk);

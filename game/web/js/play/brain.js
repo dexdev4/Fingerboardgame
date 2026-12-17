@@ -33,6 +33,7 @@
 import { FOE_TIMERS } from "./frames.js";
 import { DRAG } from "./foes.js";
 import { perceive } from "./perception.js";
+import { STAFF_AT, OWN_POST } from "./hero.js";
 
 /** Alert levels. */
 export const ALERT = { UNAWARE: 0, SUSPICIOUS: 1, SEARCHING: 2, HUNTING: 3, LOST: 4 };
@@ -377,6 +378,15 @@ function hunt(foe, sim, dt) {
     if (foe.blocked) blockedAtLamp(foe, sim, dt);
     return;
   }
+  if (lampBlocks(foe, sim)) {
+    // He stands in a relit lamp's light (or it lies between them): a safe zone. No attack into
+    // it: up to the light's edge, then it waits there (WAIT_EDGE: it groans, and gives him up
+    // after edgeGiveUp s).
+    setAct(foe, A.CHASE);
+    const arrived = walkTo(foe, sim, hero.x, def.speed.chase, dt);
+    if (foe.blocked || arrived || Math.abs(hero.x - foe.x) <= N.alert.near) blockedAtLamp(foe, sim, dt);
+    return;
+  }
   const tokenHolder = sim.tokenL === foe.index || sim.tokenR === foe.index;
   if (!tokenHolder) {
     // Hold back 2.5 m.
@@ -538,20 +548,23 @@ function suspicious(foe, sim, dt) {
   walkTo(foe, sim, foe.stimX, N.suspectStep, dt);
 }
 
-/** The posts near a point: level posts and his staff in the ground. Returns a bitmask of new ones (bit 31: his staff). */
+/** postsNear's bit for his own staff in the ground (bits 0..29 are the level's posts). */
+const OWN_BIT = 30;
+
+/** The posts near a point: level posts and his staff in the ground. Returns a bitmask (bit i: level post i; bit OWN_BIT: his staff). */
 function postsNear(sim, x, range) {
   let mask = 0;
   const posts = sim.level.posts;
-  if (posts) for (let i = 0; i < posts.length && i < 30; i++) if (Math.abs(posts[i].x - x) <= range) mask |= 1 << i;
+  if (posts) for (let i = 0; i < posts.length && i < OWN_BIT; i++) if (Math.abs(posts[i].x - x) <= range) mask |= 1 << i;
   const hero = sim.hero;
-  if (hero.staff === 2 && Math.abs(hero.staffX - x) <= range) mask |= 1 << 30;
+  if (hero.staff === STAFF_AT.PLANTED && Math.abs(hero.staffX - x) <= range) mask |= 1 << OWN_BIT;
   return mask;
 }
 
 /** Is he hanging on the post that bit `bit` names? */
 function onPost(hero, bit) {
   if (!hero.posted) return false;
-  return bit === 30 ? hero.post === -2 : hero.post === bit;
+  return bit === OWN_BIT ? hero.post === OWN_POST : hero.post === bit;
 }
 
 /** Searching and lost: walk to the point, sniff the posts there, look round, give up. */
@@ -744,6 +757,12 @@ export function thinkFoe(foe, sim, dt) {
       break;
     case A.TELEGRAPH: {
       const atk = foe.def.attacks[foe.attack], af = atk.frames;
+      if (hero.present && lampBlocks(foe, sim)) {
+        // He reached a relit lamp's light before the blow: no attack into a safe zone.
+        foe.attack = -1;
+        setAct(foe, A.WAIT_EDGE);
+        break;
+      }
       // Facing tracks him through the telegraph (armour only stops interrupts).
       if (hero.present && !hero.hidden) foe.facing = hero.x >= foe.x ? 1 : -1;
       if (atk.scuttle && foe.t > FOE_TIMERS.scuttleFrom) {

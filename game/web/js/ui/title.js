@@ -33,7 +33,7 @@ export function createTitle(ctx) {
     { class: "screen title", "data-for": "title", "aria-label": "Title" },
     h("header", { class: "head" }, logo("The Unlit Fallows"), h("p", { class: "tagline" }, cut(h("span", {}, "Three odd souls, one long harvest night"), 5, 3))),
     h("nav", { class: "actions" }, meet, stroll, fields),
-    h("p", { class: "version" }, `v${version} · cast preview`),
+    h("p", { class: "version" }, `v${version} · The Last Field`),
   );
 
   const wide = STAGE_VIEWS.wide;

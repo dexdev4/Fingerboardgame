@@ -35,7 +35,7 @@ const B_NONE = 0, B_JUMP = 1, B_ATTACK = 2, B_DODGE = 3, B_PARRY = 4, B_STAFF = 
 /** Sub-states. */
 export const SUB = {
   DRAW: 0, DRAW_STRIKE: 1, PLANT_STOWED: 0, PLANT_DRAWN: 1, CLIMB_PLANT: 0, CLIMB_POST: 1,
-  DROP: 0, DROP_DRAWN: 1, DROP_POST: 2, PARRY: 0, PARRIED: 1,
+  DROP: 0, DROP_DRAWN: 1, DROP_POST: 2, PARRY: 0, PARRIED: 1, STOW: 0, STOW_TO_LIFT: 1,
 };
 /** hero.post: on his own staff, or a level post's index (≥ 0), or none. */
 export const OWN_POST = -2, NO_POST = -1;
@@ -56,7 +56,7 @@ export function createHero(level, numbers) {
     health: 1, emberReady: true, iframes: 0, frozen: 0,
     buf: B_NONE, bufT: 0, chain: false, critT: 0, dodgeStreak: 0,
     cupLatch: false, cupBroken: false, cupped: false, running: false, airRun: false, landT: 99,
-    handsOn: false, handsT: 0, handsUsed: false, handsPress: false, handsRelease: false,
+    handsOn: false, handsT: 0, handsUsed: false, handsPress: false, handsRelease: false, handsKeep: 0,
     light: 1, motion: 0.5, present: true, hidden: false, exposed: false,
     posted: false, post: NO_POST, postX: 0, postZ: 0, plantedDrawn: false, charge: 0, postedT: 0,
     grabFoe: -1, mash: 0, lastPress: -99, mashSerial: 0,
@@ -86,7 +86,7 @@ export function resetHero(hero, x, facing) {
   hero.chain = false;
   hero.cupLatch = hero.cupBroken = hero.cupped = hero.running = false;
   hero.handsOn = hero.handsUsed = hero.handsPress = hero.handsRelease = false;
-  hero.handsT = 0;
+  hero.handsT = hero.handsKeep = 0;
   hero.hidden = hero.exposed = hero.posted = false;
   hero.present = true;
   hero.post = NO_POST;
@@ -123,8 +123,17 @@ export function takeInput(hero, input) {
     hero.bufT = HT.buffer;
   }
   if (input.cupToggle) hero.cupLatch = !hero.cupLatch;
-  hero.handsPress = !!input.handsDown;
-  hero.handsRelease = !!input.handsUp;
+  // A Hands press or release is buffered like the other presses: it stays until a move takes it
+  // (useHands) or for the buffer's window, so a tap in the hit stop or late in a swing still
+  // lights the lamp or pulls the staff when he is free.
+  if (hero.handsPress || hero.handsRelease) {
+    if (--hero.handsKeep <= 0) hero.handsPress = hero.handsRelease = false;
+  }
+  if (input.handsDown || input.handsUp) {
+    if (input.handsDown) hero.handsPress = true;
+    if (input.handsUp) hero.handsRelease = true;
+    hero.handsKeep = HT.buffer;
+  }
   if (input.handsDown) {
     hero.handsOn = true;
     hero.handsT = 0;
@@ -137,6 +146,13 @@ export function takeInput(hero, input) {
 function consume(hero) {
   hero.buf = B_NONE;
   hero.bufT = 0;
+}
+
+/** A move took the Hands press: it is spent (the hold goes on counting). */
+function useHands(hero) {
+  hero.handsUsed = true;
+  hero.handsPress = hero.handsRelease = false;
+  hero.handsKeep = 0;
 }
 
 // ---- the world around him -------------------------------------------------------------------------
@@ -260,7 +276,7 @@ function breakCup(hero) {
  * instead of putting it out. Returns true when the flame went out (he is now a heap).
  */
 export function damageHero(hero, sim, amount, from) {
-  if (hero.state === S.HEAP || hero.state === S.RELIGHT || hero.state === S.DONE) return false;
+  if (hero.state === S.HEAP || hero.state === S.RELIGHT || hero.state === S.DONE || sim.done) return false;
   hero.lastHitBy = from;
   if (hero.health - amount <= 0) {
     if (hero.emberReady) {
@@ -290,7 +306,11 @@ function unpost(hero) {
 /** Interrupted mid-move: the staff stays wherever the move had put it (marks moved it). */
 function interrupt(hero) {
   if (hero.state === S.PLANT && hero.staff !== ST.PLANTED) hero.staff = ST.HAND; // it was out, in his hands
-  if (hero.state === S.LIGHT && hero.staff === ST.SLUNG && hero.t >= HF.lightLamp.marks.dip) hero.staff = ST.HAND;
+  // Lighting a lamp, the staff is in his hand from the dip until it is snuffed (and re-slung).
+  if (hero.state === S.LIGHT) {
+    const m = HF.lightLamp.marks;
+    hero.staff = hero.t >= m.dip && hero.t < m.snuff ? ST.HAND : ST.SLUNG;
+  }
   if (hero.grabFoe >= 0) hero.grabFoe = -1;
   unpost(hero);
   breakCup(hero);
@@ -430,7 +450,7 @@ function hands(hero, sim) {
   if (hero.handsPress) {
     const lamp = hasStaff(hero) ? lampNear(sim, hero.x) : -1;
     if (lamp >= 0) {
-      hero.handsUsed = true;
+      useHands(hero);
       hero.lamp = lamp;
       hero.facing = sim.lamps[lamp].x >= hero.x ? 1 : -1;
       setState(hero, S.LIGHT, 0);
@@ -440,16 +460,21 @@ function hands(hero, sim) {
     }
     const gate = gateNear(sim, hero.x);
     if (gate >= 0) {
-      hero.handsUsed = true;
+      useHands(hero);
       hero.lamp = gate;
-      setState(hero, S.LIFT, 0);
+      // The latch takes both hands: with the staff drawn he slings it first (the stow), and the
+      // lift starts after it while Hands is still held.
+      if (isDrawn(hero)) {
+        setState(hero, S.STOW, SUB.STOW_TO_LIFT);
+        sim.noise(hero.x, sim.numbers.noise.draw, false, -1);
+      } else setState(hero, S.LIFT, 0);
       breakCup(hero);
       hero.vx = 0;
       return true;
     }
     const post = postNear(sim, hero.x);
     if (post >= 0 && !ownPostNear(hero, sim)) {
-      hero.handsUsed = true;
+      useHands(hero);
       startClimbPost(hero, sim, post, sim.level.posts[post].x, sim.level.posts[post].z);
       return true;
     }
@@ -457,20 +482,20 @@ function hands(hero, sim) {
   if (hero.handsUsed) return false;
   if (ownPostNear(hero, sim)) {
     if (hero.handsRelease && hero.handsT < HT.handsHold) {
-      hero.handsUsed = true;
+      useHands(hero);
       setState(hero, S.PULL, 0);
       hero.vx = 0;
       return true;
     }
     if (hero.handsOn && hero.handsT >= HT.handsHold) {
-      hero.handsUsed = true;
+      useHands(hero);
       startClimbPost(hero, sim, OWN_POST, hero.staffX, sim.level.lane.post);
       return true;
     }
     return false;
   }
   if (hero.handsOn && hero.handsT >= HT.handsHold && hasStaff(hero) && hero.y <= 0) {
-    hero.handsUsed = true;
+    useHands(hero);
     hero.plantedDrawn = isDrawn(hero);
     setState(hero, S.PLANT, hero.plantedDrawn ? SUB.PLANT_DRAWN : SUB.PLANT_STOWED);
     hero.dodgeStreak = 0;
@@ -590,11 +615,15 @@ export function stepHero(hero, input, sim, dt) {
     }
     case S.STOW: {
       if (hero.t === HF.stow.marks.seat) hero.staff = ST.SLUNG;
-      steer(hero, input.move, H.drawing, dt, H.accel, H.brake);
+      const toLift = hero.sub === SUB.STOW_TO_LIFT;
+      if (toLift) brakeTo0(hero, dt, H.brake);
+      else steer(hero, input.move, H.drawing, dt, H.accel, H.brake);
       moveBy(hero, sim, hero.vx * dt);
       if (hero.t >= HF.stow.total) {
         hero.staff = ST.SLUNG;
-        setState(hero, S.IDLE, 0);
+        // Slung on the way to the gate's latch: the lift, if Hands is still held there.
+        if (toLift && hero.handsOn && gateNear(sim, hero.x) === hero.lamp) setState(hero, S.LIFT, 0);
+        else setState(hero, S.IDLE, 0);
       }
       break;
     }
@@ -707,7 +736,7 @@ export function stepHero(hero, input, sim, dt) {
       hero.charge = N.strike.charge0 + (1 - N.strike.charge0) * k;
       if (hero.health < N.hide.regenCap) hero.health = Math.min(N.hide.regenCap, hero.health + N.hide.regen * dt);
       if (hero.handsPress) {
-        hero.handsUsed = true;
+        useHands(hero);
         const sub = hero.post !== OWN_POST ? SUB.DROP_POST : hero.plantedDrawn ? SUB.DROP_DRAWN : SUB.DROP;
         setState(hero, S.DROP, sub);
         break;
@@ -851,7 +880,8 @@ export function stepHero(hero, input, sim, dt) {
           break;
         }
       }
-      if (hero.t % HT.grabTick === 0 && damageHero(hero, sim, N.health.grabTick, hero.grabFoe)) break;
+      // The last ember's i-frames hold the grip's drain off (design §4.5: its 90 f are his to use).
+      if (hero.t % HT.grabTick === 0 && hero.iframes <= 0 && damageHero(hero, sim, N.health.grabTick, hero.grabFoe)) break;
       if (hero.t >= HT.grabThrow) sim.throwHero(hero.grabFoe);
       break;
     }
@@ -974,9 +1004,13 @@ const STATE_CLIPS = [
  * For the view: the clip and carry the hero's state wants, written into `out` (reused):
  * { clip, once, fade, armFade, at, carry, cup, speed, serial, staff }. `at` is the seconds into
  * the move (the view re-syncs a once clip to it). armFade equals fade for combat starts with the
- * staff in hand (jab, sweep, crook, pin, parry, parried, a drawn dodge), else undefined. `serial`
+ * staff in hand (jab, pin, parry, parried, a drawn dodge) and off the post (drop, leap, strike),
+ * is 0.2 for the string's chained links (sweep, crook), 0.1 for the draws and 0.05 up his own
+ * staff, else undefined. `serial`
  * changes whenever a move (re)starts, so jab → jab restarts the clip.
  */
+/** The arms' fade into a chained link of the string (s). */
+const CHAIN_ARM = 0.2;
 export function heroPresentation(hero, out) {
   const s = hero.state, drawn = hero.staff === ST.HAND;
   let clip = STATE_CLIPS[s], once = true, fade = 0.12, armFade;
@@ -1003,10 +1037,16 @@ export function heroPresentation(hero, out) {
       break;
     case S.DRAW:
       clip = hero.sub === SUB.DRAW_STRIKE ? "drawStrike" : "draw";
+      // The reach starts where the idle's arm hangs: a short arm fade is done before it climbs
+      // (a long one blends a hanging arm with one turned 170° up to the sling, and slerps flip).
+      armFade = 0.1;
       break;
     case S.ATTACK:
       clip = ATTACK_KEYS[hero.sub];
-      fade = armFade = 0.05;
+      fade = 0.05;
+      // A link of the string (sweep, crook) starts at the guard while the swing before it is still
+      // out: the arms take 0.2 s to come round (done by the crook's active frames), not 3 frames.
+      armFade = hero.sub > 0 ? CHAIN_ARM : fade;
       break;
     case S.PIN:
       fade = armFade = 0.05;
@@ -1024,6 +1064,9 @@ export function heroPresentation(hero, out) {
       break;
     case S.CLIMB:
       clip = hero.sub === SUB.CLIMB_POST ? "climbPost" : "climb";
+      // Up his own staff: the plant left his hand on it behind his back, where the climb's own
+      // first frames turn it from; a long arm fade blended the two through a half turn (a flip).
+      if (hero.sub !== SUB.CLIMB_POST) armFade = 0.05;
       break;
     case S.POSTED:
     case S.LIFT:
@@ -1032,6 +1075,13 @@ export function heroPresentation(hero, out) {
       break;
     case S.DROP:
       clip = hero.sub === SUB.DROP_POST ? "dropPost" : hero.sub === SUB.DROP_DRAWN ? "dropDrawn" : "drop";
+      // Off the post (as the leap and the strike): the clip starts on the crossbar where the
+      // posted loop holds the arms and turns them off it itself.
+      armFade = fade;
+      break;
+    case S.LEAP:
+    case S.STRIKE:
+      armFade = fade;
       break;
     case S.HIT:
       fade = 0.05;
