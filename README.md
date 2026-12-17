@@ -6,6 +6,8 @@ Record with the camera (or import a video), and the app finds the body in every 
 
 In the editor, the source video plays in the corner of the 3D preview with the tracked skeleton drawn on top. Tap it to hide it; the **▶ Video** button in the same corner brings it back. The app remembers your choice on that device.
 
+This repository also holds **The Unlit Fallows**, a 3D gothic side-scroller for Android built the same way. It has its own section [below](#the-unlit-fallows-the-game).
+
 ## Only what the camera sees
 
 A body part is animated only while it's in the picture. If your legs are out of frame, the legs stay standing straight instead of following the detector's guess. (A limb that's in the picture but hidden behind the body, like the far arm side-on or a kneeling shin seen from the front, still follows the detector, which guesses those well.) The same goes for arms, hands, feet and the head (when you face away). In an upper-body shot, the torso keeps its facing but stays upright.
@@ -182,6 +184,7 @@ tests/unit/          node --test: solver, filters, exporters (synthetic people)
 tests/blender/       imports every export into Blender and checks joint positions
 tests/browser/       Playwright end-to-end on videos of real people
 tools/               vendor fetch, dev server
+game/                The Unlit Fallows (see its section below)
 ```
 
 ## Development
@@ -207,3 +210,28 @@ npm run apk
 ```
 
 By default it signs with a debug key (`~/.android/debug.keystore`, created if missing). For a release, set `KEYSTORE`, `KS_PASS` and `KS_ALIAS`. The app needs Android 7.0+ with an up-to-date Android System WebView.
+
+## The Unlit Fallows (the game)
+
+`game/` holds a dark, gothic-whimsical 3D side-scroller for Android: a moonlit harvest valley where the lamps have gone out. Its first milestone is the cast:
+
+- **Stook**, the hero: the valley's dead lamplighter, hung up as its scarecrow. He is a skeleton in a patched scarecrow coat and straw hat, with the last hearth flame burning in his ribs and a snuffer pole on his back.
+- **Pomp** (Pompiliu Ciorbă, Acting Count Dwindle): the castle cook. He is a short, round vampire drowning in a traditional Transylvanian count's suit, carrying a soup ladle. He casts no shadow.
+- **Old Woolgather**: a tall, heavy werewolf shepherd in a tattered brown frock, with his lost flock's bells hung on him. His shadow is an upright wolf.
+
+The game has a title screen, a cast gallery (turntable, zoom and every move, including each character's signature), and a side-on stroll where you lead Stook and the other two follow. Gameplay builds on the same modules next.
+
+It works like PocketMocap: a three.js web app in `game/web` (plain ES modules, no bundler) inside a thin Java WebView shell in `game/android`. The characters share PocketMocap's 22-bone rig plus up to 12 extra bones each (jaws, eyes, hat, coat flaps, cape, train, ears, tail, bells). They are sculpted in code: signed distance fields are meshed with marching cubes and baked to GLB by `game/tools/sculpt.py`, so there is no downloaded art.
+
+- Design: `game/docs/character-bible.md`
+- How the code fits together: `game/docs/ARCHITECTURE.md`
+- How to sculpt a character: `game/tools/SCULPTING.md`
+
+```bash
+npm run game:vendor        # copies three.js into game/web/vendor (not committed)
+npm run game:serve         # http://localhost:8090
+npm run game:test          # unit tests (animation, acting, dress, characters, engine)
+npm run game:test:browser  # end-to-end in headless Chromium, with the draw-call/triangle budget
+npm run game:apk           # build/unlit-fallows.apk (same tools as the PocketMocap APK)
+python3 game/tools/bake_characters.py [keys]   # re-bake characters (numpy, scipy, scikit-image, fast-simplification)
+```
