@@ -85,6 +85,8 @@ const PATTERN_GLSL = /* glsl */ `
   uniform vec4 uSlots[${MAX_SLOTS * 3}];
   uniform vec4 uBounce;          // rest-pose position, radius
   uniform vec3 uBounceColour;    // linear colour x strength
+  uniform vec3 uKey;             // the cast's own key light from the camera side: linear colour x strength
+  uniform float uShade;          // the scene's lights on the figure x this (1; the strike darkens Stook)
   // The pixel footprint (set at the top of the colour block, in uniform control flow):
   // rest-space metres per pixel, and surface-coordinate (_PUV) units per pixel.
   float hhPx;
@@ -320,7 +322,15 @@ const COLOUR_GLSL = /* glsl */ `
   }
 `;
 
-// The emissive block: the moonlit rim, velvet's sheen and the light inside.
+// The emissive block: the moonlit rim, velvet's sheen, the cast's key and the light inside.
+//   - The key (uKey, 0 = off: the dev pages light the figures themselves) lights the cast from the
+//     camera's side as if a light hung by the lens: the stage's moon is behind them and its violet
+//     fill alone turns a near-white skull mauve, so the game gives the cast this light of their
+//     own (no scene light: it would light the whole set). Diffuse with a little wrap, scaled by
+//     the albedo (after the baked occlusion and the dimming), so the palette reads as sculpted;
+//     metal takes a glint instead (Old Agnes's brass).
+//   - uShade scales what the scene's lights (moon, fill) do to the figure, after the terms above:
+//     the light inside keeps its strength while the rest of him goes dark (the strike).
 //   - The rim is scaled by the baked occlusion (none below AO 0.25, full from 0.75), so cavities
 //     and insides (a rib cage, under a collar, inside a sleeve) are not rim-lit at full strength:
 //     the rim is normalised by the albedo's brightest channel, which would otherwise cancel the
@@ -336,6 +346,13 @@ const EMISSIVE_GLSL = /* glsl */ `
     float velvet = step(7.5, hhBase) * step(hhBase, 8.5);
     totalEmissiveRadiance += uRim * rim * uRimPower * (0.35 + 0.65 * diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.05)));
     totalEmissiveRadiance += diffuseColor.rgb * velvet * pow(1.0 - facing, 2.0) * 0.9;
+    if (uKey.r + uKey.g + uKey.b > 0.0) {  // the cast's key, from the camera's upper left (view space)
+      vec3 L = vec3(-0.38, 0.52, 0.76);
+      float ndl = saturate(0.2 + 0.8 * dot(normal, L));
+      // Metal gets little of it as diffuse but a glint where the key reflects toward the eye.
+      float glint = pow(saturate(dot(normal, normalize(L + normalize(vViewPosition)))), 24.0);
+      totalEmissiveRadiance += uKey * diffuseColor.rgb * (ndl * (1.0 - 0.75 * metalnessFactor) + 2.5 * glint * metalnessFactor);
+    }
     if (uBounce.w > 0.0) {                 // the light inside (a candle in the ribs)
       vec3 dv = uBounce.xyz - vRest;
       float d2 = dot(dv, dv);
@@ -343,6 +360,7 @@ const EMISSIVE_GLSL = /* glsl */ `
       float toward = clamp(0.15 + 0.85 * dot(normalize(vRestN), dv) * inversesqrt(max(d2, 1e-6)), 0.0, 1.0);
       totalEmissiveRadiance += uBounceColour * f * f * toward * (0.25 + 0.75 * diffuseColor.rgb);
     }
+    diffuseColor.rgb *= uShade;            // the scene's lights (moon, fill) come after this
   }
 `;
 
@@ -408,6 +426,8 @@ export function figureUniforms(info = {}, { rim = 0x8fa3ff, rimPower = 0.55 } = 
     uDim: { value: 0 },
     uBounce: { value: b ? new THREE.Vector4(b.rest[0], b.rest[1], b.rest[2], b.radius) : new THREE.Vector4(0, 0, 0, 0) },
     uBounceColour: { value: new THREE.Vector3(0, 0, 0) },
+    uKey: { value: new THREE.Vector3(0, 0, 0) },
+    uShade: { value: 1 },
     uGlowA: { value: Array.from({ length: MAX_GLOW }, () => new THREE.Vector4(0, 0, 0, 0)) }, // target colour, mix
     uGlowB: { value: Array.from({ length: MAX_GLOW }, () => new THREE.Vector4(1, 1, 1, 1)) }, // gain
   };
@@ -440,7 +460,7 @@ export function characterMaterial(kind, { rim = 0x8fa3ff, rimPower = 0.55, unifo
   };
   // The kinds differ only in uniforms (roughness, metalness), so they share one program: a cache
   // key may vary only with the shader code, or every kind compiles its own identical copy.
-  m.customProgramCacheKey = () => "hh-character-4";
+  m.customProgramCacheKey = () => "hh-character-6";
   return m;
 }
 
@@ -486,6 +506,19 @@ export function shadowMaterial() {
 }
 
 /**
+ * The direction a planar shadow is thrown along: `light` (toward the light, a THREE.Vector3 or
+ * [x, y, z]) normalised, with y kept at 0.15 or more so a low light cannot throw the shadow to
+ * infinity. Written into `out` (allocates nothing).
+ */
+export function shadowDirection(out, light) {
+  if (light?.isVector3) out.copy(light);
+  else out.set(light[0], light[1], light[2]);
+  out.normalize();
+  if (out.y < 0.15) out.y = 0.15;
+  return out;
+}
+
+/**
  * A planar projected shadow for the shadow proxy: the proxy's skinned mesh, drawn with this
  * material, never shows its own shape; every skinned vertex is projected along the key light onto
  * the ground plane y = uShadowGround (lifted 4 mm), so its silhouette lies on the ground as a
@@ -493,14 +526,12 @@ export function shadowMaterial() {
  * on the ground would darken twice, so the stencil buffer lets each pixel be shadowed once per
  * frame (the renderer clears it every frame; without a stencil buffer the test simply passes).
  * The shadow fades a little with height (contact hardening on the cheap).
- *   light    direction toward the light (normalised, y > 0), e.g. the moon's
+ *   light    direction toward the light (THREE.Vector3 or [x, y, z]; see shadowDirection)
  *   ground   the plane's height (world y); colour, opacity as for blob shadows
  * The returned material's userData.uniforms holds uShadowDir and uShadowGround for updates.
  */
 export function planarShadowMaterial({ light = [-0.52, 0.66, -0.54], ground = 0, colour = 0x0b0a16, opacity = 0.5 } = {}) {
-  const dir = new THREE.Vector3().fromArray(light).normalize();
-  if (dir.y < 0.15) dir.y = 0.15;
-  const u = { uShadowDir: { value: dir }, uShadowGround: { value: ground } };
+  const u = { uShadowDir: { value: shadowDirection(new THREE.Vector3(), light) }, uShadowGround: { value: ground } };
   const m = new THREE.MeshBasicMaterial({
     color: colour,
     transparent: true,
@@ -535,5 +566,50 @@ export function planarShadowMaterial({ light = [-0.52, 0.66, -0.54], ground = 0,
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.45 * smoothstep(0.0, 2.4, vShadowH);");
   };
   m.customProgramCacheKey = () => "hh-planar-shadow-1";
+  return m;
+}
+
+/**
+ * The light of Stook's Strike a Light on the ground ahead (the bible: "long rib-bar shadows
+ * across the ground ahead", a decal, not a real-time light): an additive quad in the figure's
+ * own space, x across and z ahead of him on the ground, lit as if by a light `height` m up
+ * behind a cage of ribs `ribs` m in front of it. A rib at drop s below the light throws its bar
+ * to z = height · ribs / s, so the bars stretch the farther ahead they fall. uStrength 0..1 (the
+ * burst) scales it; the dress hides it at 0. Self-made, no texture.
+ */
+export function ribBarMaterial({ height = 1.2, ribs = 0.1, pitch = 0.042, reach = 3.6, colour = 0xfff4e0 } = {}) {
+  const m = new THREE.ShaderMaterial({
+    uniforms: {
+      uStrength: { value: 0 },
+      uColour: { value: new THREE.Color(colour) },
+      uRib: { value: new THREE.Vector4(height, ribs, pitch, reach) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vXZ;
+      void main() {
+        vXZ = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uStrength;
+      uniform vec3 uColour;
+      uniform vec4 uRib;  // light height, ribs ahead of it, rib pitch, reach
+      varying vec2 vXZ;
+      void main() {
+        float z = max(vXZ.y, 0.02);
+        float drop = uRib.x * uRib.y / z;                       // the rib plane height that lands here
+        float gap = smoothstep(0.2, 0.45, abs(fract(drop / uRib.z) - 0.5) * 2.0);
+        float cage = smoothstep(0.03, 0.05, drop) * (1.0 - smoothstep(0.24, 0.28, drop)); // the hoops below the light
+        float wedge = 1.0 - smoothstep(0.5, 1.0, abs(vXZ.x) / (0.12 + 0.36 * z));
+        float fall = smoothstep(0.3, 0.6, z) * (1.0 - smoothstep(0.4 * uRib.w, uRib.w, z));
+        float k = uStrength * wedge * fall * mix(0.12, 1.0, cage * gap);
+        gl_FragColor = vec4(uColour * k * 0.45, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+    fog: false,
+  });
   return m;
 }

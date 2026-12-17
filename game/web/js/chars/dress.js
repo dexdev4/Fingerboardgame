@@ -8,8 +8,10 @@
 //   anchors   name -> {bone, position, rest}               bounce    the light inside {rest, radius, colour}
 //   shadow    "proxy" when a shadow-only mesh stands in for the body's own shadow
 //   castShadow false: the character casts no shadow at all (Pomp)
-//   <prop>    {parent: <another prop>, at: [x, y, z], pendulum, length}: a prop that hangs from
-//             another prop (Stook's tether from his pole's nail), in the parent prop's frame
+//   <prop>    {parent: <another prop>, at: [x, y, z], pendulum, length, sockets}: a prop that hangs
+//             from another prop (Stook's tether from his pole's nail), in the parent prop's frame;
+//             its sockets {stowed, held} say how it hangs while the parent is on its socket of that
+//             role (info.<parent>.sockets), so it hangs as sculpted in each
 //   any {channel, rest: "#rrggbb"} (e.g. Pomp's thirst.gem): that glow channel's rest colour
 //
 // The returned object is the figure's look API (figure.dress), e.g.
@@ -20,6 +22,9 @@
 //   dress.setPatches(0b111)                                          earned patches 1-3 revealed
 //   dress.setGround(0)                                               hems fold on this world height
 //   dress.setDim(1)                                                  a companion overlapping the hero
+//   dress.setKey(0xdfe6ff, 0.75)                                     the cast's own key light (0 = off)
+//   dress.setKeyDim(0.3)                                             every light on him but the one inside × this (a dark skull)
+//   dress.setBurst(1)                                                Strike a Light's rib bars on the ground ahead (0 = hidden)
 //   dress.attach("pole", "held")                                     move a prop to another socket
 //   dress.attach("tether", "pole")                                   or hang it from another prop
 //   dress.placeProp("pole", [x, y, z], [qx, qy, qz, qw])             or hold it anywhere in the figure's
@@ -28,6 +33,7 @@
 //   dress.setBounceDim(0.5)                                          dims the light inside (setBounce × this)
 //   dress.setShadow("planar", { light })                             how it shows its shadow (below)
 //   dress.update(dt)                                                 each frame: props that swing
+//   dress.reset()                                                    props that swing at rest (after a teleport)
 //
 // Shadows (dress.shadow says what the character has, from its info): "blob" (an ordinary body:
 // the game puts a soft blob under it), "none" (casts no shadow at all) or "proxy" (a shadow-only
@@ -37,7 +43,7 @@
 // planarShadowMaterial) or "off" (nothing; the proxy is hidden).
 
 import * as THREE from "three";
-import { characterMaterial, figureUniforms, glowMaterial, planarShadowMaterial, shadowMaterial } from "../render/materials.js";
+import { characterMaterial, figureUniforms, glowMaterial, planarShadowMaterial, ribBarMaterial, shadowDirection, shadowMaterial } from "../render/materials.js";
 import { makeSpring, stepSpring } from "./animator.js";
 
 /** How a hanging prop (info.<prop>.pendulum) swings: a short rope on a nail, about 1 Hz, gravity winning. */
@@ -120,10 +126,23 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
   const home = (prop) => (props[info[prop]?.parent] ? info[prop].parent : info.props?.[prop]?.socket || prop);
   /**
    * How a prop hangs from another prop: its rest position there (info.<prop>.at) and the turn
-   * that keeps the two as they were sculpted (both props' own sockets, when on the same bone).
+   * that keeps the two as they were sculpted (both props' sockets, when on the same bone): the
+   * parent's current socket and the prop's socket of the same role (info.<prop>.sockets), else
+   * both props' own sockets.
    */
   function hangFrom(prop, parent) {
-    const a = sockets[info.props?.[parent]?.socket], b = sockets[info.props?.[prop]?.socket];
+    const at = props[parent]?.userData.socket, roles = info[parent]?.sockets || {};
+    let a = null, b = null;
+    for (const role in roles) {
+      if (roles[role] === at && info[prop]?.sockets?.[role]) {
+        a = sockets[at];
+        b = sockets[info[prop].sockets[role]];
+      }
+    }
+    if (!a || !b) {
+      a = sockets[info.props?.[parent]?.socket];
+      b = sockets[info.props?.[prop]?.socket];
+    }
     const quaternion = new THREE.Quaternion();
     if (a && b && a.bone === b.bone) quaternion.copy(q1.fromArray(a.quaternion).invert().multiply(q2.fromArray(b.quaternion)));
     return { position: info[prop]?.at || [0, 0, 0], quaternion };
@@ -154,6 +173,8 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
       const dir = new THREE.Vector3().fromArray(p.hang).applyQuaternion(obj.quaternion);
       p.spring = makeSpring(PENDULUM, obj.position.toArray(), dir.toArray(), p.length);
     }
+    // What hangs from it hangs as sculpted for its new socket.
+    for (const child of Object.keys(props)) if (child !== prop && props[child].parent === obj) attach(child, prop);
     return true;
   }
 
@@ -196,7 +217,7 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     if (mode === "planar") {
       if (!planar) planar = planarShadowMaterial(opts);
       else {
-        if (opts.light) planar.userData.uniforms.uShadowDir.value.fromArray(opts.light).normalize();
+        if (opts.light) shadowDirection(planar.userData.uniforms.uShadowDir.value, opts.light);
         if (typeof opts.ground === "number") planar.userData.uniforms.uShadowGround.value = opts.ground;
       }
       proxy.material = planar;
@@ -208,6 +229,26 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     return mode;
   }
   setShadow(castShadow ? "map" : "off");
+
+  // Strike a Light's rib bars on the ground ahead (a decal: render/materials.js ribBarMaterial),
+  // for a figure with a light in its ribs and a flame (Stook); hidden until setBurst.
+  let ribBars = null;
+  if (bounce && info.flame) {
+    const g = new THREE.PlaneGeometry(3.4, 3.6).rotateX(-Math.PI / 2).translate(0, 0, 1.9);
+    ribBars = new THREE.Mesh(g, ribBarMaterial({ height: bounce.rest[1] }));
+    ribBars.name = "ribBars";
+    ribBars.visible = false;
+    ribBars.renderOrder = 2;
+    ribBars.frustumCulled = false;
+    root.add(ribBars);
+  }
+  const key = [0, 0, 0], rimPower0 = uniforms.uRimPower.value;
+  let keyDim = 1;
+  const writeKey = () => {
+    uniforms.uKey.value.set(key[0] * keyDim, key[1] * keyDim, key[2] * keyDim);
+    uniforms.uRimPower.value = rimPower0 * keyDim;
+    uniforms.uShade.value = keyDim;
+  };
 
   let bounceLevel = light, bounceDim = 1;
   const writeBounce = () => {
@@ -289,9 +330,44 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
       root.worldToLocal(tmp.setX(root.matrixWorld.elements[12]).setZ(root.matrixWorld.elements[14]));
       uniforms.uGroundY.value = tmp.y;
     },
+    /**
+     * The cast's own key light (render/materials.js uKey): `colour` (0xRRGGBB) × `strength`
+     * (0 = off, the default; the game's troupe turns it on under the stage's back light).
+     */
+    setKey(colour, strength) {
+      const c = colourOf(colour);
+      key[0] = c.r * strength; key[1] = c.g * strength; key[2] = c.b * strength;
+      writeKey();
+    },
+    /**
+     * 0..1: every light on the figure except the light inside (the key, the rim and the scene's
+     * moon and fill, through uShade) × this (1 = as set). The acting layer darkens Stook with it
+     * while his lights go out and in the strike's burst, so the cage of light sits under a dark
+     * skull and hat instead of a lit brim (the bible's Ghost Rider rule). Allocates nothing.
+     */
+    setKeyDim(d) {
+      if (d === keyDim) return;
+      keyDim = d;
+      writeKey();
+    },
+    /** 0..1: Strike a Light's rib bars on the ground ahead (none for a figure without them). */
+    setBurst(k) {
+      if (!ribBars) return;
+      ribBars.visible = k > 0.002;
+      ribBars.material.uniforms.uStrength.value = k;
+      const gy = uniforms.uGroundY.value;
+      ribBars.position.y = (gy > -999 ? gy : 0) + 0.012;
+    },
     /** 0..1: a value step darker and no rim light (a companion overlapping the hero). */
     setDim(v) {
       uniforms.uDim.value = v;
+    },
+    /**
+     * Settle every hanging prop at rest where it hangs now (the figure was put somewhere else at
+     * once: anim.reset() calls this), so the jump is not taken for a swing.
+     */
+    reset() {
+      for (let i = 0; i < pendulums.length; i++) if (pendulums[i].spring) pendulums[i].spring.live = false;
     },
     /**
      * Each frame, after the bones are posed and the figure placed: props that hang (a rope on a

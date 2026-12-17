@@ -301,7 +301,8 @@ export function createGallery(ctx) {
     }
     // From the whole figure to the face: frame a box of height hb around the aim point, wide
     // enough for wb; the aim slides from the middle of the body to the face as it zooms. While
-    // a jump or a cheer plays (`reach`), the box takes in the top of the jump and raised hands.
+    // a jump, a cheer or a tall signature plays (`reach`), the box takes in the top of the jump,
+    // raised hands or Pomp at Full Height.
     const fov = 34 - 8 * zoom, t = Math.tan((fov * Math.PI) / 360);
     const bodyH = a.height * 1.2, faceH = Math.max(0.42, a.height * 0.3);
     const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * zoom) + reach * (0.3 * a.height + 0.6);
@@ -398,8 +399,9 @@ export function createGallery(ctx) {
       }
       // The button that is lit follows what is actually playing.
       if (!a.action && a.mode === "ground") markMove(loop);
-      // Widen the framing at once for a jump or a cheer, and ease back afterwards.
-      const wide = a.mode !== "ground" || a.action === "cheer" ? 1 : 0;
+      // Widen the framing at once for a jump or a cheer (or as much as the character's signature
+      // asks: the signature clip's `reach`, Pomp's Full Height all of it), and ease back afterwards.
+      const wide = a.mode !== "ground" || a.action === "cheer" ? 1 : a.action === "signature" ? a.anim.info("signature")?.reach || 0 : 0;
       reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 1.6)));
       trackFace(dt);
       aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);

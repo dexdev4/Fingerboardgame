@@ -3,8 +3,10 @@
 // turntable drag, every move button, zoom, game size), the stroll (walk, run, the followers,
 // jump, the ends of the lane), Android back/pause/resume, a lost WebGL context, a 844×390 touch
 // run, input that must not leak between screens (keys, taps on a screen fading out, Space on a
-// focused button, a jump buffered while landing), and the draw-call/triangle budget from
-// game/docs/ARCHITECTURE.md on both quality tiers.
+// focused button, a jump buffered while landing), the draw-call/triangle budget from
+// game/docs/ARCHITECTURE.md on both quality tiers (on the high tier also on a frame that redraws
+// the shadow map, so its shadow pass counts), and the hero's flame test from the character
+// bible (the light in his ribs shows in at least 80% of walk frames in pure profile at 64 px/m).
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
 //
@@ -189,10 +191,17 @@ async function desktop(browser, base) {
   await sleep(400);
   const yawB = Number(await page.evaluate(() => document.body.dataset.yaw));
   expect(yawA !== yawB, `a fling spins on with inertia (${yawA}° → ${yawB}°)`);
+  // (The software renderer can run the game at about 6 fps, where the clamped time step makes
+  // game time run slower than the clock: poll for the stop instead of a fixed wait.)
   await sleep(2800);
-  const yawC = Number(await page.evaluate(() => document.body.dataset.yaw));
-  await sleep(400);
-  expect(Number(await page.evaluate(() => document.body.dataset.yaw)) === yawC, "and comes to rest");
+  let yawC = Number(await page.evaluate(() => document.body.dataset.yaw)), rest = false;
+  for (const end = Date.now() + 6000; !rest && Date.now() < end; ) {
+    await sleep(400);
+    const y = Number(await page.evaluate(() => document.body.dataset.yaw));
+    rest = y === yawC;
+    yawC = y;
+  }
+  expect(rest, `and comes to rest (${yawC}°)`);
   await shot(page, "desktop_3_turned");
 
   // Every move button plays through the animator.
@@ -494,12 +503,64 @@ async function budget(browser, base) {
     const d = await debug(page);
     expect(d.tier === "high", `${screen}: high tier forced by ?quality=high`);
     checkBudget(d, screen);
+    // The budget includes the shadow pass, which only the frames that redraw the shadow map draw:
+    // redraw it and check that frame (in the stroll also where the lane's middle is in view).
+    for (const x of screen === "stroll" ? [null, 0] : [null]) {
+      if (x !== null) {
+        await page.evaluate((x) => window.game.test.placeHero(x), x);
+        await sleep(500);
+      }
+      const n = (await debug(page)).redraw.frames;
+      await page.evaluate(() => window.game.test.redrawShadows());
+      const r = await until(page, (e) => e.redraw.frames > n);
+      expect(r.ok, `${screen}: the shadow map was redrawn on request`);
+      checkBudget({ ...r.d.redraw, tier: r.d.tier }, `${screen}${x === null ? "" : ` at x ${x}`}, a frame that redraws the shadow map`);
+    }
     await shot(page, `high_${screen}`);
   }
   await page.goto(`${base}/index.html?quality=low&still=1&screen=cast&c=1`);
   await waitScreen(page, "cast", 120000);
   const d = await debug(page);
   expect(d.tier === "low" && d.gallery.key === "pomp", "?quality=low and ?c=1 are honoured");
+  await page.close();
+  return log;
+}
+
+/**
+ * The bible's acceptance test for the hero's light: walking in pure profile at 64 px/m, the flame
+ * or the cage it lights shows in at least 80% of the walk cycle's frames. The anim-test page draws
+ * 16 frames of the walk with &glow=1 (no lights, no rim, no eye pips: only the light inside and
+ * what it lights stay bright), and a frame counts when one of its pixels is lit.
+ */
+async function flame(browser, base) {
+  console.log("\n== the hero's flame in profile (64 px/m) ==");
+  const page = await browser.newPage({ viewport: { width: 1280, height: 160 }, deviceScaleFactor: 1 });
+  const log = watch(page, "flame");
+  if (MISSING.includes("stook")) {
+    console.log("  skipped: stook.glb is not baked yet");
+    await page.close();
+    return log;
+  }
+  const frames = 16;
+  await page.goto(`${base}/anim-test.html?c=stook&clip=walk&view=side&ppm=64&glow=1&frames=${frames}`);
+  await page.waitForSelector('body[data-ready="1"]', { timeout: 120000 });
+  const peaks = await page.evaluate((n) => {
+    const src = document.querySelector("canvas"), c = document.createElement("canvas");
+    c.width = src.width;
+    c.height = src.height;
+    const g = c.getContext("2d");
+    g.drawImage(src, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data, w = Math.floor(c.width / n), out = [];
+    for (let k = 0; k < n; k++) {
+      let peak = 0;
+      for (let y = 0; y < c.height; y++) for (let x = k * w; x < (k + 1) * w; x++) for (let ch = 0; ch < 3; ch++) peak = Math.max(peak, d[(y * c.width + x) * 4 + ch]);
+      out.push(peak);
+    }
+    return out;
+  }, frames);
+  await shot(page, "flame_profile");
+  const shown = peaks.filter((p) => p >= 96).length;
+  expect(shown >= Math.ceil(0.8 * frames), `the flame shows in ${shown} of ${frames} walk frames in profile (bible: 80%); brightest pixel per frame ${peaks.join(" ")}`);
   await page.close();
   return log;
 }
@@ -514,6 +575,7 @@ async function main() {
     logs.push(await phone(browser, base));
     logs.push(await edges(browser, base));
     logs.push(await budget(browser, base));
+    logs.push(await flame(browser, base));
   } finally {
     await browser.close();
     server.close();

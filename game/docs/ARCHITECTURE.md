@@ -26,8 +26,8 @@ game/web/js/render/materials.js   character materials + pattern shader, glow mat
 game/web/js/render/palette.js     the world's colours as one object
 game/web/js/render/film.js     createFilm(): vignette + stop-motion grain, the last draw of every frame
 game/web/js/chars/cast.js      CAST (array: key, name, role, profile, blurb, abilities, rim, innerLight?,
-                               glow?, standIn), castEntry, loadModel, makeFigure (falls back to "dummy"
-                               with a warning), figureFromModel
+                               glow?, stowSide?, standIn), castEntry, loadModel, makeFigure (falls back to
+                               "dummy" with a warning), figureFromModel, leanStowed
 game/web/js/chars/dress.js     dressFigure: a figure's materials, look at rest (glows, inner light),
                                props on sockets or on other props, swinging props, shadow mode
 game/web/js/chars/testposes.js sculpt-check poses, incl. "rest" (the model's own stance, restPose)
@@ -49,7 +49,9 @@ game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, two
 game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size)
 game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
-game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK)
+game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK); anim-test
+                               takes &ppm=64 (fixed pixels per metre) and &glow=1 (black, unlit: only
+                               the light inside and what it lights stay bright; the e2e flame test)
 game/web/assets/characters/    <key>.glb: stook, pomp, woolgather (baked by game/tools/characters/<key>.py)
                                and dummy.glb, the test puppet that stands in for a missing model
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, pageshot.mjs, vendor.mjs, serve.mjs
@@ -74,9 +76,20 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
 - **Cast keys**: `stook` (Stook, the scarecrow lamplighter and hero: profile `hero`), `pomp`
   (Pomp, the acting count: `vampire`), `woolgather` (Old Woolgather, shepherd and wolf:
   `werewolf`); `profileFor(key)` maps them, anything else gets `dummy`. The model file is `assets/characters/<key>.glb`. Rim colours (CAST `rim`): Stook
-  0xffb36b, Pomp 0xff6b8a, Woolgather 0xb8c4d8 (a cooler blue turned his slate head blue). Its
-  strength is `rimPower` (default 0.55); Pomp's is 0.3, because so much of a ball is at a grazing
-  angle that a full-strength pink rim washed his pale face and waistcoat pink.
+  0xffb36b, Pomp 0xa9b4d4, Woolgather 0xb8c4d8 (a cooler blue turned his slate head blue). Its
+  strength is `rimPower` (default 0.55); Pomp's is a cool 0.24, because so much of a ball is at a
+  grazing angle that a pink rim washed his pale face and waistcoat pink and outlined the whole
+  ball in red (his red is the collar's facings and the train's curl only).
+- **The cast's key** (`dress.setKey(colour, strength)`, render/materials.js `uKey`): the stage
+  lights the cast from behind (the moon) and with a violet fill, which alone turns a near-white
+  skull mauve, so the troupe gives every figure a key of its own from the camera's side
+  (`PALETTE.light.castKey` 0xdfe6ff × `CAST_KEY` 0.7 in ui/troupe.js): diffuse with a little wrap
+  times the albedo, a glint on metal (Old Agnes's brass). It is an emissive term, not a scene
+  light, so the set is not lit by it; 0 (the default) turns it off (the dev pages light the
+  figures themselves). `dress.setKeyDim(d)` scales the key, the rim and the scene's lights on the
+  figure (`uShade`) but not the light inside: Stook goes dark while his lights go out and in
+  the strike's burst. `dress.setBurst(k)` shows Strike a Light's rib bars on the ground ahead
+  (`ribBarMaterial`: one additive quad in the figure's space, procedural, only while k > 0).
 - **Figures**: `await makeFigure(key)` → `{ key, root, bones, rest, meshes, props, dress, info,
   fallback }`. `figure.root` is a THREE.Group to place in the world; `bones[name]` are
   THREE.Bone; `rest[name]` their rest offsets; `meshes` the drawn meshes (the shadow proxy is not
@@ -101,7 +114,11 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   `info.moods` puts the table back for the acting layer: figureFromModel merges a CAST entry's
   `info` under the model's). Props sit
   where the info says: Stook's pole stowed on his back with the tether hanging from its nail,
-  Pomp's ladle in his right hand and his napkin in its pocket; Woolgather holds nothing.
+  Pomp's ladle in his right hand and his napkin in its pocket; Woolgather holds nothing. Stook's
+  CAST `stowSide` (14) leans the stowed pole that many degrees toward his left seen from the front
+  (`leanStowed`, about the pole's foot in its loop): the bake's 9° to his right put the shaft
+  straight out of the hat's crown like a mast. The tether's socket moves with the nail but keeps
+  its turn, so it still hangs plumb.
 - **Acting** (chars/acting.js, made by the animator: `anim.acting`, null for a figure whose info
   has none of the fields below, e.g. the test puppet): controllers that make the extra bones,
   glows, the inner light and the props act. Each is chosen by an info field and reads its
@@ -111,7 +128,7 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   |---|---|---|
   | `jaw` | Jaw (drive) | rest opening, `chatter` at `chatterHz` when hurt, a clack on each footfall and landing, `pant` while running, `gape` × `open`; past `before` (or `speech[1]`) only once the head is back `headBackFirst`/`headLiftFirst` degrees (and up `headUpFirst` m) |
   | `eyes` | EyeL/EyeR + pip channels | gaze drift ≤ `gaze`, one pip slides to look, `fear`/`surprise` scale, coals (`coal`, `coalScale`) that relight one at a time |
-  | `flame` | Flame + flame channel, inner light | flicker at `flickerHz` × health, `runStretch` running, leans from travel, a `bead` that swells with charge, `strike` on the burst; the bounce light follows |
+  | `flame` | Flame + flame channel, inner light | flicker at `flickerHz` × health, `runStretch` running, leans from travel, a `bead` that swells with charge, `strike` on the burst; the bounce light follows; the dark channel and the burst darken the rest of him (`setKeyDim`) and the burst shows the rib bars (`setBurst`) |
   | `coat` | CoatL/CoatR/CoatHem (hinges) | panels flap `flap` running and in the air, `open` on the burst; the hem flips to `max` falling and kicks on landings |
   | `hat` | Hat (drive) | keeps its own world turn and follows a beat late (still while the skull is popped), lifts ≤ `lift` in the air, slams `slamDrop` + `slamPitch`, pitches as eyebrows |
   | `rightSole` | RightToeBase | flaps open `swing` through the swing, slaps shut, never dorsiflexes |
@@ -122,13 +139,13 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   | `cape` | CapeL/CapeR (springs turned by `pre`) | yaw out `out` in the air and the glide |
   | `train` | Train (spring with a floor), TrainCurl | drags on the ground (`acting.ground`), the curl rolls up standing and lays out gliding |
   | `ears`, `tail` | EarR, EarL (EarR `delay` s late × `scale`), Tail | flicks, pin, swivel; tail sweep, wag, tuck, lift |
-  | `skirt` | Skirt (spring), SkirtFront, HoodPoint (hinges) | lags and kicks on footfalls, squashes `squatScaleY`, the front hitched by the hitch channel, the hood's curl bobs ±`bob` and never lifts |
-  | `bell` | Bell (hinge) | rests on the belly `restContact` forward of plumb; each footfall throws it forward (≤ `forward`), it swings back and clonks; a mitt over it (hush) holds it |
+  | `skirt` | Skirt (spring), SkirtFront, HoodPoint (hinges) | lags and kicks on footfalls, squashes `squatScaleY`, balloons like a bell falling (wider, shorter, from the hips' downward speed in the air); hitched (hitch channel), the front panel swings to the nearer mitt in front of the belt and is gathered (shortened) into it, never a board out in front; the hood's curl bobs ±`bob` and never lifts |
+  | `bell` | Bell (hinge) | rests on the belly `restContact` forward of plumb; each footfall throws it forward (≤ `forward`, kicked to about 30° in the walk so a bell a few pixels tall is seen to move), it swings back and clonks; a mitt over it (hush) holds it |
   | `brow` | Brow | worry `pitch[0]`, `slits` in the Lull, blinks to `shut`, roll drift |
   | `shadowHead` | ShadowHead | the head's turn extrapolated `lead` s ahead, plus a turn toward `acting.lookAt(p)` |
   | `moods` | eyes and halo channels | calm → hungry → ashamed → lull colours and gains; the halo on stress and in the Lull |
-  | `pole`, `napkin` | props | drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body) |
-  | `ladle` | RightHand | while the hold channel is on, the hand turns so the prop stands upright (`uprightHand`), tipped `back` (16°) so the bowl stands behind the eye in profile and turned `turn` (90°) about the shaft so its rim, not its glaze, faces the camera |
+  | `pole`, `napkin` | props | drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body). A prop that gets planted is never attached to the hand: it is carried at its stowed lean with its grip at the hand (`placeProp`), so the pole slides up out of its loop and down behind him instead of swinging along the forearm through his waist and hat (`draws[i].state` 0 → 2 → 0) |
+  | `ladle` | RightHand | while the hold channel is on, the hand turns so the prop stands like a sceptre (`uprightHand`), tipped `back` (default −22°: forward) so in profile the bowl stands clear in front of his face, leant `out` (default 22°) away from his side so in three-quarter views it is beside his cheek, not over his eye, and turned `turn` (90°) about the shaft so its rim, not its glaze, faces the camera |
 
   Clips talk to it through the pose's **act channels** (`ACT` in clips.js, `pose.act[A.name]`,
   0..1 and blended like everything else): hurt, startle, air, impact, squat, joy, charge, burst,
@@ -142,13 +159,20 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   (the right sole, the held ladle and the props). Glows go through `dress.glowRGB`, the inner light
   through `dress.setBounce` (× `setBounceDim`), props through `dress.attach`/`dress.placeProp`.
   Everything is made at creation; update and after allocate nothing (acting.test.js checks it).
+  `acting.reset()` (called by `anim.reset()`, after a figure is placed somewhere else) forgets the
+  motion so far: the body's speed and feet, the hat's own turn, the shadow head's lead and
+  `lookAt` (whoever wants one sets it again); `dress.reset()` settles the hanging props.
 - **Pure logic is three-free.** `quat.js`, `clips.js`, `profiles.js` and the blending core use
   plain arrays (`[x, y, z, w]` quaternions) so `node --test` can run them; only thin adapters
   touch three.js objects.
 - **Colours** come from `render/palette.js` (world) and CSS tokens (UI). No stray hex values.
 - **Performance budget** (mid-range phone, WebView): 60 fps, at most ~120 draw calls and ~150k
   triangles per frame **including the shadow pass** on the frames that redraw the shadow map
-  (`view.stats` counts both, from `renderer.info`). One
+  (`view.stats` counts both, from `renderer.info`; `view.stats.redraw` keeps the last frame that
+  redrew it, and the e2e asks for a redraw with `game.test.redrawShadows()` and checks that
+  frame). The stage's lit props are merged in 6 m chunks along the lane (`X_CHUNK` in
+  world/build.js), so a chunk at the edge of the view does not bring 12 m of props with it:
+  redraw frames measure 149.3k on the title and at most 146.9k in the stroll. One
   shadow-casting light (1024² map) on the high tier, none on the low tier. Shadow casters stand
   still: the map is drawn on demand (`view.updateShadows()`, when `stage.shadowMoves` changes and
   after a context restore), and the figures never cast into it. One `Skeleton` per figure
@@ -156,8 +180,9 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
 - **Figure shadows** (`dress.shadow`, from the info; ui/troupe.js draws them): `"blob"` (Stook):
   a soft blob under the feet, all blobs one instanced draw; `"none"` (Pomp, `castShadow: false`):
   nothing; `"proxy"` (Woolgather, `shadow: "proxy"`): his shadow-only mesh (574 triangles,
-  skinned, with the ShadowHead bone) projected onto the ground along the key light
-  (`stage.keyLight`) by `planarShadowMaterial`: one extra draw, no shadow map. The stencil buffer
+  skinned, with the ShadowHead bone) projected onto the ground along `stage.shadowLight` (the
+  moon's side but from the front, so it falls behind the far lane, never under the companions
+  in the nearer lanes) by `planarShadowMaterial`: one extra draw, no shadow map. The stencil buffer
   (the renderer asks for one) lets each pixel be darkened once (`Equal 0`, then `Increment`), and
   a polygon offset keeps it off the ground. Without a light the proxy falls back to a blob. The
   proxy never renders as itself: in shadow mode "map" its material writes no colour, and "off"
@@ -204,16 +229,23 @@ anim.update(dt)           // advances time, blends, writes bone rotations and th
 anim.speedOf(name)        // ground speed in m/s that matches the feet for "walk"/"run" (0 for others)
 anim.current              // name of the clip being played
 anim.info(name).marks     // named times (s): jump.takeoff, land.settled, walk.stepL/stepR, signature.peak
+anim.info("signature").reach  // 0..1: how much a framing camera widens for it (Stook 0.6, Pomp's Full
+                          // Height 1, Woolgather 0.4; ui/gallery.js)
+anim.reset()              // after placing the figure somewhere else: springs, acting.reset, dress.reset
 anim.twos                 // on twos: poses held for 1/12 s with a small boil (?twos=1)
 
 // chars/clips.js: an arm spec can reach for a point (two-bone IK, blended in by atW 0..1):
 //   a.at = [x, y, z] in the frame the arm's angles are written in, or in the head's frame with
-//   a.atHead = 1; the middle of the hand goes there. rig.crown = top of the head above the head
-//   joint (info.crown from the sculpt, else 10% of the standing height).
-// chars/profiles.js: cheer.style = "v" | "clap" | "shake"; signatures declare their `peak` (0..1):
+//   a.atHead = 1, or in the hips' frame from the hips joint with a.atHips = 1 (it stays with the
+//   pelvis however the chest twists); the middle of the hand goes there. rig.crown = top of the
+//   head above the head joint (info.crown from the sculpt, else 10% of the standing height).
+// chars/profiles.js: cheer.style = "v" | "clap" (Pomp: every few claps he bobs up onto his toes
+//   and the collar perks) | "shake" (Woolgather: fists up beside the head, clear of the eyes, the
+//   head up); signatures declare their `peak` (0..1) and `reach`:
 //   strike (Stook: Stand Post into Strike a Light), fullHeight (Pomp), lull (Woolgather), and the
 //   older hatTip / capeSwirl / howl. A gait can carry `hold` (one arm reaching to a point, in the
-//   head's frame with head: true: Stook's hand on his hat, Woolgather's mitt on his hem), `act`
+//   head's frame with head: true: Stook's hand on his hat; in the hips' frame with hips: true:
+//   Woolgather's mitt gathering his hem in front of the belt), `act`
 //   (channels it holds, e.g. hitch) and `glide` (m/s: no footfalls, feet dangling `hover` × leg
 //   off the ground: Pomp's run). hurt takes pop/spin (the skull), sink/rock (the turtle) and
 //   cover (both hands to a chest point); idle takes clasp (hands on the belly) and the accents
@@ -224,12 +256,14 @@ acting.lookAt(p | null)    // a world point the shadow's head turns to first
 acting.ground              // the ground's world height (the train drags on it)
 acting.events              // { steps, clonks, clacks } counters for a sound layer
 acting.lift                // how far the head is thrown back from standing (degrees)
-acting.draws               // props being drawn: { prop, home, hand, state: 0 home, 1 hand, 2 moving or planted }
+acting.draws               // props being drawn: { prop, home, hand, state: 0 home, 1 hand, 2 moving, carried or planted }
+acting.reset()             // forget the motion so far (anim.reset calls it)
 
 // world/stage.js
 const stage = createStage({ quality });          // quality: "high" | "low"
 stage.scene               // THREE.Scene with sky, moon, lights, fog, ground and props already in it
-stage.keyLight            // Vector3 toward the moon (the shadow-casting light): figures' planar shadows
+stage.keyLight            // Vector3 toward the moon (the shadow-casting light)
+stage.shadowLight         // Vector3 the figures' planar shadows are thrown along (from the front-left)
 stage.update(dt, camera)  // wind, fireflies, parallax
 stage.spots               // { lineup: [Vector3, Vector3, Vector3], hero: Vector3 } places to stand
 stage.walk                // { minX, maxX, z } the strip the stroll uses (ground at y = 0 there)
@@ -239,6 +273,7 @@ stage.dispose()
 // engine/renderer.js
 const view = createRenderer(canvas, { quality });
 view.render(scene, camera); view.frame(frameMs, busyMs); view.updateShadows(); view.stats
+view.stats.redraw         // { calls, triangles, frames }: the last frame that redrew the shadow map
 
 // engine/resolution.js (pure)
 const res = createResolution(levels, { start });  // level 0 = sharpest
@@ -251,6 +286,7 @@ const film = createFilm();  // film.mesh (add to the scene, drawn last), film.up
 // chars/cast.js
 const figure = await makeFigure(key, { rim, castShadow = true, innerLight, glow, base, draft });
 figureFromModel(key, { gltf, info }, opts)  // the same from a parsed model (node tests)
+leanStowed(info, deg)      // a copy of the info with the stowed pole leant deg° toward the figure's left
 shareSkeleton(root)        // one Skeleton for every SkinnedMesh under root (makeFigure calls it)
 
 // chars/dress.js: figure.dress (dressFigure(root, info, bones, { rim, castShadow, innerLight, glow }))
@@ -260,10 +296,16 @@ dress.setBounce(strength)  // the light inside (0 = off); dress.innerLight = its
 dress.setBounceDim(0..1)   // dims the light inside with the figure (a companion overlapping the hero)
 dress.glowRGB(name, r, g, b, mix, gain)   // setGlow without allocating, linear RGB (acting.js)
 dress.placeProp(prop, position, quaternion) // a prop in the figure's own space, off its socket
-dress.setPatches(mask); dress.setGround(worldY); dress.setDim(0..1)
+dress.setPatches(mask); dress.setGround(worldY)
+dress.setDim(0..1)         // the bible's overlap dim: a value step darker and no rim (ui/stroll.js
+                           // sets it on a follower over the hero's screen x-range)
+dress.setKey(colour, strength); dress.setKeyDim(0..1); dress.setBurst(0..1)   // see "The cast's key"
+dress.reset()              // hanging props settle at rest where they hang (anim.reset calls it)
 dress.attach(prop, socket?) // onto a socket (default: its own), or onto another prop by name:
-                            // info[prop] = { parent, at, pendulum, length } hangs it there at `at`
-                            // (in the parent prop's frame), turned as both props were sculpted
+                            // info[prop] = { parent, at, pendulum, length, sockets } hangs it there
+                            // at `at` (in the parent prop's frame), turned as both were sculpted for
+                            // the parent's current socket (info[prop].sockets by role: stowed, held);
+                            // what hangs from a prop is hung again when the prop moves
 dress.update(dt)           // each frame after posing: pendulum props swing (animator springs);
                            // allocates nothing
 dress.shadow               // "blob" | "none" | "proxy" (shadowKind(info)); dress.proxy: the mesh
@@ -276,6 +318,7 @@ applyTestPose(THREE, figure, name)   // TEST_POSES name; "rest" = restPose(info.
                                      // (info { hand, uprightHand }, e.g. Pomp's ladle)
 
 // ui/troupe.js
-const troupe = createTroupe(scene, figures, CAST, { tier, twos, light });  // light: stage.keyLight
+const troupe = createTroupe(scene, figures, CAST, { tier, twos, light });  // light: stage.shadowLight;
+                                                                          // sets every figure's cast key
 troupe.actors[i].shadow    // "blob" | "planar" | "none"
 ```

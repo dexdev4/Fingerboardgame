@@ -63,7 +63,7 @@ test("dress: the cast's keys, profiles and rims", { skip }, () => {
   assert.deepEqual(KEYS, ["stook", "pomp", "woolgather"]);
   assert.deepEqual(CAST.map((c) => c.profile), ["hero", "vampire", "werewolf"]);
   assert.equal(castEntry("stook").rim, 0xffb36b);
-  assert.equal(castEntry("pomp").rim, 0xff6b8a);
+  assert.equal(castEntry("pomp").rim, 0xa9b4d4, "a cool moon grey: a pink rim outlined the whole ball in red");
   assert.equal(castEntry("woolgather").rim, 0xb8c4d8, "a cool grey: 0x9fd0ff turned his slate head blue");
 });
 
@@ -154,12 +154,25 @@ test("dress: the shadow proxy is never drawn as itself", { skip }, async () => {
   fw.dress.setShadow("planar", { light: [0, 1, 0], ground: 0.2 });
   assert.equal(proxy.material, m, "later calls only move the light and the ground");
   assert.equal(m.userData.uniforms.uShadowGround.value, 0.2);
+  // The light may be a THREE.Vector3 (stage.keyLight) or [x, y, z]; a low one is kept above 0.15.
+  fw.dress.setShadow("planar", { light: new THREE.Vector3(-1, 0.05, 0) });
+  const d = m.userData.uniforms.uShadowDir.value;
+  assert.ok([d.x, d.y, d.z].every(Number.isFinite) && d.y >= 0.15 && d.x < 0, `a Vector3 light, clamped: ${d.toArray().map((v) => v.toFixed(2))}`);
   // Stook's body casts into the shadow map; Pomp casts nothing.
   const fs = await figure("stook"), fp = await figure("pomp");
   assert.ok(fs.meshes.some((x) => x.castShadow) && fs.props.pole.children.concat(fs.props.pole).some((o) => o.castShadow));
   assert.ok(!fp.meshes.some((x) => x.castShadow) && !fp.dress.proxy);
   fs.dress.setShadow("off");
   assert.ok(!fs.meshes.some((x) => x.castShadow));
+});
+
+test("dress: a stand-in takes the cast's inner light (or none) but not the real model's glow table", { skip }, async () => {
+  const dummy = await model("dummy");
+  for (const key of KEYS) {
+    const f = figureFromModel(key, dummy, {}, true);
+    assert.equal(f.dress.innerLight, castEntry(key).innerLight ?? 0, `${key}'s stand-in: inner light`);
+    for (const [name, g] of Object.entries(f.dress.glowRest)) assert.equal(g.mix, 0, `${key}'s stand-in: its ${name} glow as baked`);
+  }
 });
 
 test("dress: the tether swings with the body, settles, and update() allocates nothing", { skip }, async () => {

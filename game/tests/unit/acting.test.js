@@ -231,18 +231,26 @@ test("acting/Stook: the right sole flaps open in the swing and never bends up", 
   assert.ok(r.max > 8 && r.max <= -S.swing + 0.5, `flaps to ${r.max.toFixed(1)}`);
 });
 
-test("acting/Stook: Strike a Light draws the pole over his shoulder, plants it upright behind him and stows it again", { skip }, async () => {
+test("acting/Stook: Strike a Light draws the pole up out of its loop, carries it upright, plants it behind him and stows it again", { skip }, async () => {
   const a = await actor("stook");
   const pole = a.fig.props.pole, P = a.fig.info.pole;
   play(a, "idle", 1);
   const home = pole.parent;
   const states = [];
   const foot = new THREE.Vector3(), tip = new THREE.Vector3(), hips = new THREE.Vector3();
-  let planted = 0, worstFoot = 0, worstLean = 0, behind = Infinity;
+  let planted = 0, worstFoot = 0, worstLean = 0, behind = Infinity, carried = 0, carryLean = 0;
   play(a, "signature", undefined, () => {
     const s = a.acting.draws[0].state;
     if (states[states.length - 1] !== s) states.push(s);
-    if (a.anim.output.act[A.draw] > 1.99) {
+    const at = a.anim.output.act[A.draw];
+    if (at > 0.001 && at <= 1.99) {
+      // Carried, never swung along the forearm through his waist and hat.
+      carried++;
+      foot.set(...P.foot).applyMatrix4(pole.matrixWorld);
+      tip.set(...P.tip).applyMatrix4(pole.matrixWorld);
+      carryLean = Math.max(carryLean, Math.acos((tip.y - foot.y) / tip.distanceTo(foot)) / DEG);
+    }
+    if (at > 1.99) {
       planted++;
       foot.set(...P.foot).applyMatrix4(pole.matrixWorld);
       tip.set(...P.tip).applyMatrix4(pole.matrixWorld);
@@ -253,7 +261,9 @@ test("acting/Stook: Strike a Light draws the pole over his shoulder, plants it u
     }
   });
   assert.deepEqual(states.filter((s, i) => i === 0 || s !== states[i - 1]).slice(0, 1), [0]);
-  assert.ok(states.includes(1) && states.includes(2), `drawn to the hand and planted (${states.join(" ")})`);
+  assert.deepEqual(states, [0, 2, 0], `carried by the hand, planted and stowed (${states.join(" ")})`);
+  assert.ok(carried > 10, "carried for a while");
+  assert.ok(carryLean <= 30, `carried upright (${carryLean.toFixed(1)} deg)`);
   assert.ok(planted > 30, "planted for a while");
   assert.ok(worstFoot < 0.02, `its foot on the ground (${worstFoot.toFixed(3)})`);
   assert.ok(worstLean <= 15, `upright (${worstLean.toFixed(1)} deg)`);
@@ -328,23 +338,30 @@ test("acting/Pomp: the jaw stays shut past speech until the head is up and back;
   assert.ok(flick > 40, `the wilted scroll flicks up (${flick.toFixed(0)})`);
 });
 
-test("acting/Pomp: the ladle stands upright in his fist like a sceptre, behind his eye in profile", { skip }, async () => {
+test("acting/Pomp: the ladle stands in his fist like a sceptre, leaning forward and out, clear of his face from every side", { skip }, async () => {
   const a = await actor("pomp");
   const hand = a.fig.bones.RightHand, L = a.fig.info.ladle;
   const shaft = new THREE.Vector3(), q = new THREE.Quaternion();
   const bowl = new THREE.Vector3(), eye = new THREE.Vector3();
   for (const clip of ["idle", "walk"]) {
-    let worst = 0, ahead = -Infinity;
+    let worst = 0, back = Infinity, inward = Infinity, ahead = Infinity, beside = Infinity;
     play(a, clip, 3, () => {
       hand.getWorldQuaternion(q);
       shaft.set(0, Math.sin(L.tilt * DEG), Math.cos(L.tilt * DEG)).applyQuaternion(q);
       worst = Math.max(worst, Math.acos(shaft.y) / DEG);
+      back = Math.min(back, shaft.z); // he faces +Z: forward is +
+      inward = Math.min(inward, -shaft.x); // the right hand is at -X: out is +
       bowl.setFromMatrixPosition(hand.matrixWorld).addScaledVector(shaft, L.bowlTop - L.fist[1] - 0.05);
       eye.setFromMatrixPosition(a.fig.bones.Pupil_R.matrixWorld);
-      ahead = Math.max(ahead, bowl.z - eye.z);
+      ahead = Math.min(ahead, bowl.z - eye.z);
+      beside = Math.min(beside, eye.x - bowl.x);
     });
-    assert.ok(worst < 30, `${clip}: the shaft within ${worst.toFixed(1)} deg of upright`);
-    assert.ok(ahead < -0.03, `${clip}: the bowl ${(-ahead).toFixed(3)} m behind the eye`);
+    assert.ok(worst < 48, `${clip}: the shaft within ${worst.toFixed(1)} deg of upright`);
+    assert.ok(back > 0 && inward > 0, `${clip}: it leans forward and out, never back or over his head`);
+    // In profile the bowl stands in front of his face; from the front and three-quarters it is
+    // beside his cheek, not over his eye.
+    assert.ok(ahead > 0.04, `${clip}: the bowl ${ahead.toFixed(3)} m in front of the eye`);
+    assert.ok(beside > 0.2, `${clip}: the bowl ${beside.toFixed(3)} m out beside the eye`);
   }
 });
 
@@ -468,6 +485,23 @@ test("acting/Woolgather: ears pin, the tail tucks, the brow worries and drops to
 test("acting/Woolgather: the shadow's head leads the real one and turns to what it is told to look at", { skip }, async () => {
   const a = await actor("woolgather");
   const sh = a.fig.bones.ShadowHead;
+  // The lead: while the idle glances about, the shadow's head is where the head will be a
+  // moment later (info.shadowHead.lead s, less the smoothing of the turning speed), not behind it.
+  const head = [], shadow = [];
+  play(a, "idle", 12, () => {
+    head.push(ypr(a.fig.bones.Head).yaw);
+    shadow.push(ypr(sh).yaw);
+  });
+  const misfit = (lag) => {
+    let e = 0, n = 0;
+    for (let i = 60; i < head.length - 40; i++, n++) e += Math.abs(shadow[i] - head[i + lag]);
+    return e / n;
+  };
+  let best = 0;
+  for (let lag = -30; lag <= 30; lag++) if (misfit(lag) < misfit(best)) best = lag;
+  const lead = a.fig.info.shadowHead.lead;
+  assert.ok(best >= 0.3 * lead * 60 && best <= 1.2 * lead * 60, `leads by ${(best / 60).toFixed(2)} s (info: ${lead} s)`);
+  assert.ok(misfit(best) < 0.75 * misfit(0), `closer to the head ahead (${misfit(best).toFixed(2)}) than to the head now (${misfit(0).toFixed(2)})`);
   play(a, "idle", 2);
   const before = ypr(sh).yaw;
   a.acting.lookAt({ x: a.fig.root.position.x + 3, y: 2, z: a.fig.root.position.z });
@@ -476,6 +510,38 @@ test("acting/Woolgather: the shadow's head leads the real one and turns to what 
   assert.ok(Math.abs(turned.max - before) > 20 || Math.abs(turned.min - before) > 20, `turns ${turned.min.toFixed(0)}..${turned.max.toFixed(0)} from ${before.toFixed(0)}`);
   assert.ok(Math.max(Math.abs(turned.min), Math.abs(turned.max)) <= 75, "within reach");
   a.acting.lookAt(null);
+});
+
+test("acting: placed somewhere else (anim.reset), the tether hangs still, the hat sits on the skull and lookAt is forgotten", { skip }, async () => {
+  // What Actor.place does: move and turn the root at once, play the idle without a fade, reset.
+  const place = (a, dx, yaw) => {
+    a.fig.root.position.x += dx;
+    a.fig.root.rotation.y = yaw;
+    a.fig.root.updateMatrixWorld(true);
+    a.anim.play("idle", { fade: 0 });
+    a.anim.reset();
+  };
+  const s = await actor("stook");
+  const tether = s.fig.props.tether, rest = new THREE.Quaternion();
+  play(s, "idle", 4);
+  rest.copy(tether.quaternion);
+  for (const [dx, yaw] of [[0.35, 0], [1.5, 0], [0, Math.PI / 2], [0.6, 0]]) {
+    place(s, dx, yaw);
+    const swing = range(), hat = range();
+    play(s, "idle", 1.5, () => {
+      swing.add((2 * Math.acos(Math.min(1, Math.abs(tether.quaternion.dot(rest))))) / DEG);
+      hat.add(between(s.fig.bones.Hat, s.fig.bones.Head));
+    });
+    assert.ok(swing.max < 12, `placed ${dx} m / ${(yaw / DEG).toFixed(0)} deg: the tether swings at most ${swing.max.toFixed(1)} deg`);
+    assert.ok(hat.max < 8, `placed ${dx} m / ${(yaw / DEG).toFixed(0)} deg: the hat stays on the skull (${hat.max.toFixed(1)} deg off)`);
+  }
+  const w = await actor("woolgather");
+  w.acting.lookAt({ x: w.fig.root.position.x + 3, y: 2, z: w.fig.root.position.z });
+  play(w, "idle", 2);
+  assert.ok(between(w.fig.bones.ShadowHead, w.fig.bones.Head) > 20, "looking at the point");
+  place(w, 1, 0);
+  play(w, "idle", 3);
+  assert.ok(between(w.fig.bones.ShadowHead, w.fig.bones.Head) < 12, `after reset the shadow's head is back with the head (${between(w.fig.bones.ShadowHead, w.fig.bones.Head).toFixed(1)} deg)`);
 });
 
 // ---- Every figure ---------------------------------------------------------------------------------

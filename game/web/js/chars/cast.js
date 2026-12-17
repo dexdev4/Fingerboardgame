@@ -28,9 +28,14 @@ import { dressFigure } from "./dress.js";
  *             mood and when the halo shows) drive his eyes and halo in chars/acting.js
  *   profile   the animation personality (chars/profiles.js PROFILES key)
  *   rim       the moonlit rim light on the silhouette (0xRRGGBB)
- *   rimPower  its strength (default 0.55). Pomp's is lower: he is a ball, so much of him is at
- *             a grazing angle and a full-strength pink rim washed his dough-pale face and
- *             cream waistcoat pink (the bible: his cheeks are not rosy)
+ *   rimPower  its strength (default 0.55). Pomp's is cool and low: he is a ball, so much of him
+ *             is at a grazing angle, and a pink rim washed his dough-pale face and cream
+ *             waistcoat pink and outlined the whole dark ball in red; the red belongs to his
+ *             collar's facings and the train's curl only (the bible: oxblood is his accent)
+ *   stowSide  the stowed pole's sideways lean, degrees toward his left seen from the front
+ *             (leanStowed). The bake leans it 9° toward his right, which from the front put the
+ *             shaft straight out of the hat's crown like a mast; 14° to his left (on top of the
+ *             18° back) brings it out beside the crown and away from the red-mitten side
  *   standIn   used only while the sculpted model is missing and the test puppet stands in:
  *             the designed height (m, the bible's top of the figure) it is scaled to and a
  *             tint, so the line-up still reads as three different people (tints stay off the
@@ -48,6 +53,7 @@ export const CAST = [
     abilities: ["The Hearth-end", "Strike a Light", "Lamp-pole"],
     rim: 0xffb36b,
     innerLight: 1,
+    stowSide: 14,
     standIn: { height: 1.82, tint: 0xfff0d2 },
   },
   {
@@ -59,8 +65,8 @@ export const CAST = [
       "Pompiliu Ciorbă was the castle cook until a dying Count bit him in a hurry. Now he is drowning in a Dracula suit that waits for him to grow into it. Manners of a head waiter, the most dangerous thing in the valley. He cooks beetroot soup for everyone and eats nothing.",
     card: "The castle cook, bitten by a dying Count in a hurry, now drowning in a Dracula suit he has yet to grow into. Manners of a head waiter. He cooks beetroot soup for everyone and eats nothing.",
     abilities: ["Ladle and soup", "The suit carries him", "Full Height"],
-    rim: 0xff6b8a,
-    rimPower: 0.3,
+    rim: 0xa9b4d4,
+    rimPower: 0.24,
     standIn: { height: 1.08, tint: 0xe8b8b0 },
   },
   {
@@ -151,6 +157,37 @@ export async function makeFigure(key, opts = {}) {
 }
 
 /**
+ * The model's info with its stowed pole leaning `deg` degrees sideways (+ toward the figure's
+ * left, +X, seen from the front), turned about the pole's foot in its belt loop so the foot stays
+ * put; the lean back is kept. Turns the pole's stowed socket and its own socket; what hangs from
+ * it (the tether) has its socket moved with the pole's nail but not turned, so hangFrom
+ * counter-turns it and it still hangs plumb. A copy: the model's info is shared by every figure
+ * made from it.
+ */
+export function leanStowed(info, deg) {
+  const pole = info.pole;
+  if (!pole?.sockets?.stowed || !info.sockets?.[pole.sockets.stowed]) return info;
+  const names = new Set([pole.sockets.stowed, info.props?.pole?.socket]);
+  const hung = new Set();
+  for (const name of Object.keys(info.props || {})) if (info[name]?.parent === "pole") hung.add(info.props[name].socket);
+  const base = info.sockets[pole.sockets.stowed];
+  const q = new THREE.Quaternion().fromArray(base.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+  // Turning about +Z by a takes the front-view angle atan2(up.x, up.y) to that angle − a.
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan2(up.x, up.y) - (deg * Math.PI) / 180);
+  const foot = new THREE.Vector3().fromArray(pole.foot || [0, -0.5, 0]).applyQuaternion(q).add(new THREE.Vector3().fromArray(base.position));
+  const sockets = { ...info.sockets };
+  for (const name of [...names, ...hung]) {
+    const s = sockets[name];
+    if (!s || s.bone !== base.bone) continue;
+    const p = new THREE.Vector3().fromArray(s.position).sub(foot).applyQuaternion(turn).add(foot);
+    const q = names.has(name) ? turn.clone().multiply(new THREE.Quaternion().fromArray(s.quaternion)).toArray() : s.quaternion;
+    sockets[name] = { ...s, position: p.toArray(), quaternion: q };
+  }
+  return { ...info, sockets };
+}
+
+/**
  * makeFigure's second half, for a model already loaded or parsed ({ gltf, info }: what
  * loadModel resolves to; the unit tests parse the GLB files in node and come in here).
  */
@@ -158,7 +195,8 @@ export function figureFromModel(key, model, opts = {}, fallback = false) {
   const { gltf } = model;
   const entry = castEntry(key);
   // What the bake lost, from the cast entry (only for the character's own model, never a stand-in).
-  const info = !fallback && entry?.info ? { ...entry.info, ...model.info } : model.info;
+  let info = !fallback && entry?.info ? { ...entry.info, ...model.info } : model.info;
+  if (!fallback && entry?.stowSide !== undefined) info = leanStowed(info, entry.stowSide);
   const root = cloneSkinned(gltf.scene);
   shareSkeleton(root);
   const bones = {};
@@ -175,8 +213,10 @@ export function figureFromModel(key, model, opts = {}, fallback = false) {
     rim: opts.rim ?? entry?.rim ?? 0x8fa3ff,
     rimPower: opts.rimPower ?? entry?.rimPower,
     castShadow: opts.castShadow ?? true,
-    innerLight: opts.innerLight ?? entry?.innerLight,
-    glow: opts.glow ?? entry?.glow,
+    // A stand-in keeps only the cast's inner light (none for those without one) and its own
+    // glows: the entry's glow table names the real model's channels.
+    innerLight: opts.innerLight ?? (fallback ? entry?.innerLight ?? 0 : entry?.innerLight),
+    glow: opts.glow ?? (fallback ? undefined : entry?.glow),
   });
   return { key, root, bones, rest, meshes: dress.meshes, props: dress.props, dress, info, fallback };
 }

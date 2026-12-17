@@ -77,9 +77,10 @@ const BASE = {
     arms: { swing: 24, back: 0.9, out: 0, outSwing: 2, elbow: 0, flex: 12, lag: 0.05, drag: 0.07, flop: 14, shoulder: 0.25, bounce: 2, hang: 0.9 },
     head: { steady: 0.7, nod: 2.5, lag: 0.08, wobble: 0 },
     // Optional, any gait:
-    //   hold   one hand held somewhere throughout: { arm (0 left, 1 right), at, head, out, fwd,
-    //          elbow, in, hang, hand, bob } (`at` in crown units in the head's frame when head is
-    //          set, else in the chest's frame: shoulder half-widths across and forward, torsos up)
+    //   hold   one hand held somewhere throughout: { arm (0 left, 1 right), at, head, hips, out,
+    //          fwd, elbow, in, hang, hand, bob } (`at` in crown units in the head's frame when head
+    //          is set, else shoulder half-widths across and forward and torsos up, in the chest's
+    //          frame from the chest joint, or the hips' frame from the hips joint when hips is set)
     //   act    acting channels held through the gait, e.g. { hitch: 1 }
     //   glide  instead of stepping, glide at this speed (m/s), feet dangling `hover` ×leg up
   },
@@ -194,7 +195,8 @@ export const PROFILES = {
 
   /**
    * Stook, the scarecrow lamplighter (character bible 3.1): he hangs forward from the nape like a
-   * bent nail (the model's info.posture: chest 18, neck 20, head −30), soft knees, the arms
+   * bent nail (the model's info.posture: chest 18, neck 20, head −30; the head is lifted 5° more
+   * here, as the skull's face reads lower than its bone: the gaze nearly level), soft knees, the arms
    * trailing behind. Idle: not breathing, only the flame and the pips move, and now and then the
    * arms float up into the crossbar. Walk: a stork walk, the chest level, high knees, the arms
    * swinging only behind vertical, the head pecking. Run: pitched 35° forward, one hand clapping
@@ -205,7 +207,7 @@ export const PROFILES = {
     key: "hero",
     tempo: 1.05,
     posture: {
-      pelvis: 0, spine: 0, chest: 18, neck: 20, head: -30, tilt: 5, turn: -3, shrug: 8, slump: 4, crouch: 0.009, stance: 1.0, toeOut: 16, kneeOut: 4, lead: 0.05,
+      pelvis: 0, spine: 0, chest: 18, neck: 20, head: -35, tilt: 5, turn: -3, shrug: 8, slump: 4, crouch: 0.009, stance: 1.0, toeOut: 16, kneeOut: 4, lead: 0.05,
       arms: { out: 5, fwd: -10, elbow: 10, in: 25, hang: 1 },
       hand: [0, 0, -14],
     },
@@ -213,15 +215,18 @@ export const PROFILES = {
     idle: { period: 8.5, breaths: 2, breath: 0.15, shift: 0.5, hipDrop: 3, look: 8, nod: 2, tiltSwing: 4, armSway: 2, fidget: 4, accent: "crossbar" },
     walk: {
       period: 1.16, step: 0.97, duty: 0.6, strike: 26, toeOff: 58, swingPitch: 34, lift: 0.14, liftPeak: 0.4, stance: 0.55, toeOut: 14, kneeOut: 3, back: 0.03,
-      drop: 0.008, bounce: 0, down: 0.085, asym: 0.2, sway: 0.03, yaw: 9, roll: 3, lean: 3, twist: 8, nod: 1.5, surge: 0.01,
-      // Empty sleeves on a washing line: they swing behind vertical only.
-      arms: { swing: 7, back: 2.6, out: 2, outSwing: 3, elbow: 6, flex: 22, lag: 0.14, drag: 0.14, flop: 30, shoulder: 0.3, bounce: 3, hang: 1 },
+      drop: 0.008, bounce: 0, down: 0.085, asym: 0.2, sway: 0.03, yaw: 5, roll: 3, lean: 3, twist: 2, nod: 1.5, surge: 0.01,
+      // Empty sleeves on a washing line: they swing behind vertical only, 17° to 40° back, and
+      // the chest hardly turns, so the near sleeve never crosses the rib cage's window in profile
+      // (the bible's flame test: tests/browser/e2e.mjs, anim-test &glow=1 at 64 px/m).
+      arms: { swing: 7, back: 2.3, outSwing: 3, flex: 22, lag: 0.14, drag: 0.14, flop: 30, shoulder: 0.3, bounce: 3, hang: 1, pose: { out: 7, fwd: -24, elbow: 16, in: 25 } },
       head: { steady: 0.6, nod: 8, lag: 0.16, wobble: 3 },
     },
     run: {
       period: 0.7, step: 1.45, duty: 0.3, flight: 0.15, strike: 10, toeOff: 62, swingPitch: 46, lift: 0.3, liftPeak: 0.34, stance: 0.4, toeOut: 8, back: 0.16,
-      drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 11, roll: 4, lean: 19, twist: 12, nod: 4, surge: 0.015,
-      arms: { swing: 26, back: 2.2, out: 10, outSwing: 8, elbow: 30, flex: 30, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 1 },
+      drop: 0.01, bounce: 0.01, down: 0.17, asym: 0.2, sway: 0.02, yaw: 11, roll: 4, lean: 36, twist: 12, nod: 4, surge: 0.015,
+      // Pitched about 33° (hips to neck), the free arm trailing: 46° back to 13° forward.
+      arms: { swing: 16, back: 1.4, outSwing: 8, flex: 30, lag: 0.11, drag: 0.12, flop: 38, shoulder: 0.3, bounce: 7, hang: 1, pose: { out: 14, fwd: -38, elbow: 36, in: 20 } },
       head: { steady: 0.6, nod: 5, lag: 0.12, wobble: 5 },
       // The right hand clapping the hat on.
       hold: { arm: 1, head: true, at: [-0.15, 1.6, 0.2], out: 85, fwd: 25, elbow: 120, in: 70, hang: 0.4, hand: [0, 0, 30] },
@@ -248,8 +253,8 @@ export const PROFILES = {
   }),
 
   /**
-   * Pomp, the Acting Count (character bible 3.2): leaning back (info.posture: the spine −8, head
-   * −10), arms out 35 with the hands at the shelf and the ladle held upright like a sceptre
+   * Pomp, the Acting Count (character bible 3.2): leaning back (info.posture: Spine −4, Spine1 −4,
+   * head −10; `spine` is shared by three bones and `chest` adds to the top one, so −12 and +4), arms out 35 with the hands at the shelf and the ladle held upright like a sceptre
    * (act.hold), feet parallel and a little pigeon-toed. Walk: a quick, dainty shuffle, 4.5 small
    * steps a second, the body dead level. Run: he cannot, so the suit carries him: a glide, bolt
    * upright, the clogs dangling toe-down and the cape flared. Hurt: the turtle (the head sinks,
@@ -260,7 +265,7 @@ export const PROFILES = {
     key: "vampire",
     tempo: 1.2,
     posture: {
-      pelvis: 0, spine: -8, chest: 2.67, neck: 2, head: -10, tilt: -3, turn: 3, shrug: 4, slump: -4, crouch: 0.02, stance: 1.2, toeOut: -5, kneeOut: 0, lead: 0,
+      pelvis: 0, spine: -12, chest: 4, neck: 2, head: -10, tilt: -3, turn: 3, shrug: 4, slump: -4, crouch: 0.02, stance: 1.2, toeOut: -5, kneeOut: 0, lead: 0,
       arms: { out: 35, fwd: 14, elbow: 112, in: 62, hang: 0.25 },
       hand: [10, 0, -24],
       act: { hold: 1 },
@@ -303,18 +308,18 @@ export const PROFILES = {
 
   /**
    * Old Woolgather (character bible 3.3): hunched, the muzzle thrust out, peering from under the
-   * brow (info.posture: the spine 3 + 3 + 3, neck 10, head −5, arms out 14, elbows 15, paws out
+   * brow (info.posture: the spine 3 + 3 + 3 and no pelvis tilt, neck 10, head −5, arms out 14, elbows 15, paws out
    * 10). Idle: mitts clasped on the belly shelf to keep the bell quiet, counting the bells. Walk:
    * a heavy rolling waddle, two of his steps to Stook's three. Run: the frock hitched up in one
-   * mitten, loping pitched 30° forward. Hurt: both mitts clapped over the bell. Cheers shyly: both
-   * fists shaken at the shoulders with a heavy bounce, head ducked. Signature: the Lull (the howl
+   * mitten, loping pitched 30° forward. Hurt: both mitts clapped over the bell. Cheers: both
+   * fists shaken up beside his head with a heavy bounce, the head up, the bells clattering. Signature: the Lull (the howl
    * stays available).
    */
   werewolf: merge(BASE, {
     key: "werewolf",
     tempo: 0.78,
     posture: {
-      pelvis: 3, spine: 9, chest: 0, neck: 10, head: -5, tilt: 2, turn: 0, shrug: 8, slump: 12, crouch: 0.004, stance: 1.3, toeOut: 10, kneeOut: 4, lead: 0.03,
+      pelvis: 0, spine: 9, chest: 0, neck: 10, head: -5, tilt: 2, turn: 0, shrug: 8, slump: 12, crouch: 0.004, stance: 1.3, toeOut: 10, kneeOut: 4, lead: 0.03,
       arms: { out: 14, fwd: 3, elbow: 15, in: 48, hang: 1 },
       hand: [0, 0, -20],
     },
@@ -331,8 +336,10 @@ export const PROFILES = {
       drop: 0.07, bounce: 0.02, down: 0.21, asym: 0.1, sway: 0.04, yaw: 10, roll: 4, rock: 2, lean: 21, twist: 13, nod: 6, surge: 0.016,
       arms: { swing: 34, back: 1.1, out: 8, outSwing: 6, elbow: 46, flex: 28, lag: 0.08, drag: 0.09, flop: 22, shoulder: 0.5, bounce: 9, hang: 0.9 },
       head: { steady: 0.7, nod: 6, lag: 0.1, wobble: 0 },
-      // The front of the frock hitched up in the left mitt, like crossing a puddle.
-      hold: { arm: 0, at: [0.45, -1.05, 1.35], out: 25, fwd: 40, elbow: 80, in: 60, hang: 0, hand: [0, 0, -50], bob: 0 },
+      // The front of the frock hitched up in the left mitt, like crossing a puddle: the fist low
+      // in front of the belt in the hips' frame (it stays with the pelvis while the chest
+      // twists); the acting layer gathers the panel up into it.
+      hold: { arm: 0, hips: true, at: [0.32, -0.54, 1.9], out: 25, fwd: 40, elbow: 80, in: 60, hang: 0, hand: [0, 0, -50], bob: 0 },
       act: { hitch: 1 },
     },
     sneak: {
@@ -340,8 +347,9 @@ export const PROFILES = {
       arms: { swing: 8, flex: 10, lag: 0.1, drag: 0.1, flop: 24, hang: 0.6, pose: { out: 20, fwd: 16, elbow: 112, in: 26 }, hand: -50 },
       head: { steady: 0.3, nod: 5, lag: 0.11, wobble: 0, scan: 12 },
     },
-    jump: { wind: 0.24, push: 0.11, hold: 0.16, crouch: 0.24, bend: 24, arms: 100 },
-    fall: { period: 1.1, tuck: 0.12, arms: 68, flail: 22 },
+    // Arms low and out in the air (never a T), so the frock's bell shape leads the silhouette.
+    jump: { wind: 0.24, push: 0.11, hold: 0.16, crouch: 0.24, bend: 24, arms: 58 },
+    fall: { period: 1.1, tuck: 0.12, arms: 46, flail: 16 },
     land: { time: 0.9, squash: 0.3, bend: 22 },
     hurt: { time: 0.9, back: 16, twist: 12, cover: [0.07, 1.1] },
     cheer: { time: 1.8, arms: 134, hop: 0.03, style: "shake" },

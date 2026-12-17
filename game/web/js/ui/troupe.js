@@ -16,12 +16,12 @@
 // (it is drawn only when the stage moves its shadow box, so it holds only things that stand
 // still). Instead each gets the shadow its model asks for (figure.dress.shadow):
 //   "blob"   a soft round blob under the feet (all blobs are one instanced draw call);
-//   "proxy"  its shadow proxy projected onto the ground along the key light (dress.setShadow
+//   "proxy"  its shadow proxy projected onto the ground behind the lane (dress.setShadow
 //            "planar": one draw call; Woolgather's upright wolf), or a blob without a light;
 //   "none"   nothing at all (Pomp casts no shadow).
 //
 //   const troupe = createTroupe(stage.scene, figures, CAST, { tier, twos, light });
-//       twos: animate on twos; light: the direction toward the key light (stage.keyLight)
+//       twos: animate on twos; light: the direction planar shadows are thrown along (stage.shadowLight)
 //   troupe.actors[i]: { cast, figure, anim, x, y, z, yaw, speed, mode, shadow, ... }  (see Actor)
 //   troupe.update(dt)    after the screens have steered the actors, before drawing
 
@@ -30,6 +30,12 @@ import { createAnimator } from "../chars/animator.js";
 import { PROFILES } from "../chars/profiles.js";
 import { PALETTE } from "../render/palette.js";
 
+/**
+ * The strength of the cast's own key light (dress.setKey, PALETTE.light.castKey): about what the
+ * character preview's night key gives (2.6 / π of the albedo), a little under so the moon's rim
+ * and the night still lead.
+ */
+export const CAST_KEY = 0.7;
 /** Gravity for jumps (m/s²): a little stronger than Earth's, so jumps feel snappy, not floaty. */
 export const GRAVITY = 17;
 const TAU = Math.PI * 2;
@@ -319,19 +325,21 @@ function blobTexture() {
  * @param {object[]} cast     the CAST entries
  * @param {{ tier?: "high" | "low", twos?: boolean, light?: THREE.Vector3 | number[] }} [options]
  *   twos: animate every figure on twos (createAnimator's option; main.js turns it on with
- *   ?twos=1); light: the direction toward the key light, for projected shadows (stage.keyLight)
+ *   ?twos=1); light: the direction projected shadows are thrown along (stage.shadowLight)
  */
 export function createTroupe(scene, figures, cast, { tier = "high", twos = false, light = null } = {}) {
   const actors = figures.map((f, i) => new Actor(cast[i], f, i, { twos }));
-  for (const a of actors) scene.add(a.root);
+  for (const a of actors) {
+    scene.add(a.root);
+    a.figure.dress?.setKey?.(PALETTE.light.castKey, CAST_KEY);
+  }
 
   // Shadows: a little darker on the low tier, where the props cast none either.
   const opacity = tier === "low" ? 0.62 : 0.55;
-  const dir = light ? (Array.isArray(light) ? light : [light.x, light.y, light.z]) : null;
   for (const a of actors) {
     const dress = a.figure.dress;
-    if (dress?.shadow === "proxy" && dress.proxy && dir) {
-      dress.setShadow("planar", { light: dir, ground: 0, colour: PALETTE.shadow, opacity: opacity * 0.9 });
+    if (dress?.shadow === "proxy" && dress.proxy && light) {
+      dress.setShadow("planar", { light, ground: 0, colour: PALETTE.shadow, opacity: opacity * 0.9 });
       a.shadow = "planar";
     } else dress?.setShadow?.("off");
   }

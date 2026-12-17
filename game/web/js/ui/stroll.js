@@ -12,7 +12,9 @@
 // The followers: each aims for a spot behind where the hero was a moment ago (a little delay,
 // more for the second one), at their own gait: they walk, hurry, run to catch up when left
 // behind, hop when he hops, idle when he stops and turn to look at him. They walk a little
-// further back on the lane (z), so they can pass him when he turns round.
+// further back on the lane (z), so they can pass him when he turns round; one that stands over
+// his screen x-range then drops a value step and loses its rim (dress.setDim, the bible's
+// overlap dim), so the hero stays on top.
 //
 // Controls: on-screen pad (bottom left), jump and signature (bottom right), Run toggle (top
 // right); keyboard: arrows or A/D, Space/W/↑ to jump, E for the signature, Shift to run, R to
@@ -41,6 +43,8 @@ const CAMERA_MARGIN = 3;
 const HERO_JUMP = 6.4, FOLLOW_JUMP = 4.6;
 /** Where a follower's shadow head looks (the hero's chest, reused every frame). */
 const LOOK = { x: 0, y: 1.2, z: 0 };
+/** A follower closer than this (m, along the lane) to the hero overlaps him on screen and dims. */
+const OVERLAP = 0.6;
 /** Holding a direction this long (s) breaks into a run. */
 const RUN_AFTER = 0.85;
 /** Facing when standing still: three-quarters toward the camera (radians from facing it). */
@@ -93,7 +97,7 @@ export function createStroll(ctx) {
   const pos = { x: 0, y: 0, z: 0 }, look = { x: 0, y: 0, z: 0 };
   // The hero's recent path: time, x, signed speed, facing, and whether he took off then.
   const hist = { t: new Float64Array(HISTORY), x: new Float64Array(HISTORY), v: new Float64Array(HISTORY), f: new Int8Array(HISTORY), jump: new Uint8Array(HISTORY), head: 0, count: 0 };
-  const fState = [0, 1].map(() => ({ facing: 1, hopAt: -1 }));
+  const fState = [0, 1].map(() => ({ facing: 1, hopAt: -1, overlap: 0 }));
   const sample = { x: 0, v: 0, f: 1 };
 
   function setRun(on) {
@@ -152,12 +156,14 @@ export function createStroll(ctx) {
       a.dimTarget = 1;
       a.dim = 1;
       a.applyLook();
+      a.figure.dress?.setDim?.(0);
     }
     hero.place(clampX(x), walk.z, Math.PI / 2);
     for (let i = 0; i < followers.length; i++) {
       followers[i].place(clampX(hero.x - FOLLOW_GAP[i]), FOLLOW_Z[i], Math.PI / 2);
       fState[i].facing = 1;
       fState[i].hopAt = -1;
+      fState[i].overlap = 0;
     }
     hero.onLand = () => haptic(14);
     record(false);
@@ -267,6 +273,9 @@ export function createStroll(ctx) {
       const toHero = hero.x - f.x;
       const yaw = f.speed > 0.08 || target > 0.08 ? s.facing * Math.PI / 2 : Math.abs(toHero) < 0.3 ? 0 : Math.sign(toHero) * STAND_YAW;
       f.turnTo(yaw, 9, dt, false);
+      // Over the hero on screen (they walk behind him): a value step down and no rim.
+      s.overlap += ((Math.abs(toHero) < OVERLAP ? 1 : 0) - s.overlap) * (1 - Math.exp(-dt * 6));
+      f.figure.dress?.setDim?.(s.overlap);
       // A shadow with a head of its own turns to the hero first (Woolgather's wolf) when he is near.
       if (f.anim.acting) {
         LOOK.x = hero.x;
@@ -331,6 +340,8 @@ export function createStroll(ctx) {
       for (const a of actors) {
         a.control = "auto";
         a.cancel();
+        a.anim.acting?.lookAt(null); // the shadow's head stops looking for the hero
+        a.figure.dress?.setDim?.(0);
       }
     },
     update(dt) {

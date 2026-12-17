@@ -47,7 +47,8 @@
 //   tail             Tail                          lifted (lull, joy), tucked (hurt), sweeping (hunger)
 //   skirt            Skirt, SkirtFront, HoodPoint  the skirt lags and swings its bells on every step,
 //                                                  shortens in a squat, balloons in a fall; the front
-//                                                  hitched up (hitch); the hood's curl bobs a little
+//                                                  hitched (hitch): gathered up into the mitt that
+//                                                  holds it; the hood's curl bobs a little
 //   bell             Bell                          a free pendulum on every step, clonking on the
 //                                                  belly, still while a mitt covers it (hush)
 //   brow             Brow                          worried, hooded to slits (lull), blinks
@@ -56,8 +57,10 @@
 //   moods            (glow channels eyes, halo)    eye colour by mood: calm, hungry, ashamed, lull;
 //                                                  the halo on stress and in the Lull
 //   pole, napkin     props                         drawn from home to hand and back (act.draw: 0 home,
-//                                                  1 in the hand, 2 planted on the ground)
-//   ladle            RightHand (a rig bone)        held upright like a sceptre (act.hold)
+//                                                  1 in the hand, 2 planted on the ground); a prop
+//                                                  that gets planted is carried at its stowed lean
+//   ladle            RightHand (a rig bone)        held like a sceptre (act.hold), leaning forward
+//                                                  and out, clear of his face
 //
 // Everything is made once here; update() and after() allocate nothing (animator.test.js and
 // acting.test.js check it). Glows and the inner light go through the figure's dress API
@@ -92,7 +95,8 @@ export function createActing({ figure, rig, extras, clips }) {
   const ex = {};
   for (const e of extras) ex[e.name] = e;
   const has = (...names) => names.every((n) => ex[n]);
-  const pre = [], post = [];
+  // Controllers' steps before and after the extras, and what each forgets on reset().
+  const pre = [], post = [], resets = [];
 
   // ---- shared state, refreshed at the start of every step ----
   let time = 0, dt = 0, act = null, pose = null, fk = null, run = 0, gait = 0, glide = 0, phase = 0;
@@ -235,6 +239,10 @@ export function createActing({ figure, rig, extras, clips }) {
       mixRGB(col, root, WHITE, burst);
       glowRGB(F.channel || "flame", col, Math.max(dark * (1 - burst), burst), clamp(0.3 + 0.7 * s, 0.2, 2.5));
       dress?.setBounce?.(light * clamp(s * (1 + burst), 0, 6) * (1 - 0.85 * dark * (1 - burst)));
+      // His lights going out darken him too, and the burst lights only the cage and the ground
+      // ahead (rib bars): the skull and the hat brim stay dark.
+      dress?.setKeyDim?.(1 - Math.max(0.5 * dark, 0.85 * burst));
+      dress?.setBurst?.(burst);
     });
   }
 
@@ -269,6 +277,10 @@ export function createActing({ figure, rig, extras, clips }) {
     const hatW = [0, 0, 0, 1], headW = [0, 0, 0, 1];
     let live = false;
     const y = [0, 0], pitch = [0, 0];
+    // Placed somewhere else (maybe turned): the hat starts on the skull again.
+    resets.push(() => {
+      live = false;
+    });
     pre.push(() => {
       qmul(headW, rootRot, fk.rot[B.Head]);
       if (!live || !(dt > 0)) {
@@ -507,7 +519,7 @@ export function createActing({ figure, rig, extras, clips }) {
     if (sk && sk.mode === "spring") {
       sk.spring = makeSpring({ stiffness: 11, damping: 0.4, drag: 0.12, gravity: 0.15, limit: K.Skirt?.lag ?? 12 }, sk.off, [0, -1, 0], 0.5 * rig.leg);
       sk.moved = true;
-      const kick = [0, 0, 0];
+      const kick = [0, 0, 0], balloon = [0, 0];
       pre.push(() => {
         if (stepL || stepR) {
           // Each footfall swings the skirt and its bells to the other side.
@@ -515,19 +527,55 @@ export function createActing({ figure, rig, extras, clips }) {
           for (let c = 0; c < 3; c++) sk.spring.v[c] += kick[c];
         }
         if (impactEdge) sk.spring.v[1] -= 0.8 * scale;
-        const sy = lerp(1, K.Skirt?.squatScaleY ?? 0.7, act[A.squat]);
-        const sxz = 1 + 0.15 * act[A.air] + 0.04 * act[A.squat];
+        // Wider in the air, and ballooning like a bell on the way down (the air pushing up under it).
+        const fall = follow(balloon, act[A.air] * smoothstep(0.3, 2.5, -hipV[1]), 9, 0.7);
+        const sy = lerp(1, K.Skirt?.squatScaleY ?? 0.7, act[A.squat]) * (1 - 0.12 * fall);
+        const sxz = 1 + 0.15 * act[A.air] + 0.04 * act[A.squat] + 0.3 * fall;
         vset(sk.scl, sxz, sy, sxz);
       });
     }
+    // The front panel, hitched (hitch channel): gathered in the mitt that holds it. The clips
+    // put one mitt in front of the belt; the panel swings toward that mitt and is gathered (its
+    // length squashed) to reach it, so the hem is always in the fist, never a board out in front.
     const sf = ex.SkirtFront;
     if (sf) {
       const h = hinge(sf, { stiffness: 7, damping: 0.25, gravity: 0.7, inertia: 1, lo: -85, hi: 15, bounce: 0.25 }, [1, 0, 0], [0, -1, 0.1], 0.4 * rig.leg);
+      sf.moved = true;
+      const panel = 0.76 * rig.leg; // belt to hem
+      const gathered = [1, 0], joint = [0, 0, 0], held = [0, 0, 0];
+      const HANDS = [B.LeftHand, B.RightHand];
       pre.push(() => {
-        h.target = -75 * act[A.hitch] * DEG;
-        h.cfg.stiffness = 7 + 25 * act[A.hitch];
-        if (stepL || stepR) h.speed -= 2.2;
-        if (impactEdge) h.speed -= 4;
+        const k = act[A.hitch];
+        let aim = 0, sy = 1, w = 0;
+        if (k > 0) {
+          // The panel's joint and the nearer mitt's middle, in the hips' frame.
+          qrot(joint, fk.rot[B.Hips], sf.off);
+          vset(joint, joint[0] + fk.pos[B.Hips][0], joint[1] + fk.pos[B.Hips][1], joint[2] + fk.pos[B.Hips][2]);
+          let best = Infinity;
+          for (let n = 0; n < 2; n++) {
+            const hi = HANDS[n];
+            vset(v1, fk.pos[hi][0] - fk.pos[hi - 1][0], fk.pos[hi][1] - fk.pos[hi - 1][1], fk.pos[hi][2] - fk.pos[hi - 1][2]);
+            vnorm(v1, v1);
+            vset(v1, fk.pos[hi][0] + v1[0] * 0.5 * rig.hand - joint[0], fk.pos[hi][1] + v1[1] * 0.5 * rig.hand - joint[1], fk.pos[hi][2] + v1[2] * 0.5 * rig.hand - joint[2]);
+            qrotInv(v1, fk.rot[B.Hips], v1);
+            const d = v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2];
+            if (d < best) {
+              best = d;
+              vcopy(held, v1);
+            }
+          }
+          const yz = Math.sqrt(held[1] * held[1] + held[2] * held[2]);
+          // Only a mitt in front of the panel holds it (not one out at the side or behind).
+          w = k * (1 - smoothstep(0.3, 0.5, Math.abs(held[0]))) * smoothstep(0, 0.08, held[2]);
+          aim = Math.atan2(-held[2], -held[1]);
+          sy = clamp(yz / panel, 0.28, 1);
+        }
+        h.target = aim * w;
+        h.cfg.stiffness = 7 + 40 * w;
+        const g = follow(gathered, lerp(1, sy, w), 16, 0.9);
+        vset(sf.scl, 1, g, 1);
+        if (stepL || stepR) h.speed -= 2.2 * (1 - w);
+        if (impactEdge) h.speed -= 4 * (1 - w);
       });
     }
     const hp = ex[K.HoodPoint?.bone || "HoodPoint"];
@@ -553,8 +601,9 @@ export function createActing({ figure, rig, extras, clips }) {
     const belly = ex[info.belly?.bone || "Belly"];
     let hits = 0;
     pre.push(() => {
-      if (stepL) h.speed -= 4.2;
-      if (stepR) h.speed -= 3;
+      // (Kicked hard enough to swing about 30° in the walk: a 10 px bell must move to be seen.)
+      if (stepL) h.speed -= 6;
+      if (stepR) h.speed -= 4.5;
       if (impactEdge) h.speed -= 4.5;
       // The back limit is where she meets the belly, which moves.
       h.hi = -(belly ? belly.pos[2] / 0.03 : 0) * 8 * DEG;
@@ -604,6 +653,10 @@ export function createActing({ figure, rig, extras, clips }) {
     const prev = [0, 0, 0, 1], spin = [0, 0, 0];
     let live = false;
     const turn = [0, 0];
+    resets.push(() => {
+      live = false;
+      turn[0] = turn[1] = 0;
+    });
     pre.push(() => {
       const q = pose.q[B.Head];
       if (live && dt > 0) {
@@ -715,19 +768,23 @@ export function createActing({ figure, rig, extras, clips }) {
           d.latched = false;
           continue;
         }
-        if (Math.abs(at - 1) <= 0.001) {
+        if (Math.abs(at - 1) <= 0.001 && !d.plant) {
           if (d.state !== 1) dress.attach(d.prop, d.hand);
           d.state = 1;
           d.latched = false;
           continue;
         }
-        if (at < 1) {
-          socketXform(d.home, d.pa, d.ra);
-          socketXform(d.hand, d.pb, d.rb);
+        // A prop that gets planted (the pole) is carried upright: the grip in the hand but the
+        // shaft kept at its stowed lean, so it slides up out of its loop and down behind him
+        // instead of swinging along the forearm through his waist and hat.
+        socketXform(d.home, d.pa, d.ra);
+        socketXform(d.hand, d.pb, d.rb);
+        if (d.plant) qcopy(d.rb, d.ra);
+        if (at <= 1) {
+          if (d.plant) d.latched = false;
           vset(d.pos, lerp(d.pa[0], d.pb[0], at), lerp(d.pa[1], d.pb[1], at), lerp(d.pa[2], d.pb[2], at));
           qslerp(d.rot, d.ra, d.rb, at);
         } else {
-          socketXform(d.hand, d.pb, d.rb);
           if (!d.latched) planted(d);
           if (at >= 1.999) d.latched = true;
           const t = at - 1;
@@ -743,9 +800,14 @@ export function createActing({ figure, rig, extras, clips }) {
   // ---- a prop held upright in the hand (Pomp's ladle like a sceptre) ----
   if (info.ladle?.uprightHand && bones[info.ladle.hand || "RightHand"]) {
     const Ld = info.ladle, i = B[Ld.hand || "RightHand"], bone = bones[Ld.hand || "RightHand"];
-    // Tipped `back` degrees (default 16) in the figure's side plane, so in profile the bowl
-    // stands behind the eye instead of over it (where it reads as a monocle on a stick).
-    const up = qmul([0, 0, 0, 1], qx([0, 0, 0, 1], -(Ld.back ?? 16) * DEG), qnorm([0, 0, 0, 1], Ld.uprightHand));
+    // Tipped `back` degrees in the figure's side plane (negative: forward; default −22), so in
+    // profile the bowl stands clear in front of his face, its rim just under his eyes, instead of
+    // inside the silhouette of his head and collar (tipped back, only the shaft read: a thin
+    // line).
+    // Leant `out` degrees more away from his side (default 22), so in three-quarter views the
+    // bowl stands beside his cheek instead of over his eye.
+    const side = (Ld.hand || "RightHand").startsWith("Left") ? -1 : 1;
+    const up = qmul([0, 0, 0, 1], qaxis([0, 0, 0, 1], 0, 0, 1, side * (Ld.out ?? 22) * DEG), qmul([0, 0, 0, 1], qx([0, 0, 0, 1], -(Ld.back ?? -22) * DEG), qnorm([0, 0, 0, 1], Ld.uprightHand)));
     // Turned `turn` degrees (default 90) about the shaft (hand +z tipped `tilt` toward +y), so
     // the bowl's mouth faces ahead of him and the camera sees its rim, not the red glaze inside.
     const tl = (Ld.tilt ?? 15) * DEG;
@@ -803,9 +865,16 @@ export function createActing({ figure, rig, extras, clips }) {
     },
     /** Props being drawn ({ prop, home, hand, state }). */
     draws,
+    /**
+     * Forget the motion so far (the figure was put somewhere else at once: anim.reset() calls
+     * this): the body's speed, the feet, the hat's own turn, the shadow head's lead, and lookAt
+     * (whoever placed it sets it again if it still wants one).
+     */
     reset() {
       hipLive = false;
       down[0] = down[1] = true;
+      lookAt.on = false;
+      for (let i = 0; i < resets.length; i++) resets[i]();
     },
     /** Before the extra bones: read the pose, set every controller's targets. */
     update(c) {

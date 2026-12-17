@@ -174,7 +174,7 @@ export function footTint(y0, y1, low, amount = 1) {
   return (v, c) => c.lerp(low, amount * (1 - smooth((v.y - y0) / (y1 - y0))));
 }
 
-const X_CHUNK = 12; // metres per chunk along the strip
+const X_CHUNK = 6; // metres per chunk along the strip (12 drew a whole extra chunk for a sliver at the edge of the view)
 
 /**
  * Collects geometries for one material. add() takes the geometry over (pass a clone to reuse

@@ -261,7 +261,9 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *   anim.time, anim.phase, anim.done   where the current clip is (s, 0..1, a one-shot has ended)
  *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
- *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else)
+ *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else),
+ *                                  the acting layer's memories (acting.reset: lookAt cleared) and
+ *                                  the dress's hanging props (dress.reset)
  *   anim.twos                      read/write: hold each pose for TWOS_STEP (see the top of the file)
  *   anim.acting                    the acting layer (acting.js: health, lookAt, ground, events), or null
  *                                  when the figure's info gives it nothing to drive
@@ -580,13 +582,14 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       runExtras(poseOut, dt);
       return poseOut;
     },
-    /** Settle every spring at rest where the figure stands now. */
+    /** Settle every spring (and the dress's hanging props) at rest where the figure stands now. */
     reset() {
       for (const e of extras) {
         if (e.spring) e.spring.live = false;
         if (e.hinge) e.hinge.live = false;
       }
       acting?.reset();
+      figure.dress?.reset?.(); // and the props that hang from others (Stook's tether)
       held = TWOS_STEP; // the next update draws a pose at once
     },
     /** The spring-driven bones (name, rule and state), for debugging and tests. */

@@ -635,18 +635,21 @@ for (const rigKey of Object.keys(RIGS)) {
       assert.ok(closest < 0.45 * span, `clap: the wrists come within ${closest.toFixed(3)} m (shoulders ${span.toFixed(3)} m apart)`);
       assert.ok(front > 0.12, `clap: the hands meet ${front.toFixed(3)} m in front of the chest`);
     }
-    // Woolgather shakes his fists: in front of the chest, between the belly and the head, never overhead.
+    // Woolgather shakes his fists up beside his head: clear of the face (out past the shoulders),
+    // not behind him, above the chest and never overhead.
     {
       const { rig, clips } = clipsFor(rigKey, "werewolf");
       const clip = clips.get("cheer");
       for (const t of times(clip, 60).slice(12, -12)) {
         clips.sample("cheer", t, pose);
         poseFK(rig, pose, fk);
+        const half = dist(fk.pos[B.LeftArm], fk.pos[B.RightArm]) / 2;
         for (const hand of [B.LeftHand, B.RightHand]) {
-          const v = inFrameOf(fk, hand, B.Spine2);
-          assert.ok(v[2] > 0.1, `shake: fist ${v[2].toFixed(3)} m in front of the chest at ${t.toFixed(2)} s`);
-          assert.ok(fk.pos[hand][1] < fk.pos[B.Head][1], `shake: fist below the head at ${t.toFixed(2)} s`);
-          assert.ok(fk.pos[hand][1] > fk.pos[B.Spine][1], `shake: fist above the belly at ${t.toFixed(2)} s`);
+          const h = inFrameOf(fk, hand, B.Head), c = inFrameOf(fk, hand, B.Spine2);
+          assert.ok(Math.abs(h[0]) > half, `shake: fist ${Math.abs(h[0]).toFixed(3)} m beside the head (shoulders ${half.toFixed(3)}) at ${t.toFixed(2)} s`);
+          assert.ok(c[2] > -0.05, `shake: fist ${c[2].toFixed(3)} m in front of the chest at ${t.toFixed(2)} s`);
+          assert.ok(fk.pos[hand][1] < fk.pos[B.Head][1] + 0.08, `shake: fist not overhead at ${t.toFixed(2)} s`);
+          assert.ok(fk.pos[hand][1] > fk.pos[B.Spine2][1], `shake: fist above the chest at ${t.toFixed(2)} s`);
         }
       }
     }

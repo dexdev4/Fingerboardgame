@@ -91,7 +91,7 @@ async function boot() {
 
   const camera = new THREE.PerspectiveCamera(34, view.width / view.height, 0.1, 400);
   const director = createDirector(camera);
-  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier, twos: query.get("twos") === "1", light: stage.keyLight });
+  const troupe = createTroupe(stage.scene, figures, CAST, { tier: view.tier, twos: query.get("twos") === "1", light: stage.shadowLight });
   // Each idles in its own time: start their idle loops at different points.
   troupe.actors.forEach((a, i) => a.anim.update(2.3 + i * 3.7));
   const keys = createKeys();
@@ -250,6 +250,7 @@ async function boot() {
         size: [view.width, view.height],
         calls: s.calls,
         triangles: s.triangles,
+        redraw: { ...s.redraw }, // the last frame that redrew the shadow map (with its shadow pass)
         programs: s.programs,
         geometries: info.memory.geometries,
         textures: info.memory.textures,
@@ -273,6 +274,7 @@ async function boot() {
     /** Hooks for the browser test. */
     test: {
       placeHero: (x) => screens.stroll.place(x),
+      redrawShadows: () => view.updateShadows(),
       loseContext: () => view.renderer.forceContextLoss(),
       restoreContext: () => view.renderer.forceContextRestore(),
       go,

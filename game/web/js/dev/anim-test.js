@@ -22,6 +22,11 @@
 //   &rig=stubby|lanky       re-proportion the skeleton (short legs and a wide frame, or long thin
 //                           limbs) to check the clips' maths; the mesh's rigid pieces follow their
 //                           bones but keep their sizes, so look at it with &bones=1
+//   &ppm=64                 a fixed scale, pixels per metre (each tile is then as tall as the
+//                           canvas / rows; the default fits the figure)
+//   &glow=1                 only what gives light: no lights, floor, rim or eye pips, a black
+//                           ground, so what remains is the light inside and what it lights (the
+//                           hero's flame acceptance test, tests/browser/e2e.mjs)
 // Sets body[data-ready] when drawn, and data-calls / data-triangles (one figure, one view).
 
 import * as THREE from "three";
@@ -40,6 +45,7 @@ const rows = Math.max(1, Number(q.get("rows") || 1));
 const live = q.get("live") === "1", onion = q.get("onion") === "1";
 const showBones = q.get("bones") === "1", clay = q.get("clay") === "1";
 const playSpeed = Number(q.get("speed") || 1);
+const ppm = Number(q.get("ppm") || 0), glowOnly = q.get("glow") === "1";
 const YAW = { side: 90, front: 0, q: 35, qL: -35, back: 180, top: 0 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -52,14 +58,16 @@ renderer.info.autoReset = false;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-const BG = new THREE.Color(0x5a5f73);
-scene.add(new THREE.HemisphereLight(0xdfe4ff, 0x4a4038, 1.5));
-const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.4);
-keyLight.position.set(2, 4, 5);
-scene.add(keyLight);
-const rim = new THREE.DirectionalLight(0x9db4ff, 1.4);
-rim.position.set(-3, 2.5, -4);
-scene.add(rim);
+const BG = new THREE.Color(glowOnly ? 0x000000 : 0x5a5f73);
+if (!glowOnly) {
+  scene.add(new THREE.HemisphereLight(0xdfe4ff, 0x4a4038, 1.5));
+  const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.4);
+  keyLight.position.set(2, 4, 5);
+  scene.add(keyLight);
+  const rim = new THREE.DirectionalLight(0x9db4ff, 1.4);
+  rim.position.set(-3, 2.5, -4);
+  scene.add(rim);
+}
 
 // The floor: a slab whose top is y = 0, with a tick every 25 cm and a taller one every metre.
 const floor = new THREE.Group();
@@ -74,11 +82,15 @@ const floor = new THREE.Group();
     m.position.set(i * 0.25, i % 4 ? -0.015 : -0.035, 0);
     floor.add(m);
   }
+  floor.visible = !glowOnly;
   scene.add(floor);
 }
 
 const figure = await makeFigure(key);
 scene.add(figure.root);
+// The rim is emissive (it would outline the figure in the dark) and the eye pips are not the light inside.
+const darkGlows = glowOnly ? Object.keys(figure.info.glow || {}).filter((name) => /pip|eye/i.test(name)) : [];
+if (glowOnly) for (const m of figure.meshes) if (m.material.userData?.uniforms?.uRimPower) m.material.userData.uniforms.uRimPower.value = 0;
 /** Made-up proportions (the same as tests/unit/animator.test.js), left side; the right mirrors it. */
 const RIGS = {
   stubby: {
@@ -110,6 +122,7 @@ let anim = createAnimator(figure, PROFILES[profileKey] || PROFILES.dummy);
 function tick(dt) {
   anim.update(dt);
   figure.dress?.update?.(dt);
+  for (const name of darkGlows) figure.dress.glowRGB(name, 0, 0, 0, 1, 0);
 }
 
 // Skeleton overlay: a line per bone to its parent, and the sole of each foot.
@@ -159,7 +172,7 @@ const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
 /** Frame the figure in a viewport of w×h pixels, centred on world x = cx (and `span` metres wide if given). */
 function aim(w, h, cx, span) {
   const top = height * 1.5, bottom = -height * 0.13;
-  let halfH = (top - bottom) / 2, halfW = halfH * (w / h);
+  let halfH = ppm ? h / ppm / 2 : (top - bottom) / 2, halfW = halfH * (w / h);
   if (span && halfW < span / 2) {
     halfW = span / 2;
     halfH = halfW / (w / h);

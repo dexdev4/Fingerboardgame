@@ -19,7 +19,9 @@ export const PALETTE = Object.freeze({
   mist: 0x7a9185, // drifting ground fog: a little lighter than the air behind it, the same teal-grey
 
   // Lights. The moon is the key (cool, from the upper back-left), the hemisphere a violet fill.
-  light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a },
+  // castKey: the cast's own key from the camera side (ui/troupe.js, dress.setKey), so their
+  // palettes survive the back-lit night: near-white bone stays near-white, slate stays grey.
+  light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a, castKey: 0xdfe6ff },
 
   ground: {
     lane: 0x878070, // the trodden strip the cast walks on: dusty, a touch warm under the cold light

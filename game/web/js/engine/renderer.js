@@ -12,7 +12,8 @@
 //
 //   const view = createRenderer(canvas, { quality, exposure });   // quality: "high" | "low" | "auto"
 //   view.tier                       "high" | "low" (the quick guess below, unless quality forces it)
-//   view.render(scene, camera)      draws and keeps view.stats (calls, triangles of the last frame)
+//   view.render(scene, camera)      draws and keeps view.stats (calls, triangles of the last frame;
+//                                   stats.redraw: the same for the last frame that redrew the shadow map)
 //   view.frame(frameMs, busyMs)     feed every frame's timing; it adjusts the pixel ratio
 //   view.updateShadows()            redraw the shadow map with the next frame
 //   view.resize()                   after the window changes (main.js calls it)
@@ -74,7 +75,7 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
   let level = res.level;
 
   let width = 0, height = 0;
-  const stats = { calls: 0, triangles: 0, points: 0, programs: 0, geometries: 0, textures: 0, frameMs: 16.7, missRate: 0, pixelRatio: ladder[level], steps: 0 };
+  const stats = { calls: 0, triangles: 0, points: 0, programs: 0, geometries: 0, textures: 0, frameMs: 16.7, missRate: 0, pixelRatio: ladder[level], steps: 0, redraw: { calls: 0, triangles: 0, frames: 0 } };
   let lost = false, pending = false;
 
   function resize() {
@@ -113,10 +114,17 @@ export function createRenderer(canvas, { quality = "auto", exposure = 1, maxPixe
 
   function render(scene, camera) {
     if (pending) resize();
+    const redraw = renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate;
     renderer.render(scene, camera);
     const info = renderer.info;
     stats.calls = info.render.calls;
     stats.triangles = info.render.triangles;
+    if (redraw) {
+      // A frame that redraws the shadow map also draws its depth-only shadow pass.
+      stats.redraw.calls = stats.calls;
+      stats.redraw.triangles = stats.triangles;
+      stats.redraw.frames++;
+    }
     stats.points = info.render.points;
     stats.programs = info.programs ? info.programs.length : 0;
     stats.geometries = info.memory.geometries;
