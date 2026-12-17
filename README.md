@@ -213,24 +213,50 @@ By default it signs with a debug key (`~/.android/debug.keystore`, created if mi
 
 ## The Unlit Fallows (the game)
 
-`game/` holds a dark, gothic-whimsical 3D side-scroller for Android: a moonlit harvest valley where the lamps have gone out. Its first milestone is the cast:
+`game/` holds a dark, gothic-whimsical 3D side-scroller for Android: a moonlit harvest valley where the lamps have gone out. The cast:
 
-- **Stook**, the hero: the valley's dead lamplighter, hung up as its scarecrow. He is a skeleton in a patched scarecrow coat and straw hat, with the last hearth flame burning in his ribs and a snuffer pole on his back.
+- **Stook**, the hero: the valley's dead lamplighter, hung up as its scarecrow. He is a skeleton in a patched scarecrow coat and straw hat, with the last hearth flame burning in his ribs and his old lamp-pole, re-cut as a bo staff, slung across his back.
 - **Pomp** (Pompiliu Ciorbă, Acting Count Dwindle): the castle cook. He is a short, round vampire drowning in a traditional Transylvanian count's suit, carrying a soup ladle. He casts no shadow.
 - **Old Woolgather**: a tall, heavy werewolf shepherd in a tattered brown frock, with his lost flock's bells hung on him. His shadow is an upright wolf.
 
-The game has a title screen, a cast gallery (turntable, zoom and every move, including each character's signature), and a side-on stroll where you lead Stook and the other two follow. Gameplay builds on the same modules next.
+The game has a title screen, a cast gallery (turntable, zoom and every move, including each character's signature), a side-on stroll where you lead Stook and the other two follow, and the first level, **The Last Field** ("Into the fields" on the title screen).
+
+### How to play
+
+It is mostly a sneaking game. Stook crosses a dark field full of the Unburied, the valley's dead who were never buried, and relights its three street lamps. The last lamp ends the level. He can fight, and a good or lucky player survives a fight, but with the staff the dead are very hard to kill. The safest way past them is not to be seen.
+
+- **The flame is your health.** There is no health bar: the candle in Stook's ribs shrinks as he is hurt. It heals in a relit lamp's light and while he hangs hidden on his staff. When it goes out he relights at the last lamp he lit, and every zombie not laid to rest goes back to where it started.
+- **Be dark and slow.** Running is seen and heard from further off; walking is quieter; cupping the flame makes him slower and much harder to see and hear. A zombie's violet eyes, and the mark over its head, show how much it has noticed.
+- **Hide as a scarecrow.** Hold Hands: he drives his staff into the ground, climbs on and hangs from its hook as a scarecrow. Zombies that did not see him do it walk past. One that watched him climb up drags him down, and one walking right into the staff finds him. Get down with Drop, Leap off, or Attack for **Strike a Light**, a burst of light that blinds every zombie near him.
+- **Fight if you must.** Draw the staff for a three-hit string (Jab, Sweep, Crook). Dodge hops away; Dodge while holding toward an attacker parries, which staggers it and opens it to a knockdown. Watch the wind-ups: the Thresher's overhead cannot be parried. One zombie at a time is survivable; two at once usually are not.
+- **Lamps** are checkpoints and safe zones: the dead do not step into their light.
+- **The irons**, a cold-iron shoe for the staff, are the late-game weapon: any hit with them lays a zombie to rest. The first level only shows them behind the lych-gate's bars; `?screen=play&weapon=irons` lets you try them now.
+
+| | Touch (landscape, both thumbs) | Keyboard |
+|---|---|---|
+| Walk / run | ◀ ▶ (tap then hold again to run), Run toggle | ← → or A D; Shift held or R to toggle |
+| Cup the flame | Cup (tap toggles, hold for while held) | C |
+| Jump; leap off the post | Jump | Space, W or ↑ |
+| Attack; Strike a Light on the post; shake free when grabbed | Attack | J or X |
+| Dodge (toward an attacker with the staff drawn: parry) | Dodge | K or Z; L to parry |
+| Hands: hold to plant and hide or lift the gate latch; tap to light a lamp, climb a post, pull the staff out or drop off | Hands (its icon shows which) | E |
+| Draw or sling the staff | Staff | F |
+| Pause | ❚❚ or Android's Back | Esc or P |
+
+The full design, with every number, is `game/docs/play-design.md`.
+
+### How it is built
 
 It works like PocketMocap: a three.js web app in `game/web` (plain ES modules, no bundler) inside a thin Java WebView shell in `game/android`. The characters share PocketMocap's 22-bone rig plus up to 12 extra bones each (jaws, eyes, hat, coat flaps, cape, train, ears, tail, bells). They are sculpted in code: signed distance fields are meshed with marching cubes and baked to GLB by `game/tools/sculpt.py`, so there is no downloaded art.
 
-- Design: `game/docs/character-bible.md`
+- Design: `game/docs/character-bible.md` (the look) and `game/docs/play-design.md` (how it plays)
 - How the code fits together: `game/docs/ARCHITECTURE.md`
 - How to sculpt a character: `game/tools/SCULPTING.md`
 
 ```bash
 npm run game:vendor        # copies three.js into game/web/vendor (not committed)
 npm run game:serve         # http://localhost:8090
-npm run game:test          # unit tests (animation, acting, dress, characters, engine)
+npm run game:test          # unit tests (animation, acting, dress, characters, engine, the play sim and its bots)
 npm run game:test:browser  # end-to-end in headless Chromium, with the draw-call/triangle budget
 npm run game:apk           # build/unlit-fallows.apk (same tools as the PocketMocap APK)
 python3 game/tools/bake_characters.py [keys]   # re-bake characters (numpy, scipy, scikit-image, fast-simplification)

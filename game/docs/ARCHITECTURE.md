@@ -5,9 +5,12 @@ three.js, plain ES modules with an import map, no bundler, no framework) inside 
 WebView shell (`game/android`), the same way PocketMocap is built. Everything is procedural or
 sculpted by our own tools: no downloaded art, no textures, no fonts, no network at run time.
 
-This first milestone is **the cast**: the three characters, shown on a moonlit stage (title
-screen, cast gallery with turntable and animations, and a short side-on "stroll" that shows them
-at game size). Gameplay comes next and builds on the same modules.
+The app has the cast, shown on a moonlit stage (the title screen, a cast gallery with turntable
+and animations, and a short side-on "stroll" that shows them at game size), and the game itself:
+the play screen and its first level, "The Last Field", where Stook sneaks, hides as a scarecrow on
+his bo staff and fights the Unburied. `game/docs/play-design.md` is the design of play as built
+(controls, moves, stealth, combat, the level), `game/docs/character-bible.md` the characters', and
+this file the code's.
 
 ## Layout
 
@@ -25,20 +28,48 @@ game/web/js/render/materials.js   character materials + pattern shader, glow mat
                                materials (shadow map only, or a planar projected shadow)
 game/web/js/render/palette.js     the world's colours as one object
 game/web/js/render/film.js     createFilm(): vignette + stop-motion grain, the last draw of every frame
-game/web/js/chars/cast.js      CAST (array: key, name, role, profile, blurb, abilities, rim, innerLight?,
-                               glow?, stowSide?, standIn), castEntry, loadModel, makeFigure (falls back to
-                               "dummy" with a warning), figureFromModel, leanStowed
+game/web/js/chars/cast.js      CAST (array: key, name, role, profile, blurb, card, abilities, rim,
+                               innerLight?, glow?, standIn), castEntry, loadModel, makeFigure (falls back
+                               to "dummy" with a warning), figureFromModel, measureHead, shareSkeleton,
+                               leanStowed (kept for older infos: no entry applies it)
+game/web/js/chars/enemies.js   ENEMIES (the Unburied: laidout, thresher, gleaner; key, name, profile, rim,
+                               rimPower, standIn), enemyEntry, makeEnemy, ENEMY_KEY (their key light)
 game/web/js/chars/dress.js     dressFigure: a figure's materials, look at rest (glows, inner light),
-                               props on sockets or on other props, swinging props, shadow mode
+                               props on sockets or on other props (`hidden` ones until shown),
+                               swinging props, shadow mode
 game/web/js/chars/testposes.js sculpt-check poses, incl. "rest" (the model's own stance, restPose)
 game/web/js/chars/quat.js      quaternion/vector helpers on plain arrays (pure, runs in node)
-game/web/js/chars/clips.js     procedural animation clips (pure, runs in node)
-game/web/js/chars/profiles.js  per-character animation personality (pure data)
-game/web/js/chars/animator.js  createAnimator(figure, profile): blends clips, drives bones, springs
-game/web/js/chars/acting.js    createActing: what the extra bones, glows, inner light and props do
-                               (controllers chosen by the model's info fields; pure, runs in node)
-game/web/js/world/stage.js     createStage(opts): the moonlit diorama (backdrop, ground, props, atmosphere)
+game/web/js/chars/clips.js     procedural animation clips, the clip kit for clip makers, carry layers
+                               (pure, runs in node)
+game/web/js/chars/moves.js     Stook's own clips: the staff, the hide, the hits he takes, the lamp
+                               work, the rebuilt signature (moveClips; pure)
+game/web/js/chars/undead.js    the Unburied's profile overrides (UNDEAD) and clips (undeadClips; pure)
+game/web/js/chars/staff.js     STAFF: the bo staff's numbers (length, grips, hook, sling, guard, hold,
+                               plant), slingPitch, postFit (pure)
+game/web/js/chars/profiles.js  per-character animation personality (pure data), mergeProfile,
+                               profileFor (cast and enemy keys)
+game/web/js/chars/animator.js  createAnimator(figure, profile, { twos, extra }): blends clips (arm
+                               fades, `at`, `armFade`), carry layers, drives bones, springs
+game/web/js/chars/acting.js    createActing: what the extra bones, glows, inner light and props do,
+                               Stook's bo staff, the Unburied's eyes (controllers chosen by the
+                               model's info fields; pure, runs in node)
+game/web/js/play/sim.js        createSim: the game as a fixed-step simulation (1/60 s a step), its event
+                               ring and counts, the test hooks (pure, runs in node)
+game/web/js/play/hero.js       Stook's state machine: moves, the staff's place, flame, light, noise,
+                               the hide, lamps, the gate, the grab, death and relight; heroPresentation
+game/web/js/play/brain.js      the Unburied's minds: alert levels, actions, spacing; foePresentation
+game/web/js/play/perception.js sight, the detection meter, feel, hearing, decay
+game/web/js/play/combat.js     hits both ways: swings, parries, i-frames, grabs, the last ember
+game/web/js/play/foes.js       FOES: the three variants as data (speeds, senses, rot, attacks, pick)
+game/web/js/play/weapons.js    WEAPONS (staff, irons), WEAPON_RULES, hitOutcome
+game/web/js/play/frames.js     HERO_FRAMES, HERO_TIMERS, FOE_FRAMES, FOE_TIMERS: every action's frames
+game/web/js/play/rules.js      NUMBERS (every other tunable number), makeRng (seeded luck)
+game/web/js/play/level.js      the level format, LEVEL1 "The Last Field", validateLevel
+game/web/js/world/stage.js     createStage(opts): the moonlit diorama (backdrop, ground, props, atmosphere),
+                               layout "stroll" or "fallow"
 game/web/js/world/props.js     the set dressing; GATE_X = the field gates that close the lane's ends
+game/web/js/world/fallow.js    buildFallow: the first level's props from LEVEL1 (lamps, posts, decoys,
+                               hedges, fence, stile, pen, the gate, the lych-gate), beacons and gate
 game/web/js/ui/dom.js          h() element builder, hand-cut shapes (cut), sketched frames, icons
 game/web/js/ui/logo.js         the paper-cut "The Unlit Fallows" logo (SVG; a short first word is set small above)
 game/web/js/ui/troupe.js       createTroupe: an Actor per cast member (walk/run/jump/turn, dimming,
@@ -57,6 +88,9 @@ game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, mo
                                landing squash (anim.info `dip`, `sink`), the face held still and
                                the camera quick (0.06 s), so the head stays between the top bar and
                                the band
+game/web/js/ui/play.js         the play screen: runs the simulation and shows it (createPlay; below)
+game/web/js/ui/playpad.js      the play screen's touch controls (createPlaypad)
+game/web/js/ui/marks.js        the detection markers: one instanced draw of eye glyphs and edge chevrons
 game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera); the
                                followers keep the bible's formation (Pomp 1.2 m ahead in the near
                                lane, Woolgather 1.5 m behind in the far lane), places measured from
@@ -75,14 +109,23 @@ game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, lead
                                passing him)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
 game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK); anim-test
-                               takes &ppm=64 (fixed pixels per metre) and &glow=1 (black, unlit: only
+                               takes &ppm=64 (fixed pixels per metre), &glow=1 (black, unlit: only
                                the light inside and what it lights stay bright; the e2e flame test:
                                a pixel at 96+ in 80% of 16 walk frames, at least 5 a frame on
-                               average)
-game/web/assets/characters/    <key>.glb: stook, pomp, woolgather (baked by game/tools/characters/<key>.py)
-                               and dummy.glb, the test puppet that stands in for a missing model
+                               average), &carry=staff|cup (a carry layer), &post=1 (a planted
+                               reference staff fed to acting.post) and &rise=0.17 (the root raised as
+                               on the post); stage-test takes &layout=fallow, &lamps=k,k,k, &gate=open,lift
+                               and &figs=key:x:z:yaw:pose,... (cast or Unburied on the stage)
+game/web/assets/characters/    <key>.glb: stook, pomp, woolgather, laidout, thresher, gleaner (baked by
+                               game/tools/characters/<key>.py; the Unburied on the kit _undead.py) and
+                               dummy.glb, the test puppet that stands in for a missing model (the APK
+                               ships it only while a CAST or ENEMIES key has no model)
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, pageshot.mjs, vendor.mjs, serve.mjs
-game/tests/unit/*.test.js      node --test (npm run game:test)
+game/tests/unit/*.test.js      node --test (npm run game:test); the play logic's are play-*.test.js
+                               (frames, hero, hide, combat, brain, perception, weapons, level and its
+                               bots, alloc), the characters' kit, arms, moves, staff, enemies and undead,
+                               the field's fallow
+game/docs/                     ARCHITECTURE.md (this), character-bible.md, play-design.md
 game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test:browser); its last
                                part runs a 844×390 phone at 2.6× on Playwright's fake clock (frames
                                of 1/60 s): heads at zoom 100 and through a jump, the band under the
@@ -90,7 +133,10 @@ game/tests/browser/e2e.mjs     Playwright run of the real app (npm run game:test
                                turn and a stop, the scarecrow's cross clear of heads. Hooks:
                                game.debug() (actors[].steps: footfalls so far, none in a glide),
                                game.test.headOnScreen(i) (chin, snout, crown, eyes and the head's
-                               box in CSS px), game.test.poleOnScreen() (the cross's rectangle)
+                               box in CSS px), game.test.poleOnScreen() (the cross's rectangle).
+                               Then the play screen on a 873×393 phone, stepped through
+                               game.test.play (below): controls, sneaking, hiding, a fight with hit
+                               stop, death and relight, pause, the end card, the irons, the budget
 game/android/                  WebView shell + build.sh (npm run game:apk → build/unlit-fallows.apk)
 ```
 
@@ -109,7 +155,11 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   never as joint positions; the hips' height comes from the figure (`figure.rest.Hips.y`).
 - **Cast keys**: `stook` (Stook, the scarecrow lamplighter and hero: profile `hero`), `pomp`
   (Pomp, the acting count: `vampire`), `woolgather` (Old Woolgather, shepherd and wolf:
-  `werewolf`); `profileFor(key)` maps them, anything else gets `dummy`. The model file is `assets/characters/<key>.glb`. Rim colours (CAST `rim`): Stook
+  `werewolf`); `profileFor(key)` maps them, anything else gets `dummy`. The model file is `assets/characters/<key>.glb`.
+  The Unburied are not cast: their keys `laidout`, `thresher` and `gleaner` are in ENEMIES
+  (chars/enemies.js), which the gallery and the stroll never see; `profileFor` gives each its
+  own profile (the base with undead.js's `UNDEAD` overrides) and the play screen makes them with
+  `makeEnemy`. Rim colours (CAST `rim`): Stook
   0xffb36b, Pomp 0xa9b4d4, Woolgather 0xb8c4d8 (a cooler blue turned his slate head blue). Its
   strength is `rimPower` (default 0.55); Pomp's is a cool 0.24, because so much of a ball is at a
   grazing angle that a pink rim washed his pale face and waistcoat pink and outlined the whole
@@ -149,12 +199,11 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   off (from his CAST `glow`, because his model's mood table did not survive the bake; his CAST
   `info.moods` puts the table back for the acting layer: figureFromModel merges a CAST entry's
   `info` under the model's). Props sit
-  where the info says: Stook's pole stowed on his back with the tether hanging from its nail,
-  Pomp's ladle in his right hand and his napkin in its pocket; Woolgather holds nothing. Stook's
-  CAST `stowSide` (14) leans the stowed pole that many degrees toward his left seen from the front
-  (`leanStowed`, about the pole's foot in its loop): the bake's 9° to his right put the shaft
-  straight out of the hat's crown like a mast. The tether's socket moves with the nail but keeps
-  its turn, so it still hangs plumb.
+  where the info says: Stook's bo staff slung across his back (the `stowed` socket on Spine2: the
+  foot behind his left hip, the tip over his right shoulder, chars/staff.js STAFF.stow) with the
+  tether hanging from its nail and the irons (`info.irons`: hidden, on the staff's foot) unseen
+  until earned; Pomp's ladle in his right hand and his napkin in its pocket; Woolgather holds
+  nothing. The tether's socket moves with the nail but keeps its turn, so it still hangs plumb.
 - **Acting** (chars/acting.js, made by the animator: `anim.acting`, null for a figure whose info
   has none of the fields below, e.g. the test puppet): controllers that make the extra bones,
   glows, the inner light and the props act. Each is chosen by an info field and reads its
@@ -180,12 +229,17 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   | `brow` | Brow | worry `pitch[0]`, `slits` in the Lull, blinks to `shut`, roll drift |
   | `shadowHead` | ShadowHead | the head's turn extrapolated `lead` s ahead, plus a turn toward `acting.lookAt(p)` |
   | `moods` | eyes and halo channels | calm → hungry → ashamed → lull colours and gains; the halo on stress and in the Lull |
-  | `pole`, `napkin` | props | drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body). A prop that gets planted is never attached to the hand: it is carried at its stowed lean with its grip at the hand (`placeProp`), so the pole slides up out of its loop and down behind him instead of swinging along the forearm through his waist and hat (`draws[i].state` 0 → 2 → 0) |
+  | `pole.bo` | the pole prop | Stook's bo staff (see "The bo staff" below): slung (the stowed socket, turned back against (1 − `pitchFollow`) of the chest's pitch about the upper sling loop, plus a cone spring ≤ `spring`°), in the right fist or both hands (draw 1, grip), planted at `acting.post` or lying there (draw 2, `postLie`); the hat tips forward on the post (hang) |
+  | `pole`, `napkin` | props | (a pole without `bo`, and Pomp's napkin) drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body). A prop that gets planted is never attached to the hand: it is carried at its stowed lean with its grip at the hand (`placeProp`) (`draws[i].state` 0 → 2 → 0) |
+  | `alertEyes` | glow channels (pipL, pipR) | the Unburied's pips: `colours` and `gains` by awareness (the larger of act alert and `acting.alert`, 0 unaware .. 1 hunting, blended between rows), `blind` (0.1) gain while dark (Strike a Light's blindness) |
   | `ladle` | RightHand | while the hold channel is on, the hand turns the prop from `uprightHand` tipped `back` (default −50°: forward), leant `out` (16°) away from his side and turned `turn` (90°) about the shaft, so it is carried sloped forward at the shelf with its rim, not its glaze, to the camera. A chin ceiling runs after that and after the clip's own hand (`post`, hold on or off): the bowl's top (its middle `bowlAt` less the `bowl` radius 0.055) stays `faceClear` m (default 0.03) under his chin and snout as posed (figure.head; without one, `clear` m under the lower pupil of `info.thirst.pupils.bones`), turning it down at most to `lowest` (70°) below level; when the fist comes up past the chin line (jump, cheer, hurt, Full Height) the ladle is lowered to his side, down, out and a little forward. So in profile no part of it crosses his face; `acting.test.js` checks every clip (shaft and bowl outside the face, bowl under the chin and eyes, forward of him in idle, walk and run) |
 
   Clips talk to it through the pose's **act channels** (`ACT` in clips.js, `pose.act[A.name]`,
   0..1 and blended like everything else): hurt, startle, air, impact, squat, joy, charge, burst,
-  dark, gape, rise, hunger, glare, hush, hitch, lull, fuss, hold, draw (0..2), look (−1..1).
+  dark, gape, rise, hunger, glare, hush, hitch, lull, fuss, hold (0..2: Stook's grip point on the
+  staff), draw (0..2: slung, in hand, on the ground), look (−1..1), grip (the left hand on the
+  staff), cup (the mitt over the flame: flame ×0.35, light ×0.6), hang (hung on the post: light
+  ×0.12) and alert (an Unburied's awareness, its pips).
   `pose.grow` lengthens the thighs and shins (Pomp's Full Height) and `pose.headUp` lifts the head
   off the neck (Stook's skull pop), both through poseFK. Extra bones have a mode: `spring` (a cone
   spring, optionally turned first by `pre` and kept above a `floor` height), `hinge` (one axis:
@@ -194,13 +248,70 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   the pose's joints are known and before the extras step, and `acting.after` once they have
   (the right sole, the held ladle and the props). Glows go through `dress.glowRGB`, the inner light
   through `dress.setBounce` (× `setBounceDim`), props through `dress.attach`/`dress.placeProp`.
+  The animator's marks reach it through `acting.onMark` (an attack's `active` counts a swish).
   Everything is made at creation; update and after allocate nothing (acting.test.js checks it).
   `acting.reset()` (called by `anim.reset()`, after a figure is placed somewhere else) forgets the
   motion so far: the body's speed and feet, the hat's own turn, the shadow head's lead and
   `lookAt` (whoever wants one sets it again); `dress.reset()` settles the hanging props.
-- **Pure logic is three-free.** `quat.js`, `clips.js`, `profiles.js` and the blending core use
-  plain arrays (`[x, y, z, w]` quaternions) so `node --test` can run them; only thin adapters
-  touch three.js objects.
+- **The bo staff** (chars/staff.js `STAFF`, the acting layer's `pole.bo` controller): 1.825 m from
+  the foot to the bell's button, grips at 0.62 (rear, right fist) and 1.10 (front, left), the
+  hook's throat 0.15 below the tip, planted 0.08 deep and 0.15 behind the lane. The baked model
+  (`info.pole.bo`, `_stook_pole.py`; the sling in `_stook_cloth.py`, `info.sling`) carries the same
+  numbers and staff.test.js checks them against the GLB, so change both together. The controller
+  has three states, `acting.staff.state`: SLUNG 0, HAND 1, GROUND 2. Slung → hand only when a
+  clip's draw rises with the right fist on the staff where it hangs (within 0.15 m), or after a
+  drawn clip has played over it for 0.75 s; hand → ground travels from the fist to `acting.post`
+  as draw goes 1 → 2 (a thunk); ground → hand when draw falls from 2 with the fist near the
+  shaft. Anything else between slung and the ground is a **latch**: it switches at once when the
+  post is set or cleared, never through the hand. A cut (draw jumping ≥ 0.5 in a step) puts it
+  where draw says. `acting.post` is where the sim's staff stands or lies, in root space (its y is
+  not used: the ground is `acting.ground`); `postLie` 1 lays it flat (the heap).
+- **The play simulation** (play/): the game is a fixed-step simulation at 1/60 s a step, pure
+  and three-free, made in `createSim` and stepped by `sim.step()`. All luck goes through
+  `sim.rng` (`makeRng(seed)`, mulberry32), so a seed replays a run exactly. Tunable numbers live
+  in two places only: frame counts in `play/frames.js` and everything else in `play/rules.js`
+  (`NUMBERS`); a test that wants other numbers passes its own copy to `createSim({ numbers })`.
+  The Unburied's differences are data in `play/foes.js`; the brain has no special case per
+  variant. Weapons are data too (`play/weapons.js`): only `WEAPON_RULES` can lay a foe to rest in
+  one hit. Gameplay is never driven from the view: ui/play.js reads `heroPresentation` and
+  `foePresentation` (the clip, `at`, `armFade`, the carry) and plays what they say, with no
+  `onDone` and no marks deciding anything.
+- **Frame data has one source.** `play/frames.js` (`HERO_FRAMES`, `HERO_TIMERS`, `FOE_FRAMES`,
+  `FOE_TIMERS`) gives every action's length, windows and marks. The sim counts frames against it,
+  and the clips read the same tables: every clip the game plays for an action is that action's
+  `total` frames long and has its marks (plus the first frame of each window) where the sim does
+  the thing; moves.test.js and undead.test.js compare them to 1/120 s. A change of frames changes
+  the clips with it (moves.js, undead.js), never one without the other.
+- **Arm smoothness.** No arm bone (Shoulder, Arm, ForeArm, Hand) turns more than **15° in a frame,
+  or 8° about itself**, measured in the chest's frame at 60 fps, outside a clip's `snaps` (the
+  windows where a clip snaps the body on purpose: the jump's push, the hurt's jolt). The cheer
+  may reach 25°/25°. arms.test.js checks it on Stook's real model driven like the stroll (18
+  scripted moments: gait changes, stops, turns, jumps, a hit, the cheer), moves.test.js on every
+  move including the signature, and the other characters' clips stay within 2° a frame of what
+  they were before the rule. How it is kept:
+  - `anim.play`: the arms fade over at least `ARM_FADE` (0.2 s), and over `ARM_LAG` (1.5)× the
+    body's fade between ground loops (walk, run, sneak, idle); out of the air (fall → land) over
+    at least `AIR_ARM_FADE` (0.35 s); into the air the fades stay short, keeping the arms' fold.
+    A cut into an unfinished fade keeps it running underneath (a clip shown less than 5% is
+    swapped instead). `armFade` overrides it per call: a combat move with the staff in hand
+    starts from the guard, so its arms may move with the body.
+  - Arm spec: `a.pole` (same frame as `at`, its length up to 1 is its weight) is the way the
+    elbow points. A second `reachTo` in the same frame hands over rather than replacing.
+  - The fold (`in`) leans on the forward axis while the arm passes shoulder height (`keepIn`
+    switches that band off; in the air `in = fwd + FOLD_AIR`, 20°), so a bent arm raised through
+    level turns its fold smoothly instead of flipping it.
+  - Hold: `pole`. Stook's run hold grips the crown's side; taking hold of the hat or letting go
+    (the clips' `viaArm` differ) the hand goes round by his side over at least `VIA_FADE` (0.7 s).
+  - The gait swing is a quadratic blend with a smooth middle (no corner at mid-swing).
+- **The Unburied's look** (chars/enemies.js): the shared rig plus a Jaw and at most one cloth
+  spring, at most 7,500 triangles in at most three material slots (laidout 6,396, thresher 7,268,
+  gleaner 7,256 triangles, two primitives each), a cool moonlit rim (0x7d86a8 × 0.45), the cast
+  key at `ENEMY_KEY` (0.45, under the cast's 0.7 so Stook wins the read), a blob shadow, and two
+  corpse-violet eye pips on glow channels that never pour light (`alertEyes`). No warm orange.
+- **Pure logic is three-free.** `quat.js`, `clips.js`, `profiles.js`, `moves.js`, `undead.js`,
+  `staff.js`, `acting.js`, the blending core and everything in `play/` use plain arrays
+  (`[x, y, z, w]` quaternions) so `node --test` can run them; only thin adapters touch three.js
+  objects.
 - **Colours** come from `render/palette.js` (world) and CSS tokens (UI). No stray hex values.
   The world's own lights (lanterns, jack-o'-lanterns, lit windows, the lamp light they cast) stay
   under the hero's: a pale, greyed tallow (value at most 0.85, chroma at most 0.42, halos
@@ -212,7 +323,13 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   redrew it, and the e2e asks for a redraw with `game.test.redrawShadows()` and checks that
   frame). The stage's lit props are merged in 6 m chunks along the lane (`X_CHUNK` in
   world/build.js), so a chunk at the edge of the view does not bring 12 m of props with it:
-  redraw frames measure 149.3k on the title and at most 146.9k in the stroll. One
+  redraw frames measure 149.9k on the title and at most 147.5k in the stroll (the slung staff
+  and sling added about 0.15k). The play screen measures, on frames that redraw the shadow map,
+  43 calls / 96.3k at the pen with 3 zombies shown and 45 / 108.5k at x 18 with 5 shown (high
+  tier), 33 / 74.4k and 38 / 91.9k on the low tier; the fallow stage's view window plus the
+  moon's shadow box stays within its 85,000-triangle share at every camera x (fallow.test.js),
+  each Unburied is within 7,500 triangles in 2 draws, and Stook is about 28.4k (the irons'
+  0.2k hidden until earned). One
   shadow-casting light (1024² map) on the high tier, none on the low tier. Shadow casters stand
   still: the map is drawn on demand (`view.updateShadows()`, when `stage.shadowMoves` changes and
   after a context restore), and the figures never cast into it. One `Skeleton` per figure
@@ -240,9 +357,12 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   hashes (large-argument `sin` differs between mobile GPUs and costs a transcendental per hash);
   use the sin-free hashes in materials.js.
 - **Allocation**: no objects, arrays or closures created per frame in update or render paths
-  (the animator test checks this). Number boxing by the JS engine is tolerated.
+  (animator.test.js, acting.test.js, kit.test.js and fallow.test.js check it with V8's sampling
+  heap profiler, and play-alloc.test.js checks 600 steps of a running fight). Number boxing by
+  the JS engine is tolerated.
 - **Android**: `window.game = { onBack(): boolean, onPause(), onResume() }`. `onBack` returns
-  false on the title screen so the app closes. `window.AndroidBridge?.vibrate(ms)` is optional.
+  false on the title screen so the app closes; on the play screen it opens the pause card (on
+  the card it resumes, on the end card it goes to the title), and `onPause` opens the card too. `window.AndroidBridge?.vibrate(ms)` is optional.
   The shell (package `app.unlitfallows`) compiles against API 23 with Java 8 (no lambdas, no
   AndroidX). Because the WebView often reports no `env(safe-area-inset-*)`, the shell reads the
   display cut-out's safe insets (API 28, by reflection) whenever the window insets change and
@@ -262,13 +382,26 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
 
 ```js
 // chars/animator.js
-const anim = createAnimator(figure, profile, { twos });  // profile: an entry of PROFILES (profiles.js)
-anim.clips                // names it can play: "idle", "walk", "run", "jump", "fall", "land", "hurt", "signature", ...
-anim.play(name, { fade = 0.2, speed = 1, once = false, onDone } = {})
+const anim = createAnimator(figure, profile, { twos, extra });  // profile: profileFor(key) (profiles.js);
+                          // extra: more clip makers (makeClips)
+anim.clips                // names it can play: "idle", "walk", "run", "jump", "fall", "land", "hurt", "signature",
+                          // Stook's moves (moves.js: draw, jab, sweep, crook, parry, plant, posted, lightLamp...)
+                          // and the Unburied's (undead.js: shamble, lurch, swipe, overhead, rake, glean, fall...)
+anim.play(name, { fade = 0.2, speed = 1, once, onDone, resume = false, restart = false, at, armFade } = {})
+                          // `at` (s): start that far in (marks before it never pass); `armFade` (s): the
+                          // arms' fade as given (at least `fade`), else max(fade × (ground loop to ground
+                          // loop ? ARM_LAG : 1), ARM_FADE, after an airborne clip AIR_ARM_FADE)
+anim.carry(name, weight = 1, rate)   // ease carry layer `name` (profile.carry) toward weight at rate/s
+                          // (default its `rate`, else CARRY_RATE 3; Infinity: at once), every other
+                          // layer toward 0; carry(null) lets go of all. anim.carryWeight(name), anim.carries
+anim.onMark               // (mark, clip) => {}: marks as they pass; the acting layer hears them too
 anim.update(dt)           // advances time, blends, writes bone rotations and the hips' position
 anim.speedOf(name)        // ground speed in m/s that matches the feet for "walk"/"run" (0 for others)
 anim.current              // name of the clip being played
-anim.info(name).marks     // named times (s): jump.takeoff, land.settled, walk.stepL/stepR, signature.peak
+anim.info(name).marks     // named times (s): jump.takeoff, land.settled, walk.stepL/stepR, signature.peak,
+                          // and every play move's marks and window starts from play/frames.js
+anim.info(name).snaps     // [[from, to], ...] (s): where the clip snaps the body on purpose (the arm rule
+                          // does not count turns there): the jump's push, the hurt's jolt
 anim.info("signature").reach  // 0..1: how much a framing camera widens for it (Stook 0.6, Pomp's Full
                           // Height 1, Woolgather 0.4; ui/gallery.js, where the zoom also gives way
                           // by it, zoom × (1 − reach), so a move is seen whole at any zoom)
@@ -285,6 +418,19 @@ anim.twos                 // on twos: poses held for 1/12 s with a small boil (?
 //   head above the head joint (info.crown from the sculpt, else 10% of the standing height).
 //   rig.bell = Old Agnes's lip (info.anchors.agnes) from the chest joint in the chest's frame
 //   (null without her): the Lull's right mitt closes over her there, a palm in front of her.
+//   rig.anchors = every anchor of the model the same way (carry specs and clip makers aim at them).
+//   a.pole (same frame as `at`, length up to 1 = weight) is the way the elbow points; a second
+//   reachTo in the same frame hands over rather than replacing. a.keepIn switches off the fold's
+//   band at shoulder height (FOLD_AIR in the air). A gait hold may go `via: { at, pole }`, a
+//   waypoint by his side (the run's hat hand), which blendPose follows over VIA_FADE.
+// chars/clips.js makeClips(rig, profile, head, extra): clip makers add or replace clips through the
+//   clip kit (moves.js moveClips when the profile has `moves`, undead.js undeadClips when it has
+//   `undead`, then `extra`): (kit, profile) → { name: { duration, loop, marks, snaps, sample(t, pose)
+//   | fill(t), ... } }. A carry layer (profile.carry[name]) = { over: clips it applies to, ride:
+//   clips where its points ride the chest, arms: { left, right } (angles and/or a reach `at` in
+//   `frame` "chest" | "level" | "head" | "hips", from an `anchor`, with a `pole`), act: { channel:
+//   value }, jolt: { tip, back, over, relax } (over a hit's snap window), rate }. Stook's are
+//   `staff` (both hands on the guard's grips), `held` (the staff in his right fist alone) and `cup`.
 // chars/profiles.js: cheer.style = "v" | "clap" (Pomp: every few claps he bobs up onto his toes
 //   and the collar perks) | "shake" (Woolgather: fists up beside the head, clear of the eyes, the
 //   head up); signatures declare their `peak` (0..1) and `reach`:
@@ -300,13 +446,19 @@ anim.acting                // the acting layer (null without the info fields), c
 acting.health              // 0..1 (Stook's flame is his health bar)
 acting.lookAt(p | null)    // a world point the shadow's head turns to first
 acting.ground              // the ground's world height (the train drags on it)
-acting.events              // { steps, clonks, clacks } counters for a sound layer
+acting.events              // { steps, clonks, clacks, thunks, swishes } counters for a sound layer
 acting.lift                // how far the head is thrown back from standing (degrees)
 acting.draws               // props being drawn: { prop, home, hand, state: 0 home, 1 hand, 2 moving, carried or planted }
+acting.post                // [x, y, z] in root space where the sim's staff stands or lies (y unused), or null;
+                           // set every frame by ui/play.js (copied)
+acting.postLie             // 1: the staff at acting.post lies flat (the heap); 0: planted
+acting.staff               // { state: 0 slung, 1 in hand, 2 on the ground (−1 none yet), pos, rot } (root space)
+acting.alert               // 0..1 an Unburied's awareness (its pips: the larger of this and act alert)
+acting.onMark(mark)        // the animator's marks (an attack's `active` counts a swish)
 acting.reset()             // forget the motion so far (anim.reset calls it)
 
 // world/stage.js
-const stage = createStage({ quality });          // quality: "high" | "low"
+const stage = createStage({ quality, layout });  // quality: "high" | "low"; layout: "stroll" | "fallow"
 stage.scene               // THREE.Scene with sky, moon, lights, fog, ground and props already in it
 stage.keyLight            // Vector3 toward the moon (the shadow-casting light)
 stage.shadowLight         // Vector3 the figures' planar shadows are thrown along (from the front-left)
@@ -318,6 +470,14 @@ stage.spots               // { lineup: [Vector3, Vector3, Vector3], hero: Vector
 stage.walk                // { minX, maxX, z } the strip the stroll uses (ground at y = 0 there)
 stage.shadowMoves         // counts the shadow box's moves: redraw the shadow map when it changes
 stage.dispose()
+// the fallow layout only (the stroll's are [], null and no-ops):
+stage.beacons[i]          // { x, z, height, radius, end, lit, k }: the level's lamps
+stage.setBeacon(i, k)     // 0 dead (dark iron, a cold wick) .. 1 relit, up to 1.5 for a flare: one instanced
+                          // flame mesh and glint halos (light × BEACON_POWER 1.6); allocates nothing
+stage.gate                // { x, open, lift, latch (where his hands go), hinge, ... }
+stage.setGate(open, lift) // the leaf swings open 0..1; while shut its bar rises 0..1 (two draws, no shadow)
+stage.posts               // [{ x, z, kind, hook (the hook's throat, world), radius }]
+stage.spots               // { start, lamps, posts, decoys, gate, lych, shoe, lineup, hero }
 
 // engine/renderer.js
 const view = createRenderer(canvas, { quality });
@@ -339,6 +499,11 @@ figure.head                // measureHead(gltf, meshes, bones): the head as scul
                            // frame, { min, max, low (chin or muzzle tip), top (crown, hat or ear
                            // tips), front (snout) }, or null; framing, the jump's dip, the ladle
 leanStowed(info, deg)      // a copy of the info with the stowed pole leant deg° toward the figure's left
+                           // (older infos only: the bo staff's socket is sculpted where it rides)
+// chars/enemies.js
+const foe = await makeEnemy(key, opts);   // an ENEMIES key: makeFigure with its rim, no inner light, no
+                                          // shadow-map casting (the play screen draws its blob)
+enemyEntry(key); ENEMY_KEY                // the registry entry; their cast-key strength (0.45)
 shareSkeleton(root)        // one Skeleton for every SkinnedMesh under root (makeFigure calls it)
 
 // chars/dress.js: figure.dress (dressFigure(root, info, bones, { rim, castShadow, innerLight, glow }))
@@ -355,6 +520,7 @@ dress.setDim(0..1)         // the bible's overlap dim: a value step darker and n
 dress.setKey(colour, strength); dress.setKeyDim(0..1); dress.setBurst(0..1)   // see "The cast's key"
 dress.setRimDim(0..1)      // the rim × this, composed with setKeyDim (the troupe's back-row dimming)
 dress.reset()              // hanging props settle at rest where they hang (anim.reset calls it)
+dress.showProp(name, on)   // show or hide a prop (info[prop].hidden starts it unseen: Stook's irons)
 dress.attach(prop, socket?) // onto a socket (default: its own), or onto another prop by name:
                             // info[prop] = { parent, at, pendulum, length, sockets } hangs it there
                             // at `at` (in the parent prop's frame), turned as both were sculpted for
@@ -382,4 +548,64 @@ actor.reach                // { front, back }: how far the figure reaches ahead 
                            // feet (m, from its bind pose and props: muzzle, belly, stowed pole, train)
 actor.glides               // its run is a glide (profile `glide`: Pomp); walking above 1.3× its walk
                            // pace (back below 1.15×) it glides instead of quickening its steps
+actor.clipRate             // the play screen: steps × STEP / dt, so a clip advances with the simulation
+
+// chars/staff.js (pure)
+STAFF                      // { length 1.825, radius 0.022, grips { rear 0.62, front 1.10 }, hookBelowTip 0.15,
+                           //   hookOut, plantDepth 0.08, plantBehind 0.15, stow { bone "Spine2", foot
+                           //   [0.47, 0.565, -0.28], tip [-0.77, 1.90, -0.38], pivot 1.0, pitchFollow 0.4,
+                           //   spring 5, hook }, guard { rear, dir }, hold { at, q }, nape, postRise 0.17 }
+slingPitch(chestPitch, restPitch, follow)   // the sling's counter-turn about stow.pivot (radians)
+postFit(rig, posted, standing)  // { rise, fwd, nape }: where his root hangs on the planted staff's hook
+                           // (set-up only; moves.test checks rise against NUMBERS.hide.postRise)
+
+// play/sim.js (pure; play/*.js all run in node)
+const sim = createSim({ level = LEVEL1, weapon = "staff", seed = 1, numbers = NUMBERS });
+sim.input                  // { move: -1|0|1, run, cup, cupToggle, jump, attack, dodge, parry, handsDown,
+                           //   handsHeld, handsUp, staff, toward }; the edges (jump, attack, dodge, parry,
+                           //   handsDown, handsUp, staff, cupToggle) are cleared by each step
+sim.step()                 // one 1/60 s step; hit stop freezes the hero and the struck foes only
+sim.hero, sim.foes         // the foes: the level's, then 4 spare slots (laidout, thresher, gleaner, laidout)
+sim.lamps, sim.barriers, sim.lastLamp, sim.frame, sim.time, sim.done, sim.hitStop, sim.rng
+sim.events.drain(fn)       // the event ring (64): { type, frame, x, a, b }: swing, hit, hurt, parry,
+                           // knockdown, layToRest, noise, alert, plant, hidden, found, strike, lampLit,
+                           // death, relight, grab, free, glean, pull, end, groan, stumble, ember, gate,
+                           // drag, thrown (a future sound layer's hook); sim.counts counts every type
+sim.relight(); sim.restart(); sim.noise(x, radius, loud)
+sim.spawn(key, x, opts); sim.clearFoes(); sim.teleport(x); sim.setHealth(v); sim.setWeapon(key);
+sim.snapshot()             // test hooks (snapshot allocates)
+heroPresentation(hero, out)  // { clip, once, fade, armFade, at, carry, cup, speed, serial, staff }:
+                           // armFade = fade for combat starts with the staff in hand, else undefined
+foePresentation(foe, out)  // { clip, once, at, speed (negative backing off), attack }
+
+// ui/play.js
+const play = createPlay(ctx);   // ctx: main.js's, plus film, redraw(), pause(reason), resume(reason)
+await play.build(progress); play.scene; play.shadowMoves; play.update(dt); play.post(dt)
+// The view: an accumulator runs at most MAX_STEPS (5) steps a frame; a one-shot starts at the
+// sim's `at` and each actor's clip then advances by the steps run (clipRate); a frozen body's clip
+// stands still for its hit stop while the acting layer keeps real time; the camera nudges 3 cm for
+// 2 frames. Zombies further than OFFSCREEN (8 m) from the camera are hidden and not posed, and
+// are posed WARM frames before they show again. The view chooses the hero's carry from the
+// presentation (staff or held, handed over in 0.25 s) and sets acting.post / postLie from the
+// sim's staff. A clip a figure lacks is a console error listed in `missing`: no stand-ins.
+window.game.test.play      // the browser test's hooks: state() (sim.snapshot + counts + view { heroClip,
+                           // heroClipTime, hitStop, heroAt, clipLag, heroCarry, heroX, heroZ, heroYaw,
+                           // staff, thunks, foes[], marks, mode, hands, curtain, toast, end, irons,
+                           // missing }); step(n, draw) (takes the clock: the loop stops); hold(input, n,
+                           // draw); press(name, draw): jump | attack | dodge | parry | hands | staff | cup;
+                           // draw(); teleport(x); spawn(key, x, opts); restart(); clearFoes();
+                           // setHealth(v); weapon(key); seed(n); camera(); live() (back to real time);
+                           // manual; sim()
+
+// ui/playpad.js
+const pad = createPlaypad({ active, onPause });   // pad.el, pad.dir, pad.run, pad.runHeld,
+// pad.held(name), pad.take(name), pad.takeUp(name), pad.cupTap(), pad.setMode(explore | posted |
+// grabbed | dead | done), pad.setHands(plant | lamp | latch | rung | pull | drop),
+// pad.setRing(k, now), pad.release(): what shows is data-mode / data-hands on its root (CSS)
+
+// ui/marks.js
+const marks = createMarks({ max });   // marks.mesh (one InstancedMesh, drawn after the figures,
+// no depth test); each frame marks.begin(), marks.world(x, y, z, glyph, alpha, squash),
+// marks.edge(ndcX, ndcY, side, alpha), marks.end(width, height); MARK: HALF, QUESTION, FULL,
+// SPIRAL, CHEVRON; marks.count
 ```
