@@ -26,10 +26,10 @@ cp -r "$ROOT/game/web" "$OUT/assets/web"
 # Development-only files stay out of the app.
 rm -rf "$OUT/assets/web/assets/characters/draft" "$OUT/assets/web/preview.html" "$OUT/assets/web/js/preview.js" \
        "$OUT/assets/web/stage-test.html" "$OUT/assets/web/anim-test.html" "$OUT/assets/web/js/dev"
-# The test puppet stands in for any cast member whose model is not baked yet (makeFigure's
-# fallback), so it only leaves the app once every CAST key has its own .glb.
+# The test puppet stands in for any cast member or enemy whose model is not baked yet
+# (makeFigure's fallback), so it only leaves the app once every CAST and ENEMIES key has its own .glb.
 missing=0
-for key in $(grep -oE 'key: "[a-z0-9_-]+"' "$ROOT/game/web/js/chars/cast.js" | cut -d'"' -f2); do
+for key in $(cat "$ROOT/game/web/js/chars/cast.js" "$ROOT/game/web/js/chars/enemies.js" 2>/dev/null | grep -oE 'key: "[a-z0-9_-]+"' | cut -d'"' -f2); do
   [ -f "$ROOT/game/web/assets/characters/$key.glb" ] || { echo "note: no $key.glb yet, the test puppet stands in"; missing=1; }
 done
 [ "$missing" = 1 ] || rm -f "$OUT/assets/web/assets/characters/dummy.glb"
