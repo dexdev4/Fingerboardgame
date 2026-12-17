@@ -4,9 +4,15 @@
 //
 // The look: a moonlit night that is blue-violet above and misty teal-grey near the ground, a
 // bone-white moon with a sickly green rim to its halo, and only three warm things (pumpkin,
-// candle, lantern) plus deliberate touches of that green (will-o'-wisps, two lit windows, moss
+// candle, lantern) plus deliberate touches of that green (will-o'-wisps, lit windows, moss
 // low on the stones, fireflies). The sky, the mist and the paper-cut backdrop are drawn unlit, so they show exactly
 // these values; the lit props are tone mapped by the renderer and come out a little deeper.
+//
+// The world's lights never outshine the hero's (character bible, section 4: warm orange is kept
+// for the lamps Stook relights, and his flame and pips, near-white over pilot blue, are the
+// player's locator). Its candles, lanterns, carved pumpkins and windows burn low on old tallow:
+// warm, but dimmer and greyer than his light (about 0.8 of full value or less, saturation under
+// about 0.5, the embers deeper), and the light they throw on the cast is a tired tallow, not orange.
 
 export const PALETTE = Object.freeze({
   // Sky from straight up down to the horizon. `horizon` is also the fog colour, so the far
@@ -21,7 +27,7 @@ export const PALETTE = Object.freeze({
   // Lights. The moon is the key (cool, from the upper back-left), the hemisphere a violet fill.
   // castKey: the cast's own key from the camera side (ui/troupe.js, dress.setKey), so their
   // palettes survive the back-lit night: near-white bone stays near-white, slate stays grey.
-  light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xff9a3c, candle: 0xff8a2a, castKey: 0xdfe6ff },
+  light: { moon: 0xb4c4ff, sky: 0x7a7cd0, ground: 0x2c2338, lantern: 0xd6b48a, candle: 0xc89870, castKey: 0xdfe6ff },
 
   ground: {
     lane: 0x878070, // the trodden strip the cast walks on: dusty, a touch warm under the cold light
@@ -45,13 +51,13 @@ export const PALETTE = Object.freeze({
 
   // Things that give light of their own.
   glow: {
-    candle: 0xffc24e,
-    hot: 0xfff2c0,
-    ember: 0xff7a1e,
-    lantern: 0xffb04a,
+    candle: 0xbf9c62, // old tallow: lantern panes and carved faces
+    hot: 0xc8b98a, // the hottest part of a pane, still a step under the hero's flame
+    ember: 0xa2603a, // the deep end of a carved face, its halo and the sparks
+    lantern: 0xc2a070,
     firefly: 0xb9ea6c,
     wisp: 0x8ee8b4,
-    window: 0xffb14a,
+    window: 0xb59466,
     windowGreen: 0xb7df7c,
     eyes: 0xc9f27a,
   },

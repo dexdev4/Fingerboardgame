@@ -24,6 +24,7 @@
 //   dress.setDim(1)                                                  a companion overlapping the hero
 //   dress.setKey(0xdfe6ff, 0.75)                                     the cast's own key light (0 = off)
 //   dress.setKeyDim(0.3)                                             every light on him but the one inside × this (a dark skull)
+//   dress.setRimDim(0.5)                                             the rim × this as well (the gallery's back row)
 //   dress.setBurst(1)                                                Strike a Light's rib bars on the ground ahead (0 = hidden)
 //   dress.attach("pole", "held")                                     move a prop to another socket
 //   dress.attach("tether", "pole")                                   or hang it from another prop
@@ -243,10 +244,12 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     root.add(ribBars);
   }
   const key = [0, 0, 0], rimPower0 = uniforms.uRimPower.value;
-  let keyDim = 1;
+  let keyDim = 1, rimDim = 1;
+  // The rim's only writer: its strength × the key dim (the acting layer's dark and burst) × the
+  // rim dim (the troupe's gallery dimming), so neither undoes the other.
   const writeKey = () => {
     uniforms.uKey.value.set(key[0] * keyDim, key[1] * keyDim, key[2] * keyDim);
-    uniforms.uRimPower.value = rimPower0 * keyDim;
+    uniforms.uRimPower.value = rimPower0 * keyDim * rimDim;
     uniforms.uShade.value = keyDim;
   };
 
@@ -348,6 +351,12 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     setKeyDim(d) {
       if (d === keyDim) return;
       keyDim = d;
+      writeKey();
+    },
+    /** 0..1: the rim light × this, on top of setKeyDim's (the gallery's back row). Allocates nothing. */
+    setRimDim(d) {
+      if (d === rimDim) return;
+      rimDim = d;
       writeKey();
     },
     /** 0..1: Strike a Light's rib bars on the ground ahead (none for a figure without them). */

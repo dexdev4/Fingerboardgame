@@ -8,8 +8,10 @@
 //
 // The back row is placed by the chosen one's height: behind a small character it steps further
 // back and wider apart, so nobody in the shadows looks bigger on screen than the star. Jumps
-// and cheers widen the framing for as long as they last, so raised hands and the top of a jump
-// stay in the picture.
+// and cheers widen the framing for as long as they last (and the zoom gives way to them), so
+// raised hands and the top of a jump stay in the picture. The figure is framed above the stage
+// bar, which stands on a band of night (game.css): zoomed in, the body passes behind that edge
+// of the stage instead of under the dots and the slider.
 //
 // body[data-character] = the selected key, body[data-yaw] = its turntable angle (degrees),
 // body[data-clip] = the clip it is playing, body[data-game-size] = "1" | "0",
@@ -113,7 +115,7 @@ export function createGallery(ctx) {
   let active = false;
   // How much the framing is widened for a jump or a cheer (0..1, eased), and what was last
   // written to the body's data attributes.
-  let reach = 0, shownYaw = NaN, shownClip = null, shownArrived = null, zoomedShown = false;
+  let reach = 0, framed = 0, shownYaw = NaN, shownClip = null, shownArrived = null;
   // Each character's face (world x, y, z), followed slowly, and the head's size from its rest pose.
   const face = actors.map(() => ({ x: 0, y: 0, z: 0, live: false }));
   const headSize = actors.map((a) => {
@@ -153,8 +155,6 @@ export function createGallery(ctx) {
   function setZoom(z) {
     zoom = Math.max(0, Math.min(1, z));
     slider.value = String(Math.round(zoom * 100));
-    const zoomed = zoom > 0.3;
-    if (zoomed !== zoomedShown) stagebar.classList.toggle("zoomed", (zoomedShown = zoomed));
   }
 
   function setGameSize(on) {
@@ -272,7 +272,7 @@ export function createGallery(ctx) {
     else el.style.removeProperty("--sheet-h");
     const bar = stagebar.getBoundingClientRect(), tb = topbar.getBoundingClientRect();
     const top = Math.max(6, (tb.bottom || 0) + 4);
-    const bottom = Math.max(top + 80, (bar.top || H) - 6);
+    const bottom = Math.max(top + 80, (bar.top || H) - 10); // the top of the stage-edge band (CSS)
     const right = portrait ? W : Math.max(W * 0.4, card.left || W);
     area = { w: right, h: bottom - top, shiftX: right / 2 / W - 0.5, shiftY: 0.5 - (top + bottom) / 2 / H };
     el.style.setProperty("--stage-mid", `${Math.round((top + bottom) / 2)}px`);
@@ -302,17 +302,19 @@ export function createGallery(ctx) {
     // From the whole figure to the face: frame a box of height hb around the aim point, wide
     // enough for wb; the aim slides from the middle of the body to the face as it zooms. While
     // a jump, a cheer or a tall signature plays (`reach`), the box takes in the top of the jump,
-    // raised hands or Pomp at Full Height.
-    const fov = 34 - 8 * zoom, t = Math.tan((fov * Math.PI) / 360);
+    // raised hands or Pomp at Full Height, and the zoom gives way to it (`framed`), so the
+    // whole move stays above the stage's front edge (the band under the stage bar) at any zoom.
+    const z = framed;
+    const fov = 34 - 8 * z, t = Math.tan((fov * Math.PI) / 360);
     const bodyH = a.height * 1.2, faceH = Math.max(0.42, a.height * 0.3);
-    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * zoom) + reach * (0.3 * a.height + 0.6);
+    const hb = Math.exp(Math.log(bodyH) + (Math.log(faceH) - Math.log(bodyH)) * z) + reach * (0.3 * a.height + 0.6);
     const wb = Math.max(0.85, a.height * 0.5) * (hb / bodyH);
-    const f = face[a.index], k = Math.min(1, zoom * 1.15);
+    const f = face[a.index], k = Math.min(1, z * 1.15);
     const cx = a.x + (f.x - a.x) * k, cz = a.z + (f.z - a.z) * k;
     const cy = a.height * 0.52 + (f.y - a.height * 0.52) * k + reach * (0.15 * a.height + 0.3);
     const d = Math.max(hb / (2 * t * (area.h / H)), wb / (2 * t * (area.w / H)));
     pos.x = cx;
-    pos.y = cy + d * (0.01 + 0.06 * zoom); // about level on the whole figure (the back row's heads stay low), a little above the face
+    pos.y = cy + d * (0.01 + 0.06 * z); // about level on the whole figure (the back row's heads stay low), a little above the face
     pos.z = cz + d;
     look.x = cx;
     look.y = cy;
@@ -331,7 +333,7 @@ export function createGallery(ctx) {
         x = e[12];
         // Zoomed in, the camera follows the face up into a jump; framing the whole figure, the
         // widened box (reach) takes the jump in instead, and the camera holds still.
-        y = e[13] - a.y * (1 - Math.min(1, zoom * 1.5)) + headSize[a.index] * 0.45;
+        y = e[13] - a.y * (1 - Math.min(1, framed * 1.5)) + headSize[a.index] * 0.45;
         z = e[14];
       }
       const k = dt > 0 && f.live ? 1 - Math.exp(-dt * 2.5) : 1;
@@ -361,7 +363,7 @@ export function createGallery(ctx) {
       active = false;
       dragging = false;
       yawVel = 0;
-      reach = 0;
+      reach = framed = 0;
       shownYaw = NaN;
       shownClip = shownArrived = null;
       delete document.body.dataset.character;
@@ -403,6 +405,7 @@ export function createGallery(ctx) {
       // asks: the signature clip's `reach`, Pomp's Full Height all of it), and ease back afterwards.
       const wide = a.mode !== "ground" || a.action === "cheer" ? 1 : a.action === "signature" ? a.anim.info("signature")?.reach || 0 : 0;
       reach += (wide - reach) * (1 - Math.exp(-dt * (wide > reach ? 7 : 1.6)));
+      framed = zoom * (1 - reach);
       trackFace(dt);
       aim(director.distanceToGo > 1.5 ? 0.7 : 0.32);
       // For the browser test: written only when they change (no strings made per frame).

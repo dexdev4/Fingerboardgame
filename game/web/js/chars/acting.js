@@ -60,7 +60,7 @@
 //                                                  1 in the hand, 2 planted on the ground); a prop
 //                                                  that gets planted is carried at its stowed lean
 //   ladle            RightHand (a rig bone)        held like a sceptre (act.hold), leaning forward
-//                                                  and out, clear of his face
+//                                                  and out, the bowl always below his eyes
 //
 // Everything is made once here; update() and after() allocate nothing (animator.test.js and
 // acting.test.js check it). Glows and the inner light go through the figure's dress API
@@ -69,7 +69,7 @@
 import { A, B, makeFK, makePose, poseFK, soleLow } from "./clips.js";
 import { makeHinge, makeSpring } from "./animator.js";
 import {
-  DEG, TAU, clamp, clamp01, lerp, qaxis, qbasis, qcopy, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qypr, smooth, smoothstep, vcopy, vcross, vnorm, vset,
+  DEG, TAU, clamp, clamp01, lerp, qarc, qaxis, qbasis, qcopy, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qypr, smooth, smoothstep, vcopy, vcross, vnorm, vset,
 } from "./quat.js";
 
 /** "#rrggbb" → linear RGB (as THREE.Color does with colour management on). */
@@ -797,29 +797,75 @@ export function createActing({ figure, rig, extras, clips }) {
     });
   }
 
-  // ---- a prop held upright in the hand (Pomp's ladle like a sceptre) ----
+  // ---- a prop held in the hand like a sceptre (Pomp's ladle) ----
   if (info.ladle?.uprightHand && bones[info.ladle.hand || "RightHand"]) {
     const Ld = info.ladle, i = B[Ld.hand || "RightHand"], bone = bones[Ld.hand || "RightHand"];
-    // Tipped `back` degrees in the figure's side plane (negative: forward; default −22), so in
-    // profile the bowl stands clear in front of his face, its rim just under his eyes, instead of
-    // inside the silhouette of his head and collar (tipped back, only the shaft read: a thin
-    // line).
-    // Leant `out` degrees more away from his side (default 22), so in three-quarter views the
-    // bowl stands beside his cheek instead of over his eye.
+    // Bowl-up at his side, the fist where the arm puts it (at the shelf), the shaft sloped forward
+    // and out so the bowl rides below his eyes and out ahead of his face. (Held upright from
+    // there, as sculpted, it stood level with his eyes, and in profile it read as a lorgnette.)
+    // From `uprightHand`, tipped `back` degrees in the figure's side plane (negative: forward;
+    // default −50), then leant `out` degrees more away from his side (default 16: from the front
+    // the bowl stands out beside his jowl; in profile and in the stroll's oblique view it rides
+    // out ahead of his chin).
     const side = (Ld.hand || "RightHand").startsWith("Left") ? -1 : 1;
-    const up = qmul([0, 0, 0, 1], qaxis([0, 0, 0, 1], 0, 0, 1, side * (Ld.out ?? 22) * DEG), qmul([0, 0, 0, 1], qx([0, 0, 0, 1], -(Ld.back ?? -22) * DEG), qnorm([0, 0, 0, 1], Ld.uprightHand)));
+    const up = qmul([0, 0, 0, 1], qaxis([0, 0, 0, 1], 0, 0, 1, side * (Ld.out ?? 16) * DEG), qmul([0, 0, 0, 1], qx([0, 0, 0, 1], -(Ld.back ?? -50) * DEG), qnorm([0, 0, 0, 1], Ld.uprightHand)));
     // Turned `turn` degrees (default 90) about the shaft (hand +z tipped `tilt` toward +y), so
     // the bowl's mouth faces ahead of him and the camera sees its rim, not the red glaze inside.
     const tl = (Ld.tilt ?? 15) * DEG;
     qmul(up, up, qaxis([0, 0, 0, 1], 0, Math.sin(tl), Math.cos(tl), (Ld.turn ?? 90) * DEG));
+    // The bowl never rises to his eyes, whatever the arm does (the jump's arms, the claps, the
+    // hurt): its top stays `clear` m (default 0.09: the pupil sits 2 cm above the middle of a
+    // 9 cm eye, plus 3 cm) under the lower pupil (info.thirst's pupil bones), the ladle tipping
+    // further along its own lean when the fist comes up. The bowl's middle in the prop's frame
+    // (from its grip, y up the shaft, z the way the bowl opens) is `bowlAt` (default: `bowl` m,
+    // 0.055, down from its top, `bowlTop − fist[1]` up the shaft tipped `tilt`, and 1.8 cm
+    // toward its mouth); the prop sits on the hand at its socket.
+    const sock = info.sockets?.[Ld.socket || "ladle"] || {};
+    const grip = sock.position || [0, 0, 0], sq = qnorm([0, 0, 0, 1], sock.quaternion || [0, 0, 0, 1]);
+    const bowlR = Ld.bowl ?? 0.055, clear = Ld.clear ?? 0.09;
+    const reach = Ld.bowlTop !== undefined && Ld.fist ? (Ld.bowlTop - Ld.fist[1]) / Math.cos(tl) : 0.45;
+    // The bowl's middle from the wrist (the hand bone's joint), in the hand's frame.
+    const bowl = qrot([0, 0, 0], sq, Ld.bowlAt || [0, reach - bowlR, 0.018]);
+    vset(bowl, bowl[0] + grip[0], bowl[1] + grip[1], bowl[2] + grip[2]);
+    const len = Math.hypot(bowl[0], bowl[1], bowl[2]);
+    const eyes = (info.thirst?.pupils?.bones || []).map((n) => ex[n]).filter((e) => e && e.parent === B.Head);
+    const lean = qrot([0, 0, 0], up, bowl); // the nominal heading, for a fist raised straight up
+    const u = [0, 0, 0], tip = [0, 0, 0, 1];
     post.push(() => {
       const w = clamp01(act[A.hold]);
-      if (w <= 0) return;
-      // The hand's turn in the figure's space is `uprightHand`, whatever the arm does.
+      if (w <= 0 && !eyes.length) return;
+      // The hand's turn in the figure's space is `up`, whatever the arm does.
       qmulInv(q0, fk.rot[i - 1], up);
       qslerp(q0, pose.q[i], q0, w);
+      qmul(q1, fk.rot[i - 1], q0);
+      if (eyes.length) {
+        let eye = Infinity;
+        for (let k = 0; k < eyes.length; k++) {
+          qrot(v0, fk.rot[B.Head], eyes[k].off);
+          eye = Math.min(eye, fk.pos[B.Head][1] + v0[1]);
+        }
+        // The bowl's middle from the wrist (u); its top is bowlR above the middle.
+        qrot(u, q1, bowl);
+        const most = eye - clear - bowlR - fk.pos[i][1];
+        if (u[1] > most) {
+          // The hand turns the bowl down in its own upright plane (the nominal lean's when it
+          // would stand straight up).
+          const c = Math.max(most / len, -0.5), h = Math.sqrt(u[0] * u[0] + u[2] * u[2]);
+          let hx = u[0], hz = u[2];
+          if (h < 0.05 * len) {
+            hx = lean[0];
+            hz = lean[2];
+          }
+          const r = Math.sqrt(Math.max(0, 1 - c * c)) / (Math.sqrt(hx * hx + hz * hz) || 1);
+          vset(v1, hx * r, c, hz * r);
+          vset(u, u[0] / len, u[1] / len, u[2] / len);
+          qarc(tip, u, v1);
+          qmul(q1, tip, q1);
+          qmulInv(q0, fk.rot[i - 1], q1);
+        }
+      }
       qcopy(pose.q[i], q0);
-      qmul(fk.rot[i], fk.rot[i - 1], q0);
+      qcopy(fk.rot[i], q1);
       bone.quaternion.set(q0[0], q0[1], q0[2], q0[3]);
     });
   }

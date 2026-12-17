@@ -16,6 +16,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CAST, castEntry, figureFromModel } from "../../web/js/chars/cast.js";
 import { restGlows, shadowKind } from "../../web/js/chars/dress.js";
 import { applyTestPose, restPose } from "../../web/js/chars/testposes.js";
+import { Actor } from "../../web/js/ui/troupe.js";
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "assets", "characters");
 const KEYS = CAST.map((c) => c.key);
@@ -75,6 +76,23 @@ test("dress: the rim's colour and strength reach the shader's uniforms", { skip 
   assert.ok(castEntry("pomp").rimPower < 0.55);
   const all = [...fp.meshes.map((m) => m.material.userData.uniforms)];
   assert.ok(all.every((u) => u === fp.dress.uniforms), "one shared uniform set per figure");
+});
+
+test("dress: the rim has one writer, so the gallery's dimming and the acting layer's key dim compose", { skip }, async () => {
+  const f = await figure("stook"), u = f.dress.uniforms.uRimPower, base = u.value;
+  const near = (v, want, what) => assert.ok(Math.abs(v - want) < 1e-9, `${what}: ${v} (want ${want})`);
+  const actor = new Actor(castEntry("stook"), f, 0);
+  near(u.value, base, "standing in front");
+  actor.dim = 0.4;
+  actor.applyLook(); // the gallery's back row
+  near(u.value, base * 0.4, "dimmed in the back row");
+  f.dress.setKeyDim(0.5); // his lights go out (dark) where he stands
+  near(u.value, base * 0.2, "dark in the back row: both");
+  f.dress.setKeyDim(1);
+  near(u.value, base * 0.4, "the lights back: still dimmed");
+  actor.dim = 1;
+  actor.applyLook();
+  near(u.value, base, "in front again");
 });
 
 test("dress: each character's shadow and glows at rest come from its info", { skip }, async () => {

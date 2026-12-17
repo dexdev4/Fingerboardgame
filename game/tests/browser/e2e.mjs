@@ -1,12 +1,14 @@
 // End-to-end test of the game in headless Chromium (Playwright, software WebGL), driving the real
 // app through its buttons, the keyboard and touch: the title, the cast gallery (next/previous,
-// turntable drag, every move button, zoom, game size), the stroll (walk, run, the followers,
-// jump, the ends of the lane), Android back/pause/resume, a lost WebGL context, a 844×390 touch
+// turntable drag, every move button, zoom, game size), the stroll (walk, run, the followers in
+// the bible's formation and in his gait, jump, the ends of the lane), Android back/pause/resume,
+// a lost WebGL context, a 844×390 touch
 // run, input that must not leak between screens (keys, taps on a screen fading out, Space on a
 // focused button, a jump buffered while landing), the draw-call/triangle budget from
 // game/docs/ARCHITECTURE.md on both quality tiers (on the high tier also on a frame that redraws
 // the shadow map, so its shadow pass counts), and the hero's flame test from the character
-// bible (the light in his ribs shows in at least 80% of walk frames in pure profile at 64 px/m).
+// bible (the light in his ribs shows, as at least 5 lit pixels, in at least 80% of walk frames in
+// pure profile at 64 px/m).
 //
 //   npm run game:test:browser            SHOTS=dir to save screenshots of every screen
 //
@@ -262,8 +264,25 @@ async function desktop(browser, base) {
   d = await debug(page);
   const s0 = d.stroll;
   await shot(page, "desktop_7_stroll");
+  // The bible's formation (section 4): Pomp leads 1.2 m ahead, Woolgather trails 1.5 m behind.
+  const byKey = (x, key) => x.stroll.followers.find((f) => f.key === key);
+  const formation = (x, slack) => {
+    const hx = x.stroll.hero.x, f = x.stroll.hero.facing, p = byKey(x, "pomp"), w = byKey(x, "woolgather");
+    return (!p || Math.abs((p.x - hx) * f - 1.2) <= slack) && (!w || Math.abs((w.x - hx) * f + 1.5) <= slack);
+  };
+  expect(formation(s0, 0.05) && s0.stroll.followers.every((f) => f.overlap < 0.05), `they start in formation (${s0.stroll.followers.map((f) => `${f.key} ${(f.x - s0.hero.x).toFixed(2)} m`).join(", ")})`);
   await page.keyboard.down("ArrowRight");
-  const ran = await until(page, (x) => x.stroll.hero.clip === "run", 5000);
+  // Until he breaks into a run, they walk with him: never a run beside a walking hero.
+  let walkedWith = 0, ranBeside = "";
+  const ran = await until(page, (x) => {
+    if (x.stroll.hero.clip === "walk") {
+      if (x.stroll.followers.some((f) => f.clip === "walk")) walkedWith++;
+      const r = x.stroll.followers.find((f) => f.clip === "run");
+      if (r) ranBeside = `${r.key} at ${x.stroll.hero.speed.toFixed(2)} m/s`;
+    }
+    return x.stroll.hero.clip === "run";
+  }, 5000, 50);
+  expect(walkedWith > 0 && !ranBeside, `while he walks they walk, not run (${walkedWith} samples${ranBeside ? `; ran: ${ranBeside}` : ""})`);
   await sleep(1500);
   const mid = await debug(page);
   await page.keyboard.up("ArrowRight");
@@ -271,11 +290,14 @@ async function desktop(browser, base) {
   expect(mid.stroll.hero.x - s0.hero.x > 2, `holding right moves the hero right (${s0.hero.x.toFixed(2)} → ${mid.stroll.hero.x.toFixed(2)} m)`);
   expect(ran.ok, "held long enough, he breaks into a run");
   expect(mid.stroll.followers.every((f, i) => f.x - s0.followers[i].x > 1), `the others follow (${mid.stroll.followers.map((f, i) => `${f.key} ${s0.followers[i].x.toFixed(1)} → ${f.x.toFixed(1)}`).join(", ")})`);
-  expect(mid.stroll.followers.every((f) => f.x < mid.stroll.hero.x), "they stay behind him");
+  expect(mid.stroll.followers.every((f) => f.clip === "run"), `and run when he runs (${mid.stroll.followers.map((f) => `${f.key} ${f.clip}`).join(", ")})`);
+  const mp = byKey(mid, "pomp"), mw = byKey(mid, "woolgather");
+  expect((!mp || mp.x > mid.stroll.hero.x + 0.5) && (!mw || mw.x < mid.stroll.hero.x - 1), `Pomp leads and Woolgather trails (${mid.stroll.followers.map((f) => `${f.key} ${(f.x - mid.stroll.hero.x).toFixed(2)} m`).join(", ")})`);
   const stop = await until(page, (x) => x.stroll.hero.speed === 0 && x.stroll.followers.every((f) => f.speed === 0), 12000);
   expect(stop.ok, "he slows to a stop when let go, and so do they");
   expect(stop.d.stroll.followers.every((f) => f.clip === "idle" || f.clip === "cheer"), "and they idle");
-  expect(stop.d.stroll.followers.every((f, i) => Math.abs(stop.d.stroll.hero.x - f.x) > 0.6 + 0.5 * i), "keeping their distance");
+  const settled = await until(page, (x) => x.stroll.followers.every((f) => f.speed === 0 && f.overlap < 0.2) && formation(x, 0.1), 4000);
+  expect(settled.ok, `at rest in formation, clear of him (${settled.d.stroll.followers.map((f) => `${f.key} ${(f.x - settled.d.stroll.hero.x).toFixed(2)} m, overlap ${f.overlap.toFixed(2)}`).join(", ")})`);
   // Turn round: a quick turn, then he walks left.
   const xr = stop.d.stroll.hero.x;
   await page.keyboard.down("ArrowLeft");
@@ -530,8 +552,10 @@ async function budget(browser, base) {
  * The bible's acceptance test for the hero's light: walking in pure profile at 64 px/m, the flame
  * or the cage it lights shows in at least 80% of the walk cycle's frames. The anim-test page draws
  * 16 frames of the walk with &glow=1 (no lights, no rim, no eye pips: only the light inside and
- * what it lights stay bright), and a frame counts when one of its pixels is lit.
+ * what it lights stay bright), and a frame counts when at least FLAME_PIXELS of its pixels are lit
+ * (a channel >= FLAME_LIT): a flame, not one stray bright texel.
  */
+const FLAME_LIT = 96, FLAME_PIXELS = 5;
 async function flame(browser, base) {
   console.log("\n== the hero's flame in profile (64 px/m) ==");
   const page = await browser.newPage({ viewport: { width: 1280, height: 160 }, deviceScaleFactor: 1 });
@@ -544,7 +568,8 @@ async function flame(browser, base) {
   const frames = 16;
   await page.goto(`${base}/anim-test.html?c=stook&clip=walk&view=side&ppm=64&glow=1&frames=${frames}`);
   await page.waitForSelector('body[data-ready="1"]', { timeout: 120000 });
-  const peaks = await page.evaluate((n) => {
+  // Per frame: how many pixels are lit.
+  const lit = await page.evaluate(([n, level]) => {
     const src = document.querySelector("canvas"), c = document.createElement("canvas");
     c.width = src.width;
     c.height = src.height;
@@ -552,15 +577,22 @@ async function flame(browser, base) {
     g.drawImage(src, 0, 0);
     const d = g.getImageData(0, 0, c.width, c.height).data, w = Math.floor(c.width / n), out = [];
     for (let k = 0; k < n; k++) {
-      let peak = 0;
-      for (let y = 0; y < c.height; y++) for (let x = k * w; x < (k + 1) * w; x++) for (let ch = 0; ch < 3; ch++) peak = Math.max(peak, d[(y * c.width + x) * 4 + ch]);
-      out.push(peak);
+      let count = 0;
+      for (let y = 0; y < c.height; y++)
+        for (let x = k * w; x < (k + 1) * w; x++) {
+          const i = (y * c.width + x) * 4;
+          if (Math.max(d[i], d[i + 1], d[i + 2]) >= level) count++;
+        }
+      out.push(count);
     }
     return out;
-  }, frames);
+  }, [frames, FLAME_LIT]);
   await shot(page, "flame_profile");
-  const shown = peaks.filter((p) => p >= 96).length;
-  expect(shown >= Math.ceil(0.8 * frames), `the flame shows in ${shown} of ${frames} walk frames in profile (bible: 80%); brightest pixel per frame ${peaks.join(" ")}`);
+  const shown = lit.filter((p) => p >= FLAME_PIXELS).length;
+  expect(
+    shown >= Math.ceil(0.8 * frames),
+    `the flame shows (${FLAME_PIXELS}+ pixels at ${FLAME_LIT}+) in ${shown} of ${frames} walk frames in profile (bible: 80%); lit pixels per frame ${lit.join(" ")}`,
+  );
   await page.close();
   return log;
 }

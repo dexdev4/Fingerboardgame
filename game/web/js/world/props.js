@@ -208,9 +208,11 @@ function lantern(c, x, y, z, { swing = 0.03, power = 1, pool = true } = {}) {
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.lit.add(new THREE.BoxGeometry(0.016, 0.21, 0.016), place(x + sx * 0.075, y - 0.36, z + sz * 0.075), C.iron, opt);
   c.glow.add(new THREE.BoxGeometry(0.125, 0.19, 0.125), place(x, y - 0.365, z), C.candle, { ...opt, tint: (v, col) => col.lerp(C.hot, smooth((v.y - (y - 0.46)) / 0.19) * 0.7) });
   const gy = y - 0.365, weight = (swing * 0.365) / 0.4;
-  glint(c, GLINT.halo, x, gy, z + 0.02, 0.6, P.glow.lantern, { strength: 0.4, flicker: 0.14, phase, sway: weight });
-  glint(c, GLINT.halo, x, gy, z + 0.03, 0.2, P.glow.hot, { strength: 0.45, flicker: 0.1, phase, sway: weight });
-  if (pool) glint(c, GLINT.pool, x, heightAt(x, z) + 0.03, z, 2.0, P.glow.lantern, { strength: 0.1, flicker: 0.12, phase, height: 1.4 });
+  // Soft halos behind the pane (it hides their middle), so they glow round it without adding
+  // to it: the pane stays a step below the hero's flame (palette.js).
+  glint(c, GLINT.halo, x, gy, z - 0.09, 0.6, P.glow.lantern, { strength: 0.26, flicker: 0.14, phase, sway: weight });
+  glint(c, GLINT.halo, x, gy, z - 0.08, 0.2, P.glow.hot, { strength: 0.2, flicker: 0.1, phase, sway: weight });
+  if (pool) glint(c, GLINT.pool, x, heightAt(x, z) + 0.03, z, 2.0, P.glow.lantern, { strength: 0.08, flicker: 0.12, phase, height: 1.4 });
   c.sources.push({ x, y: gy, z, sway: weight, phase, candle: 0.14, power });
 }
 
@@ -305,7 +307,7 @@ function pumpkin(c, rand, x, z, r, { face = null, yaw = rand.range(-0.5, 0.5), c
   c.glow.add(fg, m, C.candle, { phase, tint: (v, col) => col.lerp(C.ember, 0.45 * (1 - smooth((v.y - (cy - r * 0.4)) / (r * 0.8)))) });
   // The glow lies along the pumpkin's own facing; it lights the ground in front of the face.
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
-  glint(c, GLINT.halo, x + fx * r * 0.9, cy, z + fz * r * 0.9, r * 2.4, P.glow.ember, { strength: 0.34, flicker: 0.3, phase });
+  glint(c, GLINT.halo, x + fx * r * 0.9, cy, z + fz * r * 0.9, r * 2.4, P.glow.ember, { strength: 0.16, flicker: 0.3, phase });
   // A few embers escape through the lid and float up.
   for (let i = 0; i < 3; i++) glint(c, GLINT.ember, x + rand.range(-0.3, 0.3) * r, cy + r * 0.7, z + rand.range(-0.2, 0.2) * r, 0.016 + 0.01 * r, P.glow.ember, { strength: 1.1, phase: rand(), wander: rand.range(0.7, 1.3) });
   if (light) {

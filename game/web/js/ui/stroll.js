@@ -9,12 +9,21 @@
 // JUMP_BUFFER s, so pressing just before touching down hops again at once. Signature plays his
 // flourish. Every gait plays at ground speed / anim.speedOf(gait), so feet do not slide.
 //
-// The followers: each aims for a spot behind where the hero was a moment ago (a little delay,
-// more for the second one), at their own gait: they walk, hurry, run to catch up when left
-// behind, hop when he hops, idle when he stops and turn to look at him. They walk a little
-// further back on the lane (z), so they can pass him when he turns round; one that stands over
-// his screen x-range then drops a value step and loses its rim (dress.setDim, the bible's
-// overlap dim), so the hero stays on top.
+// The followers keep the bible's formation (section 4, FORMATION): Pomp leads 1.2 m ahead of
+// the hero in the camera-near lane and Old Woolgather trails 1.5 m behind in the far lane
+// (anyone else falls in behind). Each reacts a moment late (its own delay, so they set off and
+// stop one after the other): one behind aims for its place behind where the hero was then, the
+// one ahead for its place ahead of where he is, carried along at the pace he had then. They move
+// in his gait of a moment ago (Actor.gaitLock): they walk when he walks, at his pace (their own
+// legs stepping quicker, never a run beside a walking hero), run when he runs, stand when he
+// stops and turn to look at him; only one left well short of its place hurries there at a run.
+// None goes faster than lets it stop at its place (ARRIVE), so a late one does not overrun it,
+// and once he stands they step onto their places (SETTLE): at rest none overlaps him.
+// When he turns round, the one that was behind stands aside and lets him pass before falling in
+// again, and the one ahead hurries past him to lead; standing still, a turn alone does not send
+// them round him. They hop when he hops. One that stands over his screen x-range (their x-ranges
+// from each figure's reach in front and behind, as turned) drops a value step and loses its rim
+// (dress.setDim, the bible's overlap dim), so the hero stays on top.
 //
 // Controls: on-screen pad (bottom left), jump and signature (bottom right), Run toggle (top
 // right); keyboard: arrows or A/D, Space/W/↑ to jump, E for the signature, Shift to run, R to
@@ -27,12 +36,30 @@ import { STAGE_VIEWS } from "../world/stage.js";
 import { holdButton, haptic } from "../engine/input.js";
 import { h, cut, sketch, press, ICONS } from "./dom.js";
 
-/** Where the stroll starts (x: in the open between the churchyard gate and the lantern post), and the followers' places on the lane behind the path (z). */
+/** Where the stroll starts (x: in the open between the churchyard gate and the lantern post). */
 const START_X = -10;
-const FOLLOW_Z = [-0.42, -0.86];
-/** Each follower's gap behind the hero (m) and how far behind in time it follows (s). */
-const FOLLOW_GAP = [1.35, 2.7];
-const FOLLOW_DELAY = [0.3, 0.45];
+/**
+ * The formation (character bible section 4, "Formation and overlap"), by cast key: `gap` is the
+ * place along the lane from the hero (m; + ahead of him in the way he goes, − behind), `z` the
+ * lane (+ toward the camera; the hero walks at stage.walk.z), `delay` how late it reacts (s),
+ * `quick` how much faster than the others it gets up to speed.
+ * Anyone not listed falls in behind (FALL_IN); a second one on the same side keeps FORMATION_STEP
+ * further off.
+ */
+const FORMATION = {
+  pomp: { gap: 1.2, z: 0.45, delay: 0.08, quick: 1.5 }, // ahead: quick off the mark, so the hero never walks into him
+  woolgather: { gap: -1.5, z: -0.8, delay: 0.45, quick: 1 },
+};
+const FALL_IN = { gap: -1.4, z: -0.4, delay: 0.3, quick: 1 };
+const FORMATION_STEP = 1.4;
+/** A follower further than this from its place (m) hurries there at a run (more while the hero stands). */
+const HURRY = 1.0, HURRY_STILL = 2.5;
+/** A follower walking keeps up to this × the hero's walking pace (catching up a little). */
+const WALK_CATCH = 1.2;
+/** A follower never goes so fast it could not stop at its place braking this hard (m/s²), so it does not overrun it. */
+const ARRIVE = 5;
+/** When the hero stands, a follower goes on to its place until within SETTLE_END (m), at SETTLE_PACE (m/s) or more, and again once SETTLE off it: at rest they stand where the bible puts them. */
+const SETTLE = 0.15, SETTLE_END = 0.03, SETTLE_PACE = 0.45;
 /** How long a jump press is kept for (s) when he cannot take off yet. */
 const JUMP_BUFFER = 0.2;
 /** How close (m) the hero and the followers may come to the ends of the lane. */
@@ -43,8 +70,10 @@ const CAMERA_MARGIN = 3;
 const HERO_JUMP = 6.4, FOLLOW_JUMP = 4.6;
 /** Where a follower's shadow head looks (the hero's chest, reused every frame). */
 const LOOK = { x: 0, y: 1.2, z: 0 };
-/** A follower closer than this (m, along the lane) to the hero overlaps him on screen and dims. */
-const OVERLAP = 0.6;
+/** A follower whose x-range overlaps the hero's by more than this (m) stands over him on screen and dims (the reach boxes are generous: their corners may touch). */
+const OVERLAP = 0.12;
+/** Half a figure's width (m), for its x-range when it faces the camera. */
+const BODY_HALF = 0.22;
 /** Holding a direction this long (s) breaks into a run. */
 const RUN_AFTER = 0.85;
 /** Facing when standing still: three-quarters toward the camera (radians from facing it). */
@@ -95,10 +124,11 @@ export function createStroll(ctx) {
   let camLead = 0, camY = 0, shownX = NaN, shownY = NaN;
   const cheerTimers = [];
   const pos = { x: 0, y: 0, z: 0 }, look = { x: 0, y: 0, z: 0 };
-  // The hero's recent path: time, x, signed speed, facing, and whether he took off then.
-  const hist = { t: new Float64Array(HISTORY), x: new Float64Array(HISTORY), v: new Float64Array(HISTORY), f: new Int8Array(HISTORY), jump: new Uint8Array(HISTORY), head: 0, count: 0 };
-  const fState = [0, 1].map(() => ({ facing: 1, hopAt: -1, overlap: 0 }));
-  const sample = { x: 0, v: 0, f: 1 };
+  // The hero's recent path: time, x, signed speed, facing, gait (0 standing, 1 walk, 2 run) and
+  // whether he took off then.
+  const hist = { t: new Float64Array(HISTORY), x: new Float64Array(HISTORY), v: new Float64Array(HISTORY), f: new Int8Array(HISTORY), g: new Uint8Array(HISTORY), jump: new Uint8Array(HISTORY), head: 0, count: 0 };
+  const fState = [0, 1].map(() => ({ facing: 1, overlap: 0, hurry: false, settle: false, gap: 0, z: 0, delay: 0, quick: 1 }));
+  const sample = { x: 0, v: 0, f: 1, g: 0 };
 
   function setRun(on) {
     runToggle = on;
@@ -111,6 +141,7 @@ export function createStroll(ctx) {
     hist.x[k] = hero.x;
     hist.v[k] = facing * hero.speed;
     hist.f[k] = facing;
+    hist.g[k] = hero.gait === "run" ? 2 : hero.gait === "idle" ? 0 : 1;
     hist.jump[k] = jumped ? 1 : 0;
     hist.head = (k + 1) % HISTORY;
     hist.count = Math.min(HISTORY, hist.count + 1);
@@ -127,6 +158,7 @@ export function createStroll(ctx) {
     sample.x = hist.x[k];
     sample.v = hist.v[k];
     sample.f = hist.f[k];
+    sample.g = hist.g[k];
     return k;
   }
 
@@ -152,6 +184,7 @@ export function createStroll(ctx) {
     for (const a of actors) {
       a.control = "manual";
       a.showClip = null;
+      a.gaitLock = null;
       a.cancel();
       a.dimTarget = 1;
       a.dim = 1;
@@ -160,10 +193,23 @@ export function createStroll(ctx) {
     }
     hero.place(clampX(x), walk.z, Math.PI / 2);
     for (let i = 0; i < followers.length; i++) {
-      followers[i].place(clampX(hero.x - FOLLOW_GAP[i]), FOLLOW_Z[i], Math.PI / 2);
-      fState[i].facing = 1;
-      fState[i].hopAt = -1;
-      fState[i].overlap = 0;
+      const slot = FORMATION[followers[i].key] || FALL_IN, s = fState[i];
+      s.gap = slot.gap;
+      s.z = slot.z;
+      s.delay = slot.delay;
+      s.quick = slot.quick;
+      // Two on the same side: the later one keeps further off, in a lane of its own.
+      for (let j = 0; j < i; j++) {
+        if (Math.sign(fState[j].gap) === Math.sign(s.gap) && Math.abs(fState[j].gap - s.gap) < FORMATION_STEP) {
+          s.gap = fState[j].gap + Math.sign(s.gap) * FORMATION_STEP;
+          if (Math.abs(fState[j].z - s.z) < 0.3) s.z = fState[j].z - 0.4;
+        }
+      }
+      s.facing = 1;
+      s.overlap = 0;
+      s.hurry = s.settle = false;
+      followers[i].gaitLock = null;
+      followers[i].place(clampX(hero.x + s.gap, FOLLOW_MARGIN + 0.05), walk.z + s.z, Math.PI / 2);
     }
     hero.onLand = () => haptic(14);
     record(false);
@@ -238,22 +284,56 @@ export function createStroll(ctx) {
     record(jumped);
   }
 
+  /**
+   * One end of an actor's x-range on screen (side +1 the right end, −1 the left): its reach in
+   * front and behind as it is turned, plus half a body's width as it turns toward the camera.
+   */
+  const extent = (a, side) => {
+    const k = Math.sin(a.yaw), r = a.reach;
+    return a.x + side * ((k * side > 0 ? r.front : r.back) * Math.abs(k) + BODY_HALF * Math.abs(Math.cos(a.yaw)));
+  };
+
   function steerFollowers(dt) {
     for (let i = 0; i < followers.length; i++) {
       const f = followers[i], s = fState[i];
-      past(FOLLOW_DELAY[i]);
-      // A spot behind where the hero was going, and his pace then, plus a pull toward the spot.
-      const spot = clampX(sample.x - sample.f * FOLLOW_GAP[i], FOLLOW_MARGIN + 0.05);
+      past(s.delay);
+      // Its place: ahead of where the hero is, or behind where he was, along the way he was
+      // going a moment ago; his pace then, plus a pull toward the place.
+      const ahead = s.gap > 0, from = ahead ? hero.x : sample.x;
+      const spot = clampX(from + sample.f * s.gap, FOLLOW_MARGIN + 0.05);
+      const spotV = ahead ? facing * hero.speed : sample.v; // how fast its place moves
       const err = spot - f.x;
-      let v = sample.v + 1.7 * err;
       const heroStill = Math.abs(sample.v) < 0.08 && hero.speed < 0.08;
-      if (heroStill && Math.abs(err) < 0.45) v = 0; // close enough: stand
-      if (Math.abs(err) < 0.1 && Math.abs(sample.v) < 0.3) v = 0;
-      const max = f.gaitSpeed.run * 1.12;
+      let v = sample.v + 1.7 * err;
+      // He is coming back toward it (he turned round): stand aside and let him pass, then fall in.
+      const passing = sample.v * err < 0 && Math.abs(err) > 0.6 && Math.abs(sample.v) > 0.3;
+      // Standing, he only turned: it keeps the place it has on the other side of him.
+      const mirrored = heroStill && Math.abs(clampX(from - sample.f * s.gap, FOLLOW_MARGIN + 0.05) - f.x) < 0.6;
+      if (passing || mirrored) v = 0;
+      // He stands: it goes on to its place (from wherever it stopped, or once moved off it),
+      // then stands there.
+      if (passing || mirrored) s.settle = false;
+      else if (!heroStill || Math.abs(err) > SETTLE) s.settle = true;
+      else if (Math.abs(err) < SETTLE_END) s.settle = false;
+      if (heroStill) v = s.settle ? Math.sign(err) * Math.max(SETTLE_PACE, Math.abs(v)) : 0;
+      else if (Math.abs(err) < 0.1 && Math.abs(sample.v) < 0.3) v = 0; // setting off: no creeping
+      // No faster than lets it stop at its place as that moves (the place it follows stops before
+      // it does: it must not overrun it, into the hero), nor past it in one frame.
+      if (v) {
+        const d = Math.sign(v), left = Math.max(0, err * d);
+        const cap = Math.max(0, spotV * d) + Math.min(Math.sqrt(2 * ARRIVE * left), left / Math.max(dt, 1e-3));
+        if (Math.abs(v) > cap) v = d * cap;
+      }
+      // His gait of a moment ago; a run only to catch up when well short of its place.
+      if (!passing && !mirrored && Math.abs(err) > (heroStill ? HURRY_STILL : HURRY)) s.hurry = true;
+      else if (passing || mirrored || Math.abs(err) < 0.35) s.hurry = false;
+      const run = sample.g === 2 || s.hurry;
+      f.gaitLock = run ? "run" : "walk";
+      const max = run ? Math.max(f.gaitSpeed.run, hero.gaitSpeed.run) * 1.12 : Math.max(f.gaitSpeed.walk, hero.gaitSpeed.walk) * WALK_CATCH;
       v = Math.max(-max, Math.min(max, v));
       // Turn round only when nearly stopped (like the hero), braking first.
       const want = Math.sign(v);
-      let target = Math.abs(v), brake = 7;
+      let target = Math.abs(v), brake = 9;
       if (want && want !== s.facing && Math.abs(v) > 0.12) {
         if (f.speed < 0.35) s.facing = want;
         else {
@@ -264,8 +344,8 @@ export function createStroll(ctx) {
       if (f.mode !== "air" && atEnd(f.x, s.facing, FOLLOW_MARGIN)) target = 0; // no walking on the spot at the end
       if (f.action && target > 0.3) f.cancel();
       // Hop when the hero hopped, a moment later.
-      if (jumpedAround(FOLLOW_DELAY[i] + 0.12, dt) && f.mode === "ground") f.jump(FOLLOW_JUMP);
-      const step = f.locomote(dt, target, 5, brake) * s.facing;
+      if (jumpedAround(s.delay + 0.12, dt) && f.mode === "ground") f.jump(FOLLOW_JUMP);
+      const step = f.locomote(dt, target, (run ? 5 : 4) * s.quick, brake) * s.facing;
       const fx = clampX(f.x + step, FOLLOW_MARGIN);
       if (fx !== f.x + step && f.mode === "ground") f.speed = 0;
       f.x = fx;
@@ -273,8 +353,10 @@ export function createStroll(ctx) {
       const toHero = hero.x - f.x;
       const yaw = f.speed > 0.08 || target > 0.08 ? s.facing * Math.PI / 2 : Math.abs(toHero) < 0.3 ? 0 : Math.sign(toHero) * STAND_YAW;
       f.turnTo(yaw, 9, dt, false);
-      // Over the hero on screen (they walk behind him): a value step down and no rim.
-      s.overlap += ((Math.abs(toHero) < OVERLAP ? 1 : 0) - s.overlap) * (1 - Math.exp(-dt * 6));
+      // Over the hero on screen (passing him, or stopped by the end of the lane): a value step
+      // down and no rim.
+      const over = Math.min(extent(hero, 1), extent(f, 1)) - Math.max(extent(hero, -1), extent(f, -1));
+      s.overlap += ((over > OVERLAP ? 1 : 0) - s.overlap) * (1 - Math.exp(-dt * 6));
       f.figure.dress?.setDim?.(s.overlap);
       // A shadow with a head of its own turns to the hero first (Woolgather's wolf) when he is near.
       if (f.anim.acting) {
@@ -339,6 +421,7 @@ export function createStroll(ctx) {
       hero.onLand = null;
       for (const a of actors) {
         a.control = "auto";
+        a.gaitLock = null;
         a.cancel();
         a.anim.acting?.lookAt(null); // the shadow's head stops looking for the hero
         a.figure.dress?.setDim?.(0);
@@ -375,7 +458,7 @@ export function createStroll(ctx) {
     get state() {
       return {
         hero: { key: hero.key, x: hero.x, y: hero.y, speed: hero.speed, facing, mode: hero.mode, clip: hero.anim.current, yaw: hero.yaw },
-        followers: followers.map((f) => ({ key: f.key, x: f.x, y: f.y, speed: f.speed, mode: f.mode, clip: f.anim.current, yaw: f.yaw })),
+        followers: followers.map((f, i) => ({ key: f.key, x: f.x, y: f.y, z: f.z, speed: f.speed, mode: f.mode, clip: f.anim.current, yaw: f.yaw, overlap: fState[i].overlap })),
         run: runToggle,
         walk: { minX: walk.minX, maxX: walk.maxX },
         jumpQueued: jumpAt >= 0,

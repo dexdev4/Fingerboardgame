@@ -2,6 +2,8 @@
 // little locomotion of its own, shared by every screen. An actor
 //   - walks and runs on the ground with the gait matched to its speed, so its feet never slide:
 //     the playback speed is always ground speed / anim.speedOf(gait) (× the figure's scale);
+//     a screen may lock the gait instead (gaitLock: a stroll follower walks when the hero walks,
+//     at his pace, quicker steps rather than a run);
 //   - turns smoothly toward a heading, walks to a spot by itself (goTo) or is driven frame by
 //     frame by a screen (control = "manual": locomote(), turnTo() and its own x/z);
 //   - jumps with a ballistic arc (jump → fall → land clips; the animator keeps the hips on the
@@ -91,6 +93,13 @@ export class Actor {
     /** Walk playback above which the gait changes up to a run, and the walk/run ratio below which it changes back. */
     this.walkMax = 1.45;
     this.runBelow = 1.2;
+    /**
+     * "walk" | "run" | null: the gait to move in whatever the speed (a stroll follower keeping
+     * step with the hero walks when he walks, at his pace); null picks it from the speed.
+     */
+    this.gaitLock = null;
+    /** How far the figure reaches in front of and behind its feet (m, in its own space: muzzle, belly, stowed pole, train). */
+    this.reach = measureReach(figure, this.scale);
     /** Called when it lands from a jump. */
     this.onLand = null;
 
@@ -102,8 +111,6 @@ export class Actor {
       material: m.material,
       base: m.material.color.clone(),
       glow: !m.material.isMeshStandardMaterial,
-      rim: m.material.userData?.uniforms?.uRimPower || null,
-      rimBase: m.material.userData?.uniforms?.uRimPower?.value ?? 0,
     }));
     this.applyLook();
   }
@@ -176,8 +183,11 @@ export class Actor {
       this.gait = "idle";
       return;
     }
-    const w = this.gaitSpeed.walk;
-    let g = this.gait === "run" ? (s > w * this.runBelow ? "run" : "walk") : s > w * this.walkMax ? "run" : "walk";
+    const w = this.gaitSpeed.walk, lock = this.gaitLock;
+    let g;
+    // A locked gait, except a run too slow for its own legs (setting off, slowing down) walks.
+    if (lock === "walk" || lock === "run") g = lock === "run" && s < w * this.runBelow ? "walk" : lock;
+    else g = this.gait === "run" ? (s > w * this.runBelow ? "run" : "walk") : s > w * this.walkMax ? "run" : "walk";
     if (this.showClip === "sneak" && s < this.gaitSpeed.sneak * 1.5) g = "sneak";
     this.gait = g;
     a.play(g, { fade: 0.25, speed: s / this.gaitSpeed[g] });
@@ -293,13 +303,35 @@ export class Actor {
     // The light inside is set by the acting layer every frame (from the flame); here only dimmed.
     if (dress?.setBounceDim) dress.setBounceDim(d);
     else dress?.setBounce?.((dress.innerLight ?? this.cast.innerLight ?? 0) * d);
+    // The rim through the dress, which composes it with the acting layer's key dim (Stook going
+    // dark in the back row keeps both).
+    dress?.setRimDim?.(d);
     for (const l of this.looks) {
       l.material.color.copy(l.base);
       if (!l.glow) l.material.color.multiply(this.tint);
       l.material.color.multiplyScalar(l.glow ? 0.25 + 0.75 * d : d);
-      if (l.rim) l.rim.value = l.rimBase * d;
     }
   }
+}
+
+/**
+ * How far a figure reaches in front of (+Z) and behind (−Z) its root, from its drawn meshes and
+ * props at rest (once, at creation): Woolgather's muzzle, Pomp's belly and train, Stook's
+ * stowed pole. The stroll tests screen overlaps with it.
+ * @returns {{ front: number, back: number }} metres, × the figure's scale
+ */
+function measureReach(figure, scale) {
+  const root = figure.root, box = new THREE.Box3(), part = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  for (const m of figure.meshes) {
+    if (!m.geometry?.attributes?.position) continue;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.union(part.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld).applyMatrix4(toRoot));
+  }
+  for (const p of Object.values(figure.props || {})) if (p?.isObject3D) box.union(part.setFromObject(p).applyMatrix4(toRoot));
+  if (box.isEmpty()) return { front: 0.25 * scale, back: 0.25 * scale };
+  return { front: Math.max(0.1, box.max.z) * scale, back: Math.max(0.1, -box.min.z) * scale };
 }
 
 /** A soft round shadow texture (drawn once on a small canvas: procedural, no image file). */

@@ -46,12 +46,21 @@ game/web/js/ui/troupe.js       createTroupe: an Actor per cast member (walk/run/
 game/web/js/ui/director.js     createDirector(camera): critically damped camera moves + lens shift
 game/web/js/ui/overlay.js      loading lantern, notices (context lost), the curtain between screens
 game/web/js/ui/title.js        title screen (line-up, drifting camera, logo, two buttons)
-game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size)
-game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera)
+game/web/js/ui/gallery.js      cast gallery (carousel, turntable, zoom, card, moves, game size); the
+                               figure is framed above the stage bar, which stands on a band of night
+                               (the stage's front edge, game.css), so zoomed in the body passes
+                               behind the edge instead of under the controls
+game/web/js/ui/stroll.js       side-on stroll (hero control, two followers, leading camera); the
+                               followers keep the bible's formation (Pomp 1.2 m ahead in the near
+                               lane, Woolgather 1.5 m behind in the far lane), each on the hero's
+                               path a little later (Pomp 0.15 s, Woolgather 0.45 s), and walk while
+                               he walks, run while he runs and stand while he stands
+                               (`actor.gaitLock`)
 game/web/preview.html, js/preview.js   development contact sheet                (exists)
 game/web/stage-test.html, anim-test.html, js/dev/   development test pages (not in the APK); anim-test
                                takes &ppm=64 (fixed pixels per metre) and &glow=1 (black, unlit: only
-                               the light inside and what it lights stay bright; the e2e flame test)
+                               the light inside and what it lights stay bright; the e2e flame test:
+                               at least 5 pixels at 96+ in 80% of 16 walk frames)
 game/web/assets/characters/    <key>.glb: stook, pomp, woolgather (baked by game/tools/characters/<key>.py)
                                and dummy.glb, the test puppet that stands in for a missing model
 game/tools/                    sculpt.py, bake_characters.py, shot.mjs, pageshot.mjs, vendor.mjs, serve.mjs
@@ -88,7 +97,9 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   light, so the set is not lit by it; 0 (the default) turns it off (the dev pages light the
   figures themselves). `dress.setKeyDim(d)` scales the key, the rim and the scene's lights on the
   figure (`uShade`) but not the light inside: Stook goes dark while his lights go out and in
-  the strike's burst. `dress.setBurst(k)` shows Strike a Light's rib bars on the ground ahead
+  the strike's burst. `dress.setRimDim(d)` scales the rim as well (the troupe's gallery dimming
+  of the back row, `applyLook`); the dress is the rim's only writer (`uRimPower` = `rimPower` ×
+  key dim × rim dim), so neither dim undoes the other. `dress.setBurst(k)` shows Strike a Light's rib bars on the ground ahead
   (`ribBarMaterial`: one additive quad in the figure's space, procedural, only while k > 0).
 - **Figures**: `await makeFigure(key)` → `{ key, root, bones, rest, meshes, props, dress, info,
   fallback }`. `figure.root` is a THREE.Group to place in the world; `bones[name]` are
@@ -145,7 +156,7 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   | `shadowHead` | ShadowHead | the head's turn extrapolated `lead` s ahead, plus a turn toward `acting.lookAt(p)` |
   | `moods` | eyes and halo channels | calm → hungry → ashamed → lull colours and gains; the halo on stress and in the Lull |
   | `pole`, `napkin` | props | drawn from `home` socket to hand and back by the draw channel (0 home, 1 hand, 2 planted for a prop with `planted`: foot on the ground under the hand, upright, leaning ≤ 14° to the body). A prop that gets planted is never attached to the hand: it is carried at its stowed lean with its grip at the hand (`placeProp`), so the pole slides up out of its loop and down behind him instead of swinging along the forearm through his waist and hat (`draws[i].state` 0 → 2 → 0) |
-  | `ladle` | RightHand | while the hold channel is on, the hand turns so the prop stands like a sceptre (`uprightHand`), tipped `back` (default −22°: forward) so in profile the bowl stands clear in front of his face, leant `out` (default 22°) away from his side so in three-quarter views it is beside his cheek, not over his eye, and turned `turn` (90°) about the shaft so its rim, not its glaze, faces the camera |
+  | `ladle` | RightHand | while the hold channel is on, the hand turns so the prop stands bowl-up like a sceptre (`uprightHand`), tipped `back` (default −50°: forward) and leant `out` (default 16°) away from his side, so in profile the bowl rides out ahead of his chin and from the front it stands beside his jowl, and turned `turn` (90°) about the shaft so its rim, not its glaze, faces the camera. An eye ceiling runs after that and after the clip's own hand (`post`, hold on or off): the bowl's top (its middle `bowlAt`, default `bowlTop − fist[1]` up the shaft less the `bowl` radius 0.055) stays `clear` m (default 0.09) under the lower pupil of `info.thirst.pupils.bones`, tipping the ladle further along its lean when the fist rises (jump, cheer, hurt, Full Height), so it never sits level with his eyes; `acting.test.js` checks the gap in every clip |
 
   Clips talk to it through the pose's **act channels** (`ACT` in clips.js, `pose.act[A.name]`,
   0..1 and blended like everything else): hurt, startle, air, impact, squat, joy, charge, burst,
@@ -166,6 +177,10 @@ game/android/                  WebView shell + build.sh (npm run game:apk → bu
   plain arrays (`[x, y, z, w]` quaternions) so `node --test` can run them; only thin adapters
   touch three.js objects.
 - **Colours** come from `render/palette.js` (world) and CSS tokens (UI). No stray hex values.
+  The world's own lights (lanterns, jack-o'-lanterns, lit windows, the lamp light they cast) stay
+  under the hero's: a pale, greyed tallow (value about 0.8 or less, saturation under about 0.5,
+  halos behind the panes so additive glints do not burn to white), so Stook's flame and pips are
+  the brightest, warmest thing on screen (bible §4).
 - **Performance budget** (mid-range phone, WebView): 60 fps, at most ~120 draw calls and ~150k
   triangles per frame **including the shadow pass** on the frames that redraw the shadow map
   (`view.stats` counts both, from `renderer.info`; `view.stats.redraw` keeps the last frame that
@@ -230,7 +245,8 @@ anim.speedOf(name)        // ground speed in m/s that matches the feet for "walk
 anim.current              // name of the clip being played
 anim.info(name).marks     // named times (s): jump.takeoff, land.settled, walk.stepL/stepR, signature.peak
 anim.info("signature").reach  // 0..1: how much a framing camera widens for it (Stook 0.6, Pomp's Full
-                          // Height 1, Woolgather 0.4; ui/gallery.js)
+                          // Height 1, Woolgather 0.4; ui/gallery.js, where the zoom also gives way
+                          // by it, zoom × (1 − reach), so a move is seen whole at any zoom)
 anim.reset()              // after placing the figure somewhere else: springs, acting.reset, dress.reset
 anim.twos                 // on twos: poses held for 1/12 s with a small boil (?twos=1)
 
@@ -239,6 +255,8 @@ anim.twos                 // on twos: poses held for 1/12 s with a small boil (?
 //   a.atHead = 1, or in the hips' frame from the hips joint with a.atHips = 1 (it stays with the
 //   pelvis however the chest twists); the middle of the hand goes there. rig.crown = top of the
 //   head above the head joint (info.crown from the sculpt, else 10% of the standing height).
+//   rig.bell = Old Agnes's lip (info.anchors.agnes) from the chest joint in the chest's frame
+//   (null without her): the Lull's right mitt closes over her there, a palm in front of her.
 // chars/profiles.js: cheer.style = "v" | "clap" (Pomp: every few claps he bobs up onto his toes
 //   and the collar perks) | "shake" (Woolgather: fists up beside the head, clear of the eyes, the
 //   head up); signatures declare their `peak` (0..1) and `reach`:
@@ -298,8 +316,10 @@ dress.glowRGB(name, r, g, b, mix, gain)   // setGlow without allocating, linear 
 dress.placeProp(prop, position, quaternion) // a prop in the figure's own space, off its socket
 dress.setPatches(mask); dress.setGround(worldY)
 dress.setDim(0..1)         // the bible's overlap dim: a value step darker and no rim (ui/stroll.js
-                           // sets it on a follower over the hero's screen x-range)
+                           // sets it on a follower whose screen x-range overlaps the hero's, both
+                           // measured with actor.reach)
 dress.setKey(colour, strength); dress.setKeyDim(0..1); dress.setBurst(0..1)   // see "The cast's key"
+dress.setRimDim(0..1)      // the rim × this, composed with setKeyDim (the troupe's back-row dimming)
 dress.reset()              // hanging props settle at rest where they hang (anim.reset calls it)
 dress.attach(prop, socket?) // onto a socket (default: its own), or onto another prop by name:
                             // info[prop] = { parent, at, pendulum, length, sockets } hangs it there
@@ -321,4 +341,9 @@ applyTestPose(THREE, figure, name)   // TEST_POSES name; "rest" = restPose(info.
 const troupe = createTroupe(scene, figures, CAST, { tier, twos, light });  // light: stage.shadowLight;
                                                                           // sets every figure's cast key
 troupe.actors[i].shadow    // "blob" | "planar" | "none"
+actor.gaitLock             // null: walk or run picked from the speed; "walk" | "run": that gait
+                           // whatever the speed (faster steps, not a run), a run too slow for the
+                           // figure's legs still walks (ui/stroll.js locks its followers' gait)
+actor.reach                // { front, back }: how far the figure reaches ahead of / behind its
+                           // feet (m, from its bind pose and props: muzzle, belly, stowed pole, train)
 ```

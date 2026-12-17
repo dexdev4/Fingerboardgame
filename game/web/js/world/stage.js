@@ -54,7 +54,7 @@ const MOON_LIGHT = new THREE.Vector3(-0.52, 0.66, -0.54).normalize(); // towards
  * companions in the nearer lanes; along the moon it reached right under Pomp, who casts none).
  */
 const FIGURE_SHADOW_LIGHT = new THREE.Vector3(-0.45, 0.8, 0.4).normalize();
-const LAMP = { intensity: 5, distance: 9, decay: 1.7 };
+const LAMP = { intensity: 4.2, distance: 9, decay: 1.7 }; // tallow light, a step under the hero's (palette.js)
 const SHADOW_STEP = 2; // the shadow box follows the camera in steps, so shadow edges do not crawl
 
 /**

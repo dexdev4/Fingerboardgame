@@ -338,30 +338,40 @@ test("acting/Pomp: the jaw stays shut past speech until the head is up and back;
   assert.ok(flick > 40, `the wilted scroll flicks up (${flick.toFixed(0)})`);
 });
 
-test("acting/Pomp: the ladle stands in his fist like a sceptre, leaning forward and out, clear of his face from every side", { skip }, async () => {
+test("acting/Pomp: the ladle is carried bowl-up like a sceptre, the bowl always below his eyes and ahead of his face", { skip }, async () => {
   const a = await actor("pomp");
-  const hand = a.fig.bones.RightHand, L = a.fig.info.ladle;
+  const hand = a.fig.bones.RightHand, L = a.fig.info.ladle, ladle = a.fig.props.ladle;
   const shaft = new THREE.Vector3(), q = new THREE.Quaternion();
-  const bowl = new THREE.Vector3(), eye = new THREE.Vector3();
-  for (const clip of ["idle", "walk"]) {
-    let worst = 0, back = Infinity, inward = Infinity, ahead = Infinity, beside = Infinity;
-    play(a, clip, 3, () => {
+  const bowl = new THREE.Vector3(), eyeR = new THREE.Vector3(), eyeL = new THREE.Vector3();
+  // The bowl's middle in the prop's frame (y up the shaft from the grip), and its radius; the
+  // pupil sits about 2 cm above the middle of a 9 cm eye, so the eye's bottom is 6 cm under it.
+  const BOWL = [0, 0.4, 0.018], R = 0.055, EYE = 0.06;
+  for (const clip of ["idle", "walk", "run", "sneak", "jump", "fall", "land", "hurt", "cheer", "signature"]) {
+    const carry = ["idle", "walk", "run", "sneak"].includes(clip);
+    let gap = Infinity, lean = 0, back = Infinity, inward = Infinity, ahead = Infinity, beside = Infinity;
+    play(a, clip, carry ? 3 : undefined, () => {
+      ladle.localToWorld(bowl.set(BOWL[0], BOWL[1], BOWL[2]));
+      eyeR.setFromMatrixPosition(a.fig.bones.Pupil_R.matrixWorld);
+      eyeL.setFromMatrixPosition(a.fig.bones.Pupil_L.matrixWorld);
+      // Seen from any side, nothing of the bowl rises to his eyes (in profile it never reads
+      // as a lorgnette), whatever the arm does.
+      gap = Math.min(gap, Math.min(eyeR.y, eyeL.y) - EYE - (bowl.y + R));
+      if (!carry) return;
       hand.getWorldQuaternion(q);
       shaft.set(0, Math.sin(L.tilt * DEG), Math.cos(L.tilt * DEG)).applyQuaternion(q);
-      worst = Math.max(worst, Math.acos(shaft.y) / DEG);
+      lean = Math.max(lean, Math.acos(shaft.y) / DEG);
       back = Math.min(back, shaft.z); // he faces +Z: forward is +
       inward = Math.min(inward, -shaft.x); // the right hand is at -X: out is +
-      bowl.setFromMatrixPosition(hand.matrixWorld).addScaledVector(shaft, L.bowlTop - L.fist[1] - 0.05);
-      eye.setFromMatrixPosition(a.fig.bones.Pupil_R.matrixWorld);
-      ahead = Math.min(ahead, bowl.z - eye.z);
-      beside = Math.min(beside, eye.x - bowl.x);
+      ahead = Math.min(ahead, bowl.z - eyeR.z);
+      beside = Math.min(beside, eyeR.x - bowl.x);
     });
-    assert.ok(worst < 48, `${clip}: the shaft within ${worst.toFixed(1)} deg of upright`);
+    assert.ok(gap > 0.015, `${clip}: the bowl's top ${gap.toFixed(3)} m under his eyes`);
+    if (!carry) continue;
+    assert.ok(lean < 80, `${clip}: bowl-up, the shaft within ${lean.toFixed(1)} deg of upright`);
     assert.ok(back > 0 && inward > 0, `${clip}: it leans forward and out, never back or over his head`);
-    // In profile the bowl stands in front of his face; from the front and three-quarters it is
-    // beside his cheek, not over his eye.
-    assert.ok(ahead > 0.04, `${clip}: the bowl ${ahead.toFixed(3)} m in front of the eye`);
-    assert.ok(beside > 0.2, `${clip}: the bowl ${beside.toFixed(3)} m out beside the eye`);
+    // In profile the bowl rides out ahead of his face; from the front it stands beside his jowl.
+    assert.ok(ahead > 0.12, `${clip}: the bowl ${ahead.toFixed(3)} m in front of the eye`);
+    assert.ok(beside > 0.12, `${clip}: the bowl ${beside.toFixed(3)} m out beside the eye`);
   }
 });
 
@@ -415,6 +425,47 @@ test("acting/Woolgather: Old Agnes swings off the belly on every step and clonks
   const quiet = range();
   play(a, "idle", 4, (t) => t > 1.5 && quiet.add(hinge(a, "Bell")));
   assert.ok(quiet.min > -2, `hushed (${quiet.min.toFixed(1)})`);
+});
+
+test("acting/Woolgather: in the Lull the right mitt closes over Old Agnes and stays on her through the rise", { skip }, async () => {
+  const a = await actor("woolgather");
+  const an = a.fig.info.anchors.agnes, bell = extra(a, an.bone).bone;
+  // The mitt's middle: the middle of the mesh the right hand carries.
+  const mitt = [];
+  for (const m of a.fig.meshes) {
+    if (!m.isSkinnedMesh) continue;
+    const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight, hand = m.skeleton.bones.indexOf(a.fig.bones.RightHand);
+    for (let i = 0; i < si.count; i += 3) {
+      let best = 0, bw = -1;
+      for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); best = si.getComponent(i, k); }
+      if (best === hand) mitt.push([m, i]);
+    }
+  }
+  assert.ok(mitt.length > 50, "the mitt's mesh");
+  const v = new THREE.Vector3(), mc = new THREE.Vector3(), lip = new THREE.Vector3(), d = new THREE.Vector3();
+  const up = new THREE.Vector3(), ahead = new THREE.Vector3(), q = new THREE.Quaternion();
+  const D = a.anim.info("signature").duration;
+  const far = range(), above = range(), front = range();
+  play(a, "signature", undefined, (t) => {
+    const u = t / D;
+    if (u < 0.12 || u > 0.45) return; // the gather is held from 0.08 to 0.46: the hitch, hush and rise
+    mc.set(0, 0, 0);
+    for (const [m, i] of mitt) mc.add(m.getVertexPosition(i, v).applyMatrix4(m.matrixWorld));
+    mc.divideScalar(mitt.length);
+    bell.localToWorld(lip.set(an.position[0], an.position[1], an.position[2]));
+    a.fig.bones.Spine2.getWorldQuaternion(q);
+    up.set(0, 1, 0).applyQuaternion(q);
+    ahead.set(0, 0, 1).applyQuaternion(q);
+    d.subVectors(mc, lip);
+    far.add(d.length());
+    above.add(d.dot(up));
+    front.add(d.dot(ahead));
+  });
+  // Her lip to her crown is about 15 cm: the mitt's middle sits over her, in front of her, and
+  // never rides up to his throat as the spine unrolls.
+  assert.ok(far.max < 0.11, `the mitt's middle ${far.min.toFixed(3)}..${far.max.toFixed(3)} m from her lip`);
+  assert.ok(above.max < 0.1 && above.min > -0.03, `the mitt ${above.min.toFixed(3)}..${above.max.toFixed(3)} m up the chest from her lip`);
+  assert.ok(front.min > 0.03, `the mitt ${front.min.toFixed(3)} m in front of her`);
 });
 
 test("acting/Woolgather: the skirt swings with the stride and is hitched in the run, the hood's curl bobs and never lifts", { skip }, async () => {

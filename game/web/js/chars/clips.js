@@ -73,6 +73,10 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
   const ball = Math.max(0.02, off[B.LeftToeBase][2]);
   const toeH = clamp(ankleH + off[B.LeftToeBase][1], 0.004, ankleH);
   const upperArm = len(B.LeftForeArm), foreArm = len(B.LeftHand);
+  // A bell worn on the chest (the model's `agnes` anchor, at her lip): from the chest joint, in
+  // the chest's frame at rest (where she hangs while a mitt holds her still).
+  const agnes = info.anchors?.agnes?.rest;
+  const bell = agnes ? [0, 1, 2].map((k) => agnes[k] - off[B.Hips][k] - off[B.Spine][k] - off[B.Spine1][k] - off[B.Spine2][k]) : null;
   return {
     off,
     thigh, shin,
@@ -93,6 +97,8 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
     /** Spine to the arm joint, sideways. */
     shoulderHalf: Math.abs(off[B.LeftShoulder][0]) + Math.abs(off[B.LeftArm][0]),
     torso: off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1],
+    /** Old Agnes's lip from the chest joint (chest frame, metres), or null for a figure without her. */
+    bell,
     /** The top of the head above the head joint (a tenth of the height up to that joint, unless the model says). */
     crown: info.crown ?? 0.1 * (ankleH + thigh + shin - off[B.LeftUpLeg][1] + off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1] + off[B.Neck][1] + off[B.Head][1]),
   };
@@ -1618,10 +1624,13 @@ export function makeClips(rig, P) {
       st.act[A.impact] = bump(u, 0.63, 0.02);
       st.act[A.fuss] = pat * patBeat + count * Math.max(0, Math.sin(TAU * 2.4 * t)) ** 6;
       // Left fist gathers the hem at the front (low in front of the belt, as in the run: the
-      // acting layer gathers the panel up into it); right mitt over the bell.
+      // acting layer gathers the panel up into it); the right mitt closes over the bell: its
+      // middle a little above her lip (over her widest part) and a palm's depth in front of her
+      // (she hangs still in the chest's frame while hushed, so it stays on her through the rise).
       reachHips(0, gather, 0.32 * sh, -0.54 * rig.torso, 1.9 * sh);
       b.elbow = lerp(b.elbow, 70, gather); b.in = lerp(b.in, 60, gather); b.hand[2] = lerp(b.hand[2], -50, gather);
-      reachTo(1, gather, -0.08 * sh, 0.12 * rig.torso, 0.78 * rig.torso);
+      if (rig.bell) reachTo(1, gather, rig.bell[0] - 0.05 * sh, rig.bell[1] + 0.04 * L, rig.bell[2] + 0.08 * L);
+      else reachTo(1, gather, -0.08 * sh, 0.12 * rig.torso, 0.78 * rig.torso);
       a.elbow = lerp(a.elbow, 110, gather); a.in = lerp(a.in, 70, gather); a.hand[2] = lerp(a.hand[2], 10, gather);
       // Up on the toes, the spine unrolled, the head lifted.
       st.drop -= 0.09 * L * rise;

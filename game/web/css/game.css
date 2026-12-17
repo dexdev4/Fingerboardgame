@@ -506,18 +506,28 @@ body[data-screen="stroll"] .screen.stroll {
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  isolation: isolate;
+}
+
+/* The stage's front edge: the bar stands on a band of night that runs from just above it to the
+   bottom of the screen, under the card's edge. The character is framed above it (gallery.js
+   layout), so zoomed in the body passes behind the edge of the stage instead of under the
+   controls. */
+.cast .stagebar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -10px;
+  bottom: -100vh;
+  left: -100vw;
+  right: -18px;
+  background: linear-gradient(to bottom, transparent, var(--night-solid) 12px);
+  pointer-events: none;
 }
 
 .dots {
   display: flex;
   gap: 0;
-  transition: opacity 0.3s ease, transform 0.3s ease;
-}
-
-/* Zoomed in, the dots would sit on the character: they step back out of the way. */
-.stagebar.zoomed .dots {
-  opacity: 0.35;
-  transform: translateY(8px);
 }
 
 .dot {
