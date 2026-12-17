@@ -6,6 +6,8 @@
 //   const anim = createAnimator(figure, profile, { twos });   // figure from makeFigure(), profile from profiles.js
 //   anim.play("walk");                                // cross-fades from whatever was playing
 //   anim.play("jump", { onDone: () => anim.play("fall") });
+//   anim.play("sweep", { fade: 0.05, armFade: 0.05, once: true, restart: true, at: lag });   // a chained hit
+//   anim.carry("staff");                              // ease in what the arms hold (profile.carry)
 //   each frame: anim.update(dt);
 //   move the figure at anim.speedOf("walk") × the speed you play it at and its feet don't slide.
 //
@@ -49,6 +51,12 @@ const BOIL = 0.3;
  * squash does not fling them down in three frames.
  */
 export const ARM_FADE = 0.2, ARM_LAG = 1.5, VIA_FADE = 0.7, AIR_ARM_FADE = 0.35;
+/**
+ * How fast a carry layer eases in or out by default (weight per second, along a smoothstep): on
+ * Stook, a mitt folded over the flame lets go of it in 1/3 s turning the forearm at most 13° a
+ * frame (17° at 4, 21° at 6: over the arms' 15° limit). A layer's spec may set its own `rate`.
+ */
+export const CARRY_RATE = 3;
 const SWAP = 0.05;
 const FALLBACK_SPRING = { stiffness: 16, damping: 0.45, drag: 0.08, gravity: 0.05, limit: 45 };
 
@@ -259,7 +267,7 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *
  *   anim.clips                     names of the clips it can play
  *   anim.current                   the clip being played
- *   anim.play(name, { fade = 0.2, speed = 1, once, onDone, resume = false, restart = false })
+ *   anim.play(name, { fade = 0.2, speed = 1, once, onDone, resume = false, restart = false, at, armFade })
  *       cross-fades to a clip over `fade` seconds. One-shot clips (jump, land, hurt, cheer,
  *       signature) play once and hold their last frame unless `once: false`; `once: true` plays a
  *       loop a single time. At the end `onDone(anim)` is called (start the next clip there), or
@@ -267,14 +275,30 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *       (idle, walk, run, sneak; so "jump" → "fall" → "land" with resume goes back to the walk).
  *       Playing the current clip again only updates its speed and options, unless `restart` is
  *       set. A gait set off from a standstill starts at its passing pose (`restart` starts it at 0).
+ *       `at` (s) starts the clip that far in instead (wrapped for a loop, held within a one-shot);
+ *       marks at or after it pass as the clip plays, those before it never do. It is ignored when
+ *       the call only updates the current clip. `armFade` (s) is the arms' fade, used as given
+ *       (at least `fade`): a combat move with the staff in hand starts from the guard, so its arms
+ *       may snap with the body. Without it the arms take max(fade × (ground loop to ground loop ?
+ *       ARM_LAG : 1), ARM_FADE, after an airborne clip AIR_ARM_FADE). A hand changing its
+ *       waypoint hold (clips' viaArm) still takes VIA_FADE either way.
+ *   anim.carry(name, weight = 1, rate)
+ *       eases carry layer `name` (profile.carry: what the arms hold over the clips it lists, e.g.
+ *       the staff at guard, a mitt cupped over the flame) toward `weight` at `rate` per second
+ *       (Infinity or 0: at once; default the layer's `rate`, else CARRY_RATE), and every other
+ *       layer toward 0 at its own; `carry(null)` lets go of them all. A name the profile does
+ *       not have only lets go of the others.
+ *   anim.carryWeight(name)         the layer's weight now (0..1); anim.carries: the profile's layer names
  *   anim.update(dt)                advance by dt seconds, pose the bones, run the springs
  *   anim.speedOf(name)             ground speed (m/s) that matches a gait's feet at speed 1 (else 0)
  *   anim.speed                     playback speed of the current clip (read/write: e.g. the
  *                                  character's actual speed / anim.speedOf("walk"))
- *   anim.info(name)                { name, loop, duration, speed, gait, air, start, marks } (marks: named times in s;
+ *   anim.info(name)                { name, loop, duration, speed, gait, air, start, marks, snaps } (marks: named
+ *                                  times in s; snaps: [from, to] windows where the clip snaps on purpose;
  *                                  jump and land also `dip`, the signature `move` and `reach`: chars/clips.js)
  *   anim.time, anim.phase, anim.done   where the current clip is (s, 0..1, a one-shot has ended)
- *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...)
+ *   anim.onMark                    set to (mark, clip) => {} to hear marks pass (stepL, stepR, takeoff...);
+ *                                  the acting layer hears them too (acting.onMark, when it has one)
  *   anim.pose(name, t)             pose the figure from one clip at one time (no blending or springs)
  *   anim.reset()                   settle the springs at rest (after moving the figure somewhere else),
  *                                  the acting layer's memories (acting.reset: lookAt cleared) and
@@ -285,11 +309,11 @@ const IDENT_POS = { x: 0, y: 0, z: 0 }, IDENT_QUAT = { x: 0, y: 0, z: 0, w: 1 },
  *
  * @param {object} figure
  * @param {object} profile
- * @param {{ twos?: boolean }} [options]
+ * @param {{ twos?: boolean, extra?: Function[] }} [options] extra: more clip makers (clips.js makeClips)
  */
-export function createAnimator(figure, profile, { twos = false } = {}) {
+export function createAnimator(figure, profile, { twos = false, extra = [] } = {}) {
   const rig = makeRig(figure.rest, figure.info || {});
-  const set = makeClips(rig, profile, figure.head);
+  const set = makeClips(rig, profile, figure.head, extra);
   const bones = BONES.map((n) => figure.bones[n] || null);
   const root = figure.root || {};
 
@@ -352,7 +376,8 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
   let stretched = false;
 
   // What is playing, and what it is fading in from (a live clip, or a held pose when a fade was cut short).
-  const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false };
+  // `fresh`: started with `at` and not yet advanced (a mark right at its start time passes on the first update).
+  const cur = { clip: null, time: 0, speed: 1, once: false, onDone: null, resume: false, done: false, fresh: false };
   const from = { clip: null, time: 0, speed: 1, once: false, held: false };
   // A fade cut short by another one carries on underneath it: `under` is the clip that fade was
   // leaving, still keeping time, and `from` is the clip it was going to.
@@ -379,11 +404,37 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
     }
   }
 
-  function sampleLayer(layer, pose) {
-    set.sample(layer.clip.name, layer.time, pose);
+  // The carry layers: each eases from `k0` to `to` along a smoothstep as `p` goes 0 → 1 (at `rate`
+  // per second of weight); `w` is the weight the clips are sampled with.
+  const carryN = set.carries.length;
+  const carryW = new Float64Array(carryN), carryK0 = new Float64Array(carryN), carryTo = new Float64Array(carryN);
+  const carryP = new Float64Array(carryN).fill(1), carryRate = new Float64Array(carryN).fill(CARRY_RATE);
+  const carryOwn = Float64Array.from(set.carries, (n) => profile.carry?.[n]?.rate ?? CARRY_RATE); // each layer's default
+  function carryTarget(k, to, rate) {
+    if (carryTo[k] === to && carryP[k] < 1 && carryRate[k] === rate) return;
+    carryK0[k] = carryW[k];
+    carryTo[k] = to;
+    carryRate[k] = rate;
+    carryP[k] = carryW[k] === to ? 1 : 0;
+    if (!(rate > 0 && rate < Infinity)) {
+      carryW[k] = to;
+      carryP[k] = 1;
+    }
+  }
+  function stepCarry(dt) {
+    for (let k = 0; k < carryN; k++) {
+      if (carryP[k] >= 1) continue;
+      const span = Math.abs(carryTo[k] - carryK0[k]);
+      carryP[k] = span > 0 ? Math.min(1, carryP[k] + (dt * carryRate[k]) / span) : 1;
+      carryW[k] = carryK0[k] + (carryTo[k] - carryK0[k]) * smooth(carryP[k]);
+    }
   }
 
-  function play(name, { fade = 0.2, speed = 1, once, onDone = null, resume = false, restart = false } = {}) {
+  function sampleLayer(layer, pose) {
+    set.sample(layer.clip.name, layer.time, pose, carryW);
+  }
+
+  function play(name, { fade = 0.2, speed = 1, once, onDone = null, resume = false, restart = false, at, armFade } = {}) {
     const clip = set.get(name);
     if (!clip) throw new Error(`Unknown clip "${name}" (have: ${set.names.join(", ")})`);
     const playOnce = once === undefined ? !clip.loop : !!once;
@@ -422,25 +473,34 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
       }
       fadeT = 0;
       fadeDur = fade;
-      fadeArm = Math.max(fade * (ground ? ARM_LAG : 1), ARM_FADE, cur.clip.air ? AIR_ARM_FADE : 0);
+      fadeArm = armFade !== undefined ? Math.max(armFade, fade) : Math.max(fade * (ground ? ARM_LAG : 1), ARM_FADE, cur.clip.air ? AIR_ARM_FADE : 0);
       fadeVia = via ? Math.max(fadeArm, VIA_FADE) : fadeArm;
     } else {
       fadeT = fadeDur = fadeArm = fadeVia = 0;
       under.on = false;
     }
     // Gait to gait: keep the same foot forward. From a standstill: the stride pose nearest it.
-    const time = restart || !clip.gait ? 0 : cur.clip?.gait ? (cur.time / cur.clip.duration) * clip.duration : clip.start;
+    let time = restart || !clip.gait ? 0 : cur.clip?.gait ? (cur.time / cur.clip.duration) * clip.duration : clip.start;
+    // Or where the caller says (a hit chained a frame or two late, a jolt replayed).
+    const fresh = at !== undefined && at === at;
+    if (fresh) time = playOnce ? clamp(at, 0, clip.duration) : at - Math.floor(at / clip.duration) * clip.duration;
     // The loop to go back to after a one-shot (`resume`): never an airborne one.
     if (cur.clip?.loop && !cur.once && !cur.clip.air) lastLoop = cur.clip.name;
     cur.clip = clip; cur.time = time; cur.speed = speed; cur.once = playOnce; cur.onDone = onDone; cur.resume = resume; cur.done = false;
+    cur.fresh = fresh;
     return api;
   }
 
-  function marksPassed(clip, t0, t1) {
-    if (!api.onMark) return;
+  /** Report the marks of `clip` passed from t0 to t1 (wrapping when t1 < t0); `incl`: one right at t0 too. */
+  function marksPassed(clip, t0, t1, incl = false) {
+    const hear = api.onMark, heard = acting?.onMark ? acting : null;
+    if (!hear && !heard) return;
     for (const k in clip.marks) {
       const m = clip.marks[k];
-      if ((t0 < m && m <= t1) || (t1 < t0 && (m > t0 || m <= t1)) || (t0 === 0 && m === 0 && t1 > 0)) api.onMark(k, clip.name);
+      if ((t0 < m && m <= t1) || (t1 < t0 && (m > t0 || m <= t1)) || (t0 === 0 && m === 0 && t1 > 0) || (incl && m === t0 && t1 > t0)) {
+        if (hear) hear(k, clip.name);
+        if (heard) heard.onMark(k, clip.name);
+      }
     }
   }
 
@@ -545,13 +605,15 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
     dt = dt > 0 ? dt : 0;
     if (!cur.clip) play("idle", { fade: 0 });
     // Advance; a one-shot that reaches its end holds there and reports once.
-    const before = cur.time;
+    const before = cur.time, incl = cur.fresh && dt > 0;
+    if (incl) cur.fresh = false;
     cur.time += dt * cur.speed;
+    stepCarry(dt);
     const d = cur.clip.duration;
     if (cur.once) {
       if (cur.time >= d) {
         cur.time = d;
-        marksPassed(cur.clip, before, d);
+        marksPassed(cur.clip, before, d, incl);
         if (!cur.done) {
           cur.done = true;
           const cb = cur.onDone;
@@ -559,10 +621,10 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
           if (cur.resume) play(lastLoop);
           if (cb) cb(api);
         }
-      } else marksPassed(cur.clip, before, cur.time);
+      } else marksPassed(cur.clip, before, cur.time, incl);
     } else {
       if (cur.time >= d) cur.time -= Math.floor(cur.time / d) * d;
-      marksPassed(cur.clip, before, cur.time);
+      marksPassed(cur.clip, before, cur.time, incl);
     }
     // The fade (and the clip it fades from) keep time whether or not a pose is drawn now.
     let w = 1, wa = 1, wv = 1;
@@ -617,6 +679,17 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
     onMark: null,
     play,
     update,
+    /** The profile's carry layer names (clips.js `carries`). */
+    carries: set.carries,
+    carry(name, weight = 1, rate) {
+      const on = name == null ? -1 : set.carries.indexOf(name);
+      for (let k = 0; k < carryN; k++) carryTarget(k, k === on ? clamp(weight, 0, 1) : 0, rate ?? carryOwn[k]);
+      return api;
+    },
+    carryWeight(name) {
+      const k = set.carries.indexOf(name);
+      return k < 0 ? 0 : carryW[k];
+    },
     speedOf: (name) => set.get(name)?.speed || 0,
     info: (name) => set.get(name),
     get current() {
@@ -639,7 +712,7 @@ export function createAnimator(figure, profile, { twos = false } = {}) {
     },
     /** Pose the figure from one clip at one time, with no blending; springs rest unless `dt` is given. */
     pose(name, t, dt = 0) {
-      set.sample(name, t, poseOut);
+      set.sample(name, t, poseOut, carryW);
       posed = true;
       writeBones(poseOut);
       if (acting) {

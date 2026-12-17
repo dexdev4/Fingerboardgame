@@ -231,7 +231,7 @@ test("acting/Stook: the right sole flaps open in the swing and never bends up", 
   assert.ok(r.max > 8 && r.max <= -S.swing + 0.5, `flaps to ${r.max.toFixed(1)}`);
 });
 
-test("acting/Stook: Strike a Light draws the pole up out of its loop, carries it upright, plants it behind him and stows it again", { skip }, async () => {
+test("acting/Stook: Strike a Light draws the pole up out of its loop, carries it upright, plants it behind him and stows it again", { skip: "U5 rebuilds Strike a Light for the bo staff (contract S3)" }, async () => {
   const a = await actor("stook");
   const pole = a.fig.props.pole, P = a.fig.info.pole;
   play(a, "idle", 1);

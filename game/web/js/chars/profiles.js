@@ -8,6 +8,11 @@
 // leaning to the character's right. Arm angles: `out` away from the side, `fwd` swung forward,
 // `elbow` bend, `in` which way the forearm folds (0 = forward, 90 = across the body), `hang` how
 // much the arm obeys gravity (1) rather than following the chest (0).
+//
+// The zombies' profiles (laidout, thresher, gleaner) are this base with undead.js's `UNDEAD`
+// overrides laid on it; `profileFor` finds them by the enemy's key (chars/enemies.js).
+
+import { UNDEAD } from "./undead.js";
 
 /** The neutral puppet: every profile is this with some numbers changed. */
 const BASE = {
@@ -181,17 +186,37 @@ const BASE = {
   ],
   /** Any other extra bone. */
   spring: { stiffness: 16, damping: 0.45, drag: 0.08, gravity: 0.05, limit: 45 },
+  /** Options for moves.js's clips (Stook's staff and hiding moves); null: none are made. */
+  moves: null,
+  /** Options for undead.js's clips (the zombies'); null: none are made. */
+  undead: null,
+  /**
+   * Carry layers by name (clips.js makeClips documents a spec: `over`, `ride`, `arms`, `act`,
+   * `jolt`): what the arms hold over the clips they list, eased in and out by animator.carry().
+   */
+  carry: {},
 };
 
 const isObject = (v) => v && typeof v === "object" && !Array.isArray(v);
-function merge(base, over) {
+/**
+ * `base` with `over` laid on it: plain objects merge key by key, anything else (arrays too)
+ * replaces, and keys only `over` has are added. Profiles are BASE merged with their changes.
+ * @param {object} base
+ * @param {object} [over]
+ * @returns {object} a new object (base and over are left as they are)
+ */
+export function mergeProfile(base, over) {
   const out = {};
-  for (const k of Object.keys(base)) out[k] = isObject(base[k]) ? merge(base[k], over?.[k] || {}) : over?.[k] !== undefined ? over[k] : base[k];
+  for (const k of Object.keys(base)) out[k] = isObject(base[k]) ? mergeProfile(base[k], over?.[k] || {}) : over?.[k] !== undefined ? over[k] : base[k];
   for (const k of Object.keys(over || {})) if (!(k in out)) out[k] = over[k];
   return out;
 }
+const merge = mergeProfile;
 
-/** Character key → profile. Keys: hero, vampire, werewolf, dummy. */
+/** The enemy keys (chars/enemies.js `profile`); each gets a profile even before undead.js tunes it. */
+const ENEMY_KEYS = ["laidout", "thresher", "gleaner"];
+
+/** Character key → profile. Keys: dummy, hero, vampire, werewolf, and the zombies' (laidout, thresher, gleaner). */
 export const PROFILES = {
   /** The test puppet: plain, balanced motion. */
   dummy: merge(BASE, { key: "dummy" }),
@@ -374,8 +399,14 @@ export const PROFILES = {
   }),
 };
 
-/** The profile for a cast key (the game's names map onto the three personalities). */
+// The zombies: the base with undead.js's overrides (the three enemy keys always, any other key
+// UNDEAD names too).
+for (const k of new Set([...ENEMY_KEYS, ...Object.keys(UNDEAD)])) PROFILES[k] = merge(BASE, { ...UNDEAD[k], key: k });
+
+/** The game's names for the profiles: the cast onto the three personalities, the enemies onto theirs. */
+const ALIAS = { stook: "hero", pomp: "vampire", woolgather: "werewolf", laidout: "laidout", thresher: "thresher", gleaner: "gleaner" };
+
+/** The profile for a cast or enemy key (the dummy's for anything else). */
 export function profileFor(key) {
-  const alias = { stook: "hero", pomp: "vampire", woolgather: "werewolf" };
-  return PROFILES[alias[key] || key] || PROFILES.dummy;
+  return PROFILES[ALIAS[key] || key] || PROFILES.dummy;
 }

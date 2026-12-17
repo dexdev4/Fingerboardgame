@@ -15,12 +15,22 @@
 //   - arms are aimed along directions and pushed out of the trunk's width (the profile's body
 //     clearance), so hanging arms rest on a round belly instead of passing through it.
 // Everything here is pure (plain arrays, no three.js) and allocates nothing per frame.
+//
+// Other modules add clips through the same puppet (the clip kit, `makeClips` below): moves.js
+// (Stook's staff and hiding moves, when the profile has `moves`), undead.js (the zombies', when
+// it has `undead`) and any `extra` makers the caller passes. A profile's `carry` specs are layers
+// that take over the arms (and some acting channels) on the clips they list, eased in and out by
+// the animator (animator.js `carry`): the staff held at guard while walking, a mitt cupped over
+// the flame while sneaking.
 
 import {
   DEG, TAU, bump, clamp, clamp01, easeIn, frac, hermite, keyed, lerp, pulse, ring, smax, smin, smooth, smoothstep,
   qangle, qbasis, qcopy, qmirror, qmul, qmulInv, qnorm, qrot, qrotInv, qset, qslerp, qx, qy, qypr,
   vcopy, vcross, vdot, vlen, vmadd, vnorm, vreject, vset, vsub,
+  easeOut, overshoot, smoother,
 } from "./quat.js";
+import { moveClips } from "./moves.js";
+import { undeadClips } from "./undead.js";
 
 // ---- The rig ----------------------------------------------------------------------------------
 
@@ -77,6 +87,11 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
   // the chest's frame at rest (where she hangs while a mitt holds her still).
   const agnes = info.anchors?.agnes?.rest;
   const bell = agnes ? [0, 1, 2].map((k) => agnes[k] - off[B.Hips][k] - off[B.Spine][k] - off[B.Spine1][k] - off[B.Spine2][k]) : null;
+  // Every anchor of the model the same way (carry specs and clip makers aim hands at them).
+  const anchors = {};
+  for (const [name, a] of Object.entries(info.anchors || {})) {
+    if (Array.isArray(a?.rest) && a.rest.length === 3) anchors[name] = [0, 1, 2].map((k) => a.rest[k] - off[B.Hips][k] - off[B.Spine][k] - off[B.Spine1][k] - off[B.Spine2][k]);
+  }
   return {
     off,
     thigh, shin,
@@ -99,6 +114,8 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
     torso: off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1],
     /** Old Agnes's lip from the chest joint (chest frame, metres), or null for a figure without her. */
     bell,
+    /** The model's anchors (info.anchors[name].rest) from the chest joint, in the chest's frame at rest (m). */
+    anchors,
     /** The top of the head above the head joint (a tenth of the height up to that joint, unless the model says). */
     crown: info.crown ?? 0.1 * (ankleH + thigh + shin - off[B.LeftUpLeg][1] + off[B.Spine][1] + off[B.Spine1][1] + off[B.Spine2][1] + off[B.Neck][1] + off[B.Head][1]),
   };
@@ -129,8 +146,12 @@ export function makeRig(rest = DEFAULT_REST, info = {}) {
  *   hold     a held prop gripped the way the info says (Pomp's ladle upright)
  *   draw     the drawable prop: 0 home, 1 in the hand, 2 planted (Stook's pole, Pomp's napkin)
  *   look     −1..1: one pip slides over to look
+ *   grip     the drawn prop held in both hands (0: the right hand alone, 1: both; Stook's staff)
+ *   cup      a mitt cupped over the flame (it dims to a glow through the fingers)
+ *   hang     hanging on the post as a scarecrow (the flame to a bead, the legs left loose)
+ *   alert    how roused a foe is (0 unaware … 1 hunting): its eye pips' colour and gain
  */
-export const ACT = ["hurt", "startle", "air", "impact", "squat", "joy", "charge", "burst", "dark", "gape", "rise", "hunger", "glare", "hush", "hitch", "lull", "fuss", "hold", "draw", "look"];
+export const ACT = ["hurt", "startle", "air", "impact", "squat", "joy", "charge", "burst", "dark", "gape", "rise", "hunger", "glare", "hush", "hitch", "lull", "fuss", "hold", "draw", "look", "grip", "cup", "hang", "alert"];
 /** Acting channel name → index into pose.act. */
 export const A = Object.fromEntries(ACT.map((n, i) => [n, i]));
 
@@ -377,6 +398,16 @@ const footSpec = () => ({ x: 0, z: 0, yaw: 0, pitch: 0, lift: 0, curl: 1, plant:
 /** How straight a planted leg may get (part of its length): keeps a soft knee, never a snap. */
 const REACH = 0.996;
 
+/**
+ * The frames a reach's point (and pole) can be given in: the one the arm's angles are authored
+ * in (chest … level, by `hang`), the head's (from the head joint), the hips' (from the hips
+ * joint) and the chest's own (from the chest joint, whatever `hang` is).
+ */
+const FRAME = { level: 0, head: 1, hips: 2, chest: 3 };
+const FR_AUTHORED = 0, FR_HEAD = 1, FR_HIPS = 2, FR_CHEST = 3;
+/** The profile's carry layers that are switched on (profiles.js `carry`), in a fixed order. */
+const carryNamesOf = (P) => Object.keys(P.carry || {}).filter((k) => P.carry[k]);
+
 function makePuppet(rig, P) {
   const L = rig.leg, pos = P.posture;
   // Acting channels held in the posture itself (Pomp's ladle gripped upright: { hold: 1 }).
@@ -413,6 +444,9 @@ function makePuppet(rig, P) {
     grow: 0,
     headUp: 0,
   };
+  // Each arm's reach for each carry layer (set by the layer, after the clip, in makeClips).
+  const nCarry = carryNamesOf(P).length;
+  for (const a of st.arm) a.carry = Array.from({ length: nCarry }, () => ({ w: 0, frame: FR_CHEST, at: [0, 0, 0], pole: [0, 0, 0] }));
 
   /** Stand in the profile's posture: every clip starts from here and adds to it. */
   function rest() {
@@ -430,6 +464,7 @@ function makePuppet(rig, P) {
       a.shrug = pos.shrug; a.slump = pos.slump;
       vcopy(a.hand, pos.hand);
       a.atW = 0; a.atHead = 0; a.atHips = 0; vset(a.pole, 0, 0, 0); a.keepIn = 0; a.viaW = 0;
+      for (let k = 0; k < nCarry; k++) a.carry[k].w = 0;
       f.x = s * pos.stance * rig.hipX; f.z = s * pos.lead * L * 0.5; f.yaw = pos.toeOut; f.pitch = 0; f.lift = 0; f.curl = 1; f.plant = 1;
       st.kneeOut[i] = pos.kneeOut;
     }
@@ -555,22 +590,34 @@ function makePuppet(rig, P) {
    * finish() has just set (neckQ, headQ).
    */
   function reachFor(a, U, Fd, Bend) {
-    if (a.atHead > 0) {
+    reachPoint(a.atHead > 0 ? FR_HEAD : a.atHips > 0 ? FR_HIPS : FR_AUTHORED, a.atHead, a.at, a.pole, a.atW, U, Fd, Bend);
+  }
+  /**
+   * The same toward point `at` in frame `code` (FRAME; `headW` < 1 in the head's frame lerps
+   * from the authored one), with `pole` in that frame, by w. reachFor's spec fields, or a
+   * carry layer's reach (applied after the clip's own, so it takes the arm over by its weight).
+   * With `arc` the bones turn toward the reach at an even rate as w grows (slerp; a carry layer
+   * easing in), instead of along the chord (lerp and normalise, the clips' own reaches), which
+   * swings a bone that has far to go nearly three times as fast through the middle.
+   */
+  function reachPoint(code, headW, at, pole, atW, U, Fd, Bend, arc = false) {
+    if (code === FR_HEAD) {
       // The head's frame: chest → neck joint → head joint (their rotations are set by now).
-      qrot(T, headQ, a.at);
+      qrot(T, headQ, at);
       vset(T, T[0] + rig.off[B.Head][0], T[1] + rig.off[B.Head][1], T[2] + rig.off[B.Head][2]);
       qrot(T, neckQ, T);
       vset(T, T[0] + rig.off[B.Neck][0], T[1] + rig.off[B.Neck][1], T[2] + rig.off[B.Neck][2]);
-      if (a.atHead < 1) {
-        qrot(v2, F, a.at);
-        vset(T, lerp(v2[0], T[0], a.atHead), lerp(v2[1], T[1], a.atHead), lerp(v2[2], T[2], a.atHead));
+      if (headW < 1) {
+        qrot(v2, F, at);
+        vset(T, lerp(v2[0], T[0], headW), lerp(v2[1], T[1], headW), lerp(v2[2], T[2], headW));
       }
-    } else if (a.atHips > 0) {
+    } else if (code === FR_HIPS) {
       // The hips' frame, from the hips joint: into the chest's frame.
-      qrot(T, Qh, a.at);
+      qrot(T, Qh, at);
       qrotInv(T, Qc, T);
       vset(T, T[0] + hipsInChest[0], T[1] + hipsInChest[1], T[2] + hipsInChest[2]);
-    } else qrot(T, F, a.at); // the frame the angles are authored in (see `hang`)
+    } else if (code === FR_CHEST) vcopy(T, at);
+    else qrot(T, F, at); // the frame the angles are authored in (see `hang`)
     const l1 = rig.upperArm, l2 = rig.foreArm + rig.hand * 0.5;
     vsub(v3, T, S);
     const d = clamp(vlen(v3), Math.abs(l1 - l2) + 0.05 * (l1 + l2), (l1 + l2) * 0.995);
@@ -582,15 +629,16 @@ function makePuppet(rig, P) {
     vreject(v4, vset(v4, -Bend[0], -Bend[1], -Bend[2]), v3);
     if (vdot(v4, v4) < 1e-6) vreject(v4, vset(v4, 0, -1, 0), v3);
     vnorm(v4, v4);
-    const pk = Math.min(1, vlen(a.pole));
+    const pk = Math.min(1, vlen(pole));
     if (pk > 0) {
-      if (a.atHead > 0) {
-        qrot(v2, headQ, a.pole);
+      if (code === FR_HEAD) {
+        qrot(v2, headQ, pole);
         qrot(v2, neckQ, v2);
-      } else if (a.atHips > 0) {
-        qrot(v2, Qh, a.pole);
+      } else if (code === FR_HIPS) {
+        qrot(v2, Qh, pole);
         qrotInv(v2, Qc, v2);
-      } else qrot(v2, F, a.pole);
+      } else if (code === FR_CHEST) vcopy(v2, pole);
+      else qrot(v2, F, pole);
       vreject(v2, v2, v3);
       if (vdot(v2, v2) > 1e-6) {
         vnorm(v2, v2);
@@ -604,9 +652,25 @@ function makePuppet(rig, P) {
     // Forearm: from the elbow to the target.
     vset(v2, v3[0] * d - v4[0] * l1, v3[1] * d - v4[1] * l1, v3[2] * d - v4[2] * l1);
     vnorm(v2, v2);
-    const w = clamp01(a.atW);
+    const w = clamp01(atW);
+    if (arc) {
+      slerpDir(U, v4, w);
+      slerpDir(Fd, v2, w);
+      return;
+    }
     vnorm(U, vset(U, lerp(U[0], v4[0], w), lerp(U[1], v4[1], w), lerp(U[2], v4[2], w)));
     vnorm(Fd, vset(Fd, lerp(Fd[0], v2[0], w), lerp(Fd[1], v2[1], w), lerp(Fd[2], v2[2], w)));
+  }
+  /** Unit direction a turned toward unit b by w of the angle between them (in place). */
+  function slerpDir(a, b, w) {
+    const c = clamp(vdot(a, b), -1, 1), th = Math.acos(c), sn = Math.sin(th);
+    if (sn < 1e-4) {
+      vnorm(a, vset(a, lerp(a[0], b[0], w), lerp(a[1], b[1], w), lerp(a[2], b[2], w)));
+      if (vdot(a, a) < 1e-12) vcopy(a, b);
+      return;
+    }
+    const ka = Math.sin((1 - w) * th) / sn, kb = Math.sin(w * th) / sn;
+    vnorm(a, vset(a, a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb));
   }
   const neckQ = [0, 0, 0, 1], headQ = [0, 0, 0, 1];
 
@@ -648,6 +712,11 @@ function makePuppet(rig, P) {
     qrot(S, Qsh, rig.off[sho + 1]);
     vset(S, S[0] + rig.off[sho][0], S[1] + rig.off[sho][1], S[2] + rig.off[sho][2]);
     if (a.atW > 0) reachFor(a, U, Fd, Bend);
+    // A carry layer's reach, after the clip's (its weight takes the arm over from it).
+    for (let k = 0; k < nCarry; k++) {
+      const c = a.carry[k];
+      if (c.w > 0) reachPoint(c.frame, 1, c.at, c.pole, c.w, U, Fd, Bend, true);
+    }
     // Keep the elbow, then the wrist (and the hand beyond it), out of the trunk.
     for (let n = 0; n < 2; n++) {
       vmadd(E, S, U, rig.upperArm);
@@ -737,10 +806,47 @@ function makePuppet(rig, P) {
     return pose;
   }
 
-  return { st, rest, finish };
+  /**
+   * A point (or with `dir`, a direction) given in frame `code` (FRAME) into the chest's frame,
+   * through the posture finish() last solved; `hang` picks the authored frame for code 0. Used
+   * once, when a carry layer is compiled, with the profile's resting posture.
+   */
+  function toChest(code, hang, p, out, dir = false) {
+    if (code === FR_HEAD) {
+      qrot(out, headQ, p);
+      if (!dir) vset(out, out[0] + rig.off[B.Head][0], out[1] + rig.off[B.Head][1], out[2] + rig.off[B.Head][2]);
+      qrot(out, neckQ, out);
+      if (!dir) vset(out, out[0] + rig.off[B.Neck][0], out[1] + rig.off[B.Neck][1], out[2] + rig.off[B.Neck][2]);
+    } else if (code === FR_HIPS) {
+      qrot(out, Qh, p);
+      qrotInv(out, Qc, out);
+      if (!dir) vset(out, out[0] + hipsInChest[0], out[1] + hipsInChest[1], out[2] + hipsInChest[2]);
+    } else if (code === FR_CHEST) vcopy(out, p);
+    else {
+      const f = [0, 0, 0, 1], w = [0, 0, 0, 1], z = [0, 0, 0];
+      qrot(z, Qc, AXIS_Z);
+      qy(w, Math.atan2(z[0], z[2]));
+      qslerp(f, Qc, w, clamp01(hang));
+      qmulInv(f, Qc, f);
+      qrot(out, f, p);
+    }
+    return out;
+  }
+
+  return { st, rest, finish, toChest };
 }
 
 // ---- Walking, running, sneaking ---------------------------------------------------------------
+
+/** `base` with `over` laid on it: plain objects merge, anything else (arrays too) replaces. */
+function mergeSpec(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = base[k];
+    out[k] = v && typeof v === "object" && !Array.isArray(v) && b && typeof b === "object" && !Array.isArray(b) ? mergeSpec(b, v) : v;
+  }
+  return out;
+}
 
 /** Work out a gait's fixed numbers (metres, phases) from the profile's and the rig's. */
 function compileGait(rig, P, w) {
@@ -960,31 +1066,62 @@ const dwell = (x, e) => {
 
 /**
  * Build the clip set for one character.
- *   const clips = makeClips(rig, profile, head)   head: the figure's measured head (cast.js measureHead), optional
+ *   const clips = makeClips(rig, profile, head, extra)   head: the figure's measured head (cast.js
+ *                                  measureHead), optional; extra: more clip makers, optional
  *   clips.names                    every clip name
- *   clips.get(name)                { name, loop, duration, speed, gait, air, start, marks }
- *   clips.sample(name, t, pose)    fill `pose` for time t (seconds; loops wrap, one-shots hold)
+ *   clips.get(name)                { name, loop, duration, speed, gait, air, start, marks, snaps }
+ *   clips.sample(name, t, pose, weights)   fill `pose` for time t (seconds; loops wrap, one-shots
+ *                                  hold), with the carry layers by `weights` (Float64Array by
+ *                                  clips.carries; optional)
+ *   clips.carries                  the profile's carry layer names (profile.carry; see below)
+ * Clip makers add clips (or replace built-in ones of the same name): moves.js `moveClips` when
+ * the profile has `moves`, undead.js `undeadClips` when it has `undead`, then each of `extra`.
+ * A maker is `(kit, profile) → { name: clipDef }`, where clipDef = { name, duration, loop,
+ * speed?, gait?, air?, start?, marks?, snaps?, sample(t, pose) | fill(t), ...anything else
+ * clips.get should show } and kit = { B, BONES, ACT, A, FRAME, rig, profile, head, st, L, sh,
+ * chestFront, tempo, anchors, newPose(), stand(st), finish(st, pose), gait(name | spec),
+ * gaitClip(name, spec, extra), fill(name, t), sample(name, t, pose), arm(st, side, spec, w),
+ * reachTo(st, side, w, x, y, z, frame, pole), reachHips(st, side, w, x, y, z, pole), feet(st,
+ * spec, w), ease, smooth, smoother, smoothstep, lerp, clamp, clamp01, frac, pulse, seg, keyed,
+ * bump, hermite, sec(frames) } (each documented where the kit is made). A clip's sample starts
+ * with stand, fills st as the built-in clips do and returns finish(st, pose); it must not
+ * allocate.
  * `speed` is the ground speed (m/s) at which a gait's planted foot stands still; `air` marks
  * the airborne loop (fall); `start` is where a gait begins when set off from a standstill;
  * `marks` are named times in seconds (jump: takeoff; walk/run/sneak: stepL, stepR; land: settled;
- * signature: peak, the height of the flourish, when an audience would react); `snaps` (jump,
- * hurt) are the windows ([from, to], clip seconds) where the clip snaps the body on purpose: the
- * jump's push off the ground, the hurt's jolt and first flop (the arms tests do not count turns
- * there); `viaArm` (gaits) is the arm whose hand holds on by way of a waypoint (the run's hat
+ * signature: peak, the height of the flourish, when an audience would react); `snaps` (every
+ * clip; [] when none) are the windows ([from, to], clip seconds) where the clip snaps the body on
+ * purpose: the jump's push off the ground, the hurt's jolt and first flop (the arms tests do not
+ * count turns there); `viaArm` (gaits) is the arm whose hand holds on by way of a waypoint (the run's hat
  * hand), else -1. The signature
  * also has `move` (which signature) and `reach` (0..1: how much a framing camera should widen
  * for it, as for a jump; ui/gallery.js); jump and land have `dip`, how far the head (its chin
  * and snout when `head` is given, else its joint) sinks below standing in the crouch or the
  * squash (m), so a framing camera can take it in before it comes.
  */
-export function makeClips(rig, P, head = null) {
+export function makeClips(rig, P, head = null, extra = []) {
   const L = rig.leg, pos = P.posture, tempo = P.tempo;
   const puppet = makePuppet(rig, P);
   const st = puppet.st, rest = puppet.rest;
   const clips = {};
   const add = (name, loop, duration, fill, extra) => {
-    clips[name] = { name, loop, duration, speed: 0, gait: false, air: false, start: 0, marks: {}, fill, ...extra };
+    const c = { name, loop, duration, speed: 0, gait: false, air: false, start: 0, marks: {}, snaps: [], fill, ...extra };
+    c.run = (t, pose) => {
+      c.fill(t);
+      return finishWith(pose);
+    };
+    clips[name] = c;
   };
+  // The carry layers (compiled below, once every clip is made) and what the sample being made
+  // asks of them: its clip, its time and the layers' weights (set by sample(), read by finish).
+  const carryNames = carryNamesOf(P), nCarry = carryNames.length;
+  let carries = [];
+  let ctxClip = null, ctxT = 0, ctxW = null;
+  /** Finish the puppet state into `pose`, the carry layers over it first (the clip kit's `finish`). */
+  function finishWith(pose) {
+    if (nCarry) applyCarry();
+    return puppet.finish(pose);
+  }
 
   // -- Gaits --
   const planPose = makePose();
@@ -1008,9 +1145,11 @@ export function makeClips(rig, P, head = null) {
     G.dip = dip + w.bounce * L;
     return G;
   }
+  const gaits = {};
   for (const name of ["walk", "run", "sneak"]) {
     if (P[name].glide) {
       const G = compileGait(rig, P, P[name]);
+      gaits[name] = G;
       add(name, true, G.period, (t) => {
         rest();
         glideState(rig, P, G, frac(t / G.period), st);
@@ -1018,6 +1157,7 @@ export function makeClips(rig, P, head = null) {
       continue;
     }
     const G = planGait(compileGait(rig, P, P[name]));
+    gaits[name] = G;
     add(name, true, G.period, (t) => {
       rest();
       gaitState(rig, P, G, frac(t / G.period), st);
@@ -1080,8 +1220,8 @@ export function makeClips(rig, P, head = null) {
     vset(a.at, x, y, z);
   };
   /** The same toward a point in the hips' frame (from the hips joint): it stays with the pelvis. */
-  const reachHips = (i, w, x, y, z) => {
-    reachTo(i, w, x, y, z);
+  const reachHips = (i, w, x, y, z, pole = null) => {
+    reachTo(i, w, x, y, z, 0, 0, pole);
     st.arm[i].atHips = 1;
   };
   const accent = {
@@ -1946,12 +2086,271 @@ export function makeClips(rig, P, head = null) {
     sig.fill(t, sTime);
   }, { move: P.signature in signatures ? P.signature : "wave", marks: { peak: sig.peak * sTime }, reach: sig.reach || 0 });
 
+  // ---- The clip kit: other modules' clips (moves.js, undead.js, `extra`) ----------------------
+  /** A gait made from a spec like the profile's walk (missing fields from it), or a built-in one by name. */
+  function gaitOf(spec) {
+    let G = typeof spec === "string" ? gaits[spec] : null;
+    if (typeof spec === "string" && !G) throw new Error(`No gait "${spec}" (have: walk, run, sneak)`);
+    if (!G) {
+      const w = mergeSpec(P.walk, spec || {});
+      G = w.glide ? compileGait(rig, P, w) : planGait(compileGait(rig, P, w));
+    }
+    const glide = !!G.w.glide, fillGait = glide ? glideState : gaitState;
+    return {
+      period: G.period, glide,
+      speed: glide ? G.w.glide : G.speed,
+      stride: glide ? G.w.glide * G.period : G.stride,
+      start: glide ? 0 : G.period * G.duty * 0.5,
+      marks: glide ? {} : { stepL: 0, stepR: G.period / 2 },
+      /** Fill kit.st with the gait at phase p (0..1, wraps), from the profile's posture. */
+      fill(p) {
+        rest();
+        fillGait(rig, P, G, frac(p), st);
+        return st;
+      },
+    };
+  }
+  const ARM_FIELDS = ["out", "fwd", "elbow", "in", "hang", "shrug", "slump", "keepIn"];
+  const FOOT_FIELDS = ["x", "z", "yaw", "pitch", "lift", "curl", "plant"];
+  const kit = {
+    B, BONES, ACT, A, FRAME,
+    rig, profile: P, head,
+    /** The one puppet state every clip fills (see makePuppet); `finish` reads it. */
+    st,
+    L, sh, chestFront, tempo,
+    /** The model's anchors from the chest joint (chest frame, m): rig.anchors. */
+    anchors: rig.anchors || {},
+    newPose: makePose,
+    /** Stand in the profile's posture (every clip starts here). Returns st. */
+    stand: (s = st) => rest(),
+    /** Turn st into `pose`: IK, then the carry layers this clip is under. Call once per sample. */
+    finish: (s, pose) => finishWith(pose),
+    /** A gait (built-in by name, or from a spec over the profile's walk): { period, speed, stride, start, marks, glide, fill(phase) }. */
+    gait: gaitOf,
+    /** A looping clip definition from a gait spec (or a built-in gait's name). */
+    gaitClip(name, spec, extra = {}) {
+      const g = gaitOf(spec);
+      return { name, loop: true, duration: g.period, speed: g.speed, gait: true, glide: g.glide, stride: g.stride, start: g.start, marks: g.marks, ...extra, fill: (t) => g.fill(t / g.period) };
+    },
+    /** Fill st from another clip (built-in or made earlier) at time t, unfinished, for a clip that starts from it. */
+    fill(name, t) {
+      const c = clips[name];
+      if (!c?.fill) throw new Error(`Clip "${name}" has no fill (it gives only sample)`);
+      c.fill(c.loop ? t - Math.floor(t / c.duration) * c.duration : clamp(t, 0, c.duration));
+      return st;
+    },
+    /** Sample another clip into `pose` (its carry layers as the outer sample's). */
+    sample: (name, t, pose) => sampleClip(name, t, pose, ctxW),
+    /** Set arm `side` (0 left, 1 right) toward a spec's angles (out, fwd, elbow, in, hang, shrug, slump, keepIn, hand) by w. */
+    arm(s, side, spec, w = 1) {
+      const a = st.arm[side];
+      for (let k = 0; k < ARM_FIELDS.length; k++) {
+        const f = ARM_FIELDS[k], v = spec[f];
+        if (v !== undefined) a[f] = lerp(a[f], v, w);
+      }
+      if (spec.hand) for (let k = 0; k < 3; k++) a.hand[k] = lerp(a.hand[k], spec.hand[k], w);
+      return a;
+    },
+    /**
+     * Reach a hand toward a point (m) by w, in `frame`: "chest" (from the chest joint; the
+     * default), "level" (from the chest joint, upright but turned with the chest), "head" (from
+     * the head joint, following a nod) or "hips" (from the hips joint, staying with the pelvis).
+     * `pole` (same frame, length up to 1 = how much) is the way the elbow points. A second reach
+     * in the same frame and sample hands over from the first (their pulls add, the point swings
+     * round the shoulder), as in the built-in clips.
+     */
+    reachTo(s, side, w, x, y, z, frame = "chest", pole = null) {
+      if (frame === "hips") return reachHips(side, w, x, y, z, pole);
+      if (frame === "head") return reachTo(side, w, x, y, z, 1, 0, pole);
+      return reachTo(side, w, x, y, z, 0, frame === "level" ? 1 : typeof frame === "number" ? frame : 0, pole);
+    },
+    /** reachTo in the hips' frame. */
+    reachHips: (s, side, w, x, y, z, pole = null) => reachHips(side, w, x, y, z, pole),
+    /**
+     * Set the feet toward a foot spec (x, z, yaw, pitch, lift, curl, plant; see makePuppet) by w:
+     * one spec for both (x given for the left foot, mirrored for the right) or [left, right].
+     */
+    feet(s, spec, w = 1) {
+      for (let i = 0; i < 2; i++) {
+        const f = st.foot[i], src = Array.isArray(spec) ? spec[i] : spec, mx = !Array.isArray(spec) && i ? -1 : 1;
+        if (!src) continue;
+        for (let k = 0; k < FOOT_FIELDS.length; k++) {
+          const n = FOOT_FIELDS[k], v = src[n];
+          if (v !== undefined) f[n] = lerp(f[n], n === "x" ? mx * v : v, w);
+        }
+      }
+      return st.foot;
+    },
+    ease: { in: easeIn, out: easeOut, inOut: smooth, smoother, overshoot },
+    smooth, smoother, smoothstep, lerp, clamp, clamp01, frac, pulse, seg, keyed, bump, hermite,
+    /** Seconds of n frames at 60 fps (the sim's clock). */
+    sec: (n) => n / 60,
+  };
+  const makers = [];
+  if (P.moves) makers.push(moveClips);
+  if (P.undead) makers.push(undeadClips);
+  for (const m of extra || []) makers.push(m);
+  for (const make of makers) {
+    const made = make(kit, P) || {};
+    for (const [name, def] of Object.entries(made)) clips[name] = clipFrom(name, def);
+  }
+  /** A clip record from a maker's definition (checked here, once). */
+  function clipFrom(name, def) {
+    if (!(def.duration > 0) || !Number.isFinite(def.duration)) throw new Error(`Clip "${name}": duration must be a positive number of seconds`);
+    if (typeof def.sample !== "function" && typeof def.fill !== "function") throw new Error(`Clip "${name}": give sample(t, pose) or fill(t)`);
+    const c = { speed: 0, gait: false, air: false, start: 0, ...def, name, loop: !!def.loop, marks: def.marks || {}, snaps: def.snaps || [] };
+    c.run = c.sample ? c.sample : (t, pose) => {
+      c.fill(t);
+      return finishWith(pose);
+    };
+    return c;
+  }
+
+  // ---- Carry layers ------------------------------------------------------------------------------
+  // profile.carry[name] = {
+  //   over:  clip names the layer applies to (default: every clip); on others the clip owns its arms
+  //   ride:  clips (of `over`) where the reach points ride the chest instead of their own frame:
+  //          converted once through the resting posture, so the hands stay on their marks while
+  //          the body jumps, lands or flinches
+  //   arms:  { left, right } (or [left, right]); null leaves that arm to the clip. Each may give
+  //          angles (out, fwd, elbow, in, hang, shrug, slump, keepIn, hand [3]) taken over by the
+  //          weight, and a reach: `at` [x, y, z] in `frame` ("chest" default, "level", "head",
+  //          "hips"), from `anchor` (a model anchor, chest frame) when given, `pole` (same
+  //          frame), `atW` (default 1). The reach is solved after the clip's own reach, so the
+  //          weight takes the hand over from wherever the clip put it.
+  //   act:   { channel: value }: acting channels taken toward value by the weight (draw, grip, cup)
+  //   jolt:  { tip: deg, back: m, over: clips (default ["hurt", "hit"]), relax: s (0.3) }: over a
+  //          clip's first snap window the reach points turn `tip` about the frame's x axis through
+  //          their middle (the forward end up) and move `back` toward the body, then ease back
+  //   rate:  how fast animator.carry eases it in and out by default (weight/s; CARRY_RATE 3)
+  // }
+  // A replaced arm's waypoint hold (pose.via) fades out with the weight.
+  const v3a = [0, 0, 0], v3b = [0, 0, 0];
+  function compileCarry(name, spec) {
+    const list = (v) => (v == null ? null : new Set(Array.isArray(v) ? v : [v]));
+    const sides = spec.arms ? (Array.isArray(spec.arms) ? [spec.arms[0], spec.arms[1]] : [spec.arms.left, spec.arms.right]) : [null, null];
+    const C = {
+      name,
+      over: list(spec.over),
+      ride: list(spec.ride) || new Set(),
+      jolt: spec.jolt ? { tip: spec.jolt.tip || 0, back: spec.jolt.back || 0, relax: spec.jolt.relax ?? 0.3, over: list(spec.jolt.over ?? ["hurt", "hit"]) } : null,
+      act: Object.entries(spec.act || {}).filter(([k]) => k in A).map(([k, v]) => [A[k], v]),
+      arms: sides.map((a) => {
+        if (!a) return null;
+        const has = new Uint8Array(ARM_FIELDS.length), num = new Float64Array(ARM_FIELDS.length);
+        ARM_FIELDS.forEach((f, k) => {
+          if (a[f] !== undefined) {
+            has[k] = 1;
+            num[k] = a[f];
+          }
+        });
+        let reach = null;
+        if (a.at || a.anchor) {
+          const frame = a.anchor ? FR_CHEST : FRAME[a.frame ?? "chest"];
+          if (frame === undefined) throw new Error(`Carry "${name}": unknown frame "${a.frame}"`);
+          const base = a.anchor ? rig.anchors?.[a.anchor] || [0, 0, 0] : [0, 0, 0], at = a.at || [0, 0, 0];
+          reach = {
+            w: a.atW ?? 1, frame,
+            at: [base[0] + at[0], base[1] + at[1], base[2] + at[2]],
+            pole: a.pole ? [...a.pole] : [0, 0, 0],
+            rideAt: [0, 0, 0], ridePole: [0, 0, 0],
+            hang: a.hang ?? 1,
+          };
+        }
+        return { has, num, hand: a.hand ? [...a.hand] : null, reach };
+      }),
+      mid: [0, 0, 0], rideMid: [0, 0, 0],
+    };
+    // The reach points riding the chest: through the profile's resting posture.
+    rest();
+    puppet.finish(makePose());
+    let n = 0;
+    for (const arm of C.arms) {
+      const r = arm?.reach;
+      if (!r) continue;
+      puppet.toChest(r.frame, r.hang, r.at, r.rideAt);
+      puppet.toChest(r.frame, r.hang, r.pole, r.ridePole, true);
+      for (let k = 0; k < 3; k++) {
+        C.mid[k] += r.at[k];
+        C.rideMid[k] += r.rideAt[k];
+      }
+      n++;
+    }
+    if (n) for (let k = 0; k < 3; k++) {
+      C.mid[k] /= n;
+      C.rideMid[k] /= n;
+    }
+    return C;
+  }
+  carries = carryNames.map((name) => compileCarry(name, P.carry[name]));
+  // Per clip, per layer: 1 = applies, 2 = and rides the chest, 4 = and jolts.
+  for (const c of Object.values(clips)) {
+    c.carry = new Uint8Array(nCarry);
+    carries.forEach((C, k) => {
+      if (C.over && !C.over.has(c.name)) return;
+      c.carry[k] = 1 | (C.ride.has(c.name) ? 2 : 0) | (C.jolt && (!C.jolt.over || C.jolt.over.has(c.name)) && c.snaps.length ? 4 : 0);
+    });
+  }
+  /** Lay the carry layers over st for the sample being made (ctxClip at ctxT, weights ctxW). */
+  function applyCarry() {
+    for (let i = 0; i < 2; i++) for (let k = 0; k < nCarry; k++) st.arm[i].carry[k].w = 0;
+    if (!ctxClip || !ctxW || !ctxClip.carry) return;
+    for (let k = 0; k < nCarry; k++) {
+      const w = ctxW[k], flags = ctxClip.carry[k];
+      if (!(w > 0) || !flags) continue;
+      const C = carries[k], ride = (flags & 2) !== 0;
+      let j = 0;
+      if (flags & 4) {
+        const a = ctxClip.snaps[0][0], b = ctxClip.snaps[0][1], t = ctxT;
+        j = t < a ? 0 : t < b ? smoother((t - a) / Math.max(b - a, 1e-6)) : 1 - smooth((t - b) / Math.max(C.jolt.relax, 1e-6));
+      }
+      const phi = j > 0 ? -C.jolt.tip * j * DEG : 0, cs = Math.cos(phi), sn = Math.sin(phi), mid = ride ? C.rideMid : C.mid;
+      for (let i = 0; i < 2; i++) {
+        const spec = C.arms[i];
+        if (!spec) continue;
+        const a = st.arm[i];
+        for (let f = 0; f < ARM_FIELDS.length; f++) if (spec.has[f]) a[ARM_FIELDS[f]] = lerp(a[ARM_FIELDS[f]], spec.num[f], w);
+        if (spec.hand) for (let m = 0; m < 3; m++) a.hand[m] = lerp(a.hand[m], spec.hand[m], w);
+        a.viaW *= 1 - w;
+        const r = spec.reach;
+        if (!r) continue;
+        const slot = a.carry[k];
+        slot.w = w * r.w;
+        slot.frame = ride ? FR_CHEST : r.frame;
+        vcopy(v3a, ride ? r.rideAt : r.at);
+        vcopy(v3b, ride ? r.ridePole : r.pole);
+        if (j > 0) {
+          // The jolt: turn about the frame's x axis through the middle, then back toward the body.
+          const dy = v3a[1] - mid[1], dz = v3a[2] - mid[2];
+          vset(v3a, v3a[0], mid[1] + dy * cs - dz * sn, mid[2] + dy * sn + dz * cs - C.jolt.back * j);
+          vset(v3b, v3b[0], v3b[1] * cs - v3b[2] * sn, v3b[1] * sn + v3b[2] * cs);
+        }
+        vcopy(slot.at, v3a);
+        vcopy(slot.pole, v3b);
+      }
+      for (let m = 0; m < C.act.length; m++) st.act[C.act[m][0]] = lerp(st.act[C.act[m][0]], C.act[m][1], w);
+    }
+  }
+  /** Sample a clip with the carry weights (or none): the set's sample and the kit's. */
+  function sampleClip(name, t, pose, weights) {
+    const c = clips[name];
+    const tt = c.loop ? t - Math.floor(t / c.duration) * c.duration : clamp(t, 0, c.duration);
+    const pc = ctxClip, pt = ctxT, pw = ctxW;
+    ctxClip = c;
+    ctxT = tt;
+    ctxW = weights;
+    c.run(tt, pose);
+    ctxClip = pc;
+    ctxT = pt;
+    ctxW = pw;
+    return pose;
+  }
+
   // How far the head sinks below standing in the jump's crouch and the landing's squash (`dip`).
   {
     const pose = makePose(), fk = makeFK(), v = [0, 0, 0], pts = head ? [head.low, head.front] : [[0, 0, 0]];
     const headAt = (c, t) => {
-      c.fill(t);
-      poseFK(rig, puppet.finish(pose), fk);
+      poseFK(rig, c.run(t, pose), fk);
       let y = Infinity;
       for (const p of pts) y = Math.min(y, fk.pos[B.Head][1] + qrot(v, fk.rot[B.Head], p)[1]);
       return y;
@@ -1967,12 +2366,13 @@ export function makeClips(rig, P, head = null) {
   const names = Object.keys(clips);
   return {
     rig, profile: P, names, clips,
+    /** The profile's carry layers, in the order of the weights sample() takes. */
+    carries: carryNames,
     get: (name) => clips[name],
-    /** Fill `pose` with clip `name` at time t (seconds). Loops wrap; one-shots hold their ends. */
-    sample(name, t, pose) {
-      const c = clips[name];
-      c.fill(c.loop ? t - Math.floor(t / c.duration) * c.duration : clamp(t, 0, c.duration));
-      return puppet.finish(pose);
-    },
+    /**
+     * Fill `pose` with clip `name` at time t (seconds). Loops wrap; one-shots hold their ends.
+     * `weights` (optional, by `carries`) lays the carry layers over the clips they apply to.
+     */
+    sample: (name, t, pose, weights = null) => sampleClip(name, t, pose, weights),
   };
 }

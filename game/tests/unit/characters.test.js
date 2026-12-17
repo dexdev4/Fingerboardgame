@@ -234,4 +234,25 @@ for (const file of files) {
     assert.equal(m.json.meshes[0].primitives.every((p) => "JOINTS_0" in p.attributes), true, "mesh 0 is the skinned body");
     if (m.prims.some((p) => p.material === "shadow")) assert.equal(m.info.shadow, "proxy", "a shadow proxy is flagged");
   });
+
+  // Stook's bo staff, from the file alone (tests/unit/staff.test.js checks it on the posed model).
+  if (key === "stook") {
+    test("stook: the bo staff slung on Spine2, the irons hidden on its foot, the sling and staff within budget", () => {
+      const P = m.info.pole, S = m.info.sockets, tris = (name) => m.props.find((p) => p.name === name).triangles;
+      assert.ok(P?.bo, "info.pole.bo: the bo staff's numbers");
+      assert.equal(S[P.sockets.stowed].bone, "Spine2", "slung from the chest (the old lamp-pole hung on the hips)");
+      assert.equal(S[m.info.props.pole.socket].bone, "Spine2", "and it starts there");
+      assert.equal(S[P.sockets.held].bone, "RightHand", "held in the right hand");
+      const length = Math.hypot(...P.tip.map((v, k) => v - P.foot[k]));
+      assert.ok(Math.abs(length - 1.82) <= 0.01, `1.82 ± 0.01 m from the foot to the tip (${length.toFixed(3)})`);
+      for (const k of ["gripRear", "gripFront", "hookThroat"]) assert.equal(P[k]?.length, 3, `info.pole.${k}`);
+      const irons = m.info.irons;
+      assert.ok(irons?.parent === "pole" && irons.hidden === true, "the irons ride on the staff, hidden until earned");
+      assert.deepEqual(irons.at, P.foot, "on its foot end");
+      assert.ok(tris("pole") <= 1550 && tris("irons") <= 300, `the staff ${tris("pole")} and the irons ${tris("irons")} triangles`);
+      assert.ok(m.info.sling?.triangles > 0 && m.info.sling.triangles <= 300, `the sling's loops: ${m.info.sling?.triangles} triangles`);
+      assert.ok(!m.info.pieces.includes("pole_loop"), "the old belt-back loop is gone");
+      assert.ok(m.info.triangles <= 28400, `Stook: ${m.info.triangles} triangles`);
+    });
+  }
 }

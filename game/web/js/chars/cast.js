@@ -32,10 +32,6 @@ import { dressFigure } from "./dress.js";
  *             is at a grazing angle, and a pink rim washed his dough-pale face and cream
  *             waistcoat pink and outlined the whole dark ball in red; the red belongs to his
  *             collar's facings and the train's curl only (the bible: oxblood is his accent)
- *   stowSide  the stowed pole's sideways lean, degrees toward his left seen from the front
- *             (leanStowed). The bake leans it 9° toward his right, which from the front put the
- *             shaft straight out of the hat's crown like a mast; 14° to his left (on top of the
- *             18° back) brings it out beside the crown and away from the red-mitten side
  *   standIn   used only while the sculpted model is missing and the test puppet stands in:
  *             the designed height (m, the bible's top of the figure) it is scaled to and a
  *             tint, so the line-up still reads as three different people (tints stay off the
@@ -53,7 +49,6 @@ export const CAST = [
     abilities: ["The Hearth-end", "Strike a Light", "Lamp-pole"],
     rim: 0xffb36b,
     innerLight: 1,
-    stowSide: 14,
     standIn: { height: 1.82, tint: 0xfff0d2 },
   },
   {
@@ -159,7 +154,9 @@ export async function makeFigure(key, opts = {}) {
 /**
  * The model's info with its stowed pole leaning `deg` degrees sideways (+ toward the figure's
  * left, +X, seen from the front), turned about the pole's foot in its belt loop so the foot stays
- * put; the lean back is kept. Turns the pole's stowed socket and its own socket; what hangs from
+ * put; the lean back is kept. Kept for older infos (the 1.30 m lamp-pole stowed on Hips): no cast
+ * entry applies it any more, because the bo staff's `stowed` socket on Spine2 is sculpted where
+ * it rides (chars/staff.js STAFF.stow). Turns the pole's stowed socket and its own socket; what hangs from
  * it (the tether) has its socket moved with the pole's nail but not turned, so hangFrom
  * counter-turns it and it still hangs plumb. A copy: the model's info is shared by every figure
  * made from it.
@@ -195,8 +192,7 @@ export function figureFromModel(key, model, opts = {}, fallback = false) {
   const { gltf } = model;
   const entry = castEntry(key);
   // What the bake lost, from the cast entry (only for the character's own model, never a stand-in).
-  let info = !fallback && entry?.info ? { ...entry.info, ...model.info } : model.info;
-  if (!fallback && entry?.stowSide !== undefined) info = leanStowed(info, entry.stowSide);
+  const info = !fallback && entry?.info ? { ...entry.info, ...model.info } : model.info;
   const root = cloneSkinned(gltf.scene);
   shareSkeleton(root);
   const bones = {};

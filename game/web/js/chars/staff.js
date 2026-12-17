@@ -10,14 +10,21 @@
 //   walks on.
 // - stow: slung across his back on the chest bone (Spine2), foot low at his left hip and tip
 //   high over his right shoulder. The sling is stabilised: it turns back against the chest's
-//   pitch about the point `pivot` metres up the staff, so a pitched run does not swing the
-//   foot into his legs or the tip into his head. pitchFollow 0.4 means the staff follows 40% of
-//   the chest's pitch (the sling counters 60% of it); `spring` is how fast (1/s) it settles.
-//   The foot sits 1 cm out, 4 cm back and 0.5 cm down from the first design: with the run's
-//   arms and the jump's wind-up retuned, that keeps ≥ 2.4 cm between the staff and his arms.
+//   pitch about the point `pivot` metres up the staff (the upper sling loop), so a pitched run
+//   does not swing the foot into his legs or the tip into his head. pitchFollow 0.4 means the
+//   staff follows 40% of the chest's pitch (the sling counters 60% of it); `spring` is the most
+//   its cone spring wobbles about that (degrees). The foot sits 1 cm out, 4 cm back and 0.5 cm
+//   down from the first design: with the run's arms and the jump's wind-up retuned, that keeps
+//   ≥ 2.4 cm between the staff and his arms.
 // - guard: held in both hands in front of him (hips frame): the rear grip's point and the
 //   staff's direction (head end forward, 8° up).
 // - nape: the collar point that the hook takes when he hangs himself on the post (standing).
+//
+// These numbers are the baked model's (stook.glb, from game/tools/characters/_stook_pole.py):
+// info.pole.bo carries the same length, radius, grips, hook, plant depth, pivot, pitchFollow and
+// spring, and the `stowed` socket on Spine2 puts the staff's foot and tip within 1 mm of
+// stow.foot / stow.tip at rest (the staff is 1.825 m from the foot's end to the bell's button).
+// tests/unit/staff.test.js checks them against the GLB, so change both together.
 //
 // The post fit (postFit: where his root goes so the posted pose's nape sits on the hook) is
 // built with the staff moves; it needs the posted pose.
@@ -35,7 +42,7 @@ export const STAFF = Object.freeze({
     foot: Object.freeze([0.47, 0.565, -0.28]),
     tip: Object.freeze([-0.77, 1.90, -0.38]),
     // The stabiliser turns about this point (m up from the foot); the staff follows 40% of the
-    // chest's pitch, i.e. the sling counters 60% of it.
+    // chest's pitch, i.e. the sling counters 60% of it; the spring's wobble is at most 5°.
     pivot: 1.0,
     pitchFollow: 0.4,
     spring: 5,

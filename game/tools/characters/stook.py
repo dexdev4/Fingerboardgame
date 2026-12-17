@@ -102,4 +102,8 @@ def build():
         "patches": {"region": "coat", "slots": list(range(1, len(PATCH_TINTS) + 1)), "name": 6},
         **pole.info(rig, body.CHANNEL[0]),
     }
+    # B4 caps the sling's two loops at 300 triangles. The GLB merges them into the body's mesh, so
+    # their own count is kept here (tests/unit/staff.test.js checks it)
+    sling = [p for p in ch.pieces if p.name.startswith("sling")]
+    ch.info["sling"] = {"pieces": [p.name for p in sling], "triangles": int(sum(len(p.tris) for p in sling))}
     return ch

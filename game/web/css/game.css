@@ -270,6 +270,16 @@ body[data-screen="stroll"] .screen.stroll {
   text-align: center;
 }
 
+/*
+ * On wide, short screens (about 2:1, such as a 1280×600 window) a full-width logo pushed the
+ * tagline down over the line-up: it hid Stook's hat and the head of his staff. This cap keeps the
+ * tagline above them. The staff tip sits about 48–50% of the way down the screen as the camera
+ * drifts, and the tagline now ends at about 46%. Phones keep their own 32vh cap (below).
+ */
+.title .logo {
+  max-height: 34vh;
+}
+
 .logo {
   display: block;
   width: 100%;

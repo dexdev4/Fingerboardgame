@@ -8,10 +8,11 @@
 //   anchors   name -> {bone, position, rest}               bounce    the light inside {rest, radius, colour}
 //   shadow    "proxy" when a shadow-only mesh stands in for the body's own shadow
 //   castShadow false: the character casts no shadow at all (Pomp)
-//   <prop>    {parent: <another prop>, at: [x, y, z], pendulum, length, sockets}: a prop that hangs
-//             from another prop (Stook's tether from his pole's nail), in the parent prop's frame;
-//             its sockets {stowed, held} say how it hangs while the parent is on its socket of that
-//             role (info.<parent>.sockets), so it hangs as sculpted in each
+//   <prop>    {parent: <another prop>, at: [x, y, z], pendulum, length, sockets, hidden}: a prop that
+//             hangs from another prop (Stook's tether from his pole's nail, the irons on its foot),
+//             in the parent prop's frame; its sockets {stowed, held} say how it hangs while the
+//             parent is on its socket of that role (info.<parent>.sockets), so it hangs as sculpted
+//             in each. `hidden: true`: the prop starts with visible = false (not yet earned)
 //   any {channel, rest: "#rrggbb"} (e.g. Pomp's thirst.gem): that glow channel's rest colour
 //
 // The returned object is the figure's look API (figure.dress), e.g.
@@ -204,6 +205,9 @@ export function dressFigure(root, info, bones, { rim = 0x8fa3ff, rimPower = 0.55
     .filter((p) => info[p]?.pendulum)
     .map((p) => ({ obj: props[p], rest: new THREE.Quaternion(), hang: info[p].hang || [0, -1, 0], length: info[p].length || 0.2, spring: null }));
   for (const name of Object.keys(props)) attach(name);
+  // A prop whose info says `hidden` (Stook's irons, until he earns them) starts unseen: neither
+  // drawn nor counted in renderer.info. attach() keeps it hidden on every socket.
+  for (const name of Object.keys(props)) if (info[name]?.hidden) props[name].visible = false;
 
   // ---- shadow ----
   let shadowMode = null, planar = null;

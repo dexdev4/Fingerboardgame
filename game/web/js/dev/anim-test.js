@@ -27,13 +27,23 @@
 //   &glow=1                 only what gives light: no lights, floor, rim or eye pips, a black
 //                           ground, so what remains is the light inside and what it lights (the
 //                           hero's flame acceptance test, tests/browser/e2e.mjs)
+//   &carry=staff|cup        lay that carry layer over the clips it lists (animator.carry, at
+//                           once): the profile's own spec when it has one, else a test spec
+//                           (staff: both hands on STAFF.guard's grips, draw 1, grip 1; cup: the
+//                           left mitt in front of the `flame` anchor, cup 1)
+//   &post=1                 a plumb reference post (the staff, STAFF.radius × length) planted
+//                           STAFF.plantBehind behind the lane and plantDepth deep where the clip
+//                           starts, fixed in the world; its foot goes to anim.acting.post (root
+//                           space) every frame, as ui/play.js does, for the hang clips
+//   &rise=0.17              lift the root this far (m), as the sim does on the post
 // Sets body[data-ready] when drawn, and data-calls / data-triangles (one figure, one view).
 
 import * as THREE from "three";
 import { makeFigure } from "../chars/cast.js";
 import { createAnimator } from "../chars/animator.js";
 import { BONES, PARENT } from "../chars/clips.js";
-import { PROFILES, profileFor } from "../chars/profiles.js";
+import { PROFILES, mergeProfile, profileFor } from "../chars/profiles.js";
+import { STAFF } from "../chars/staff.js";
 
 const q = new URLSearchParams(location.search);
 const key = q.get("c") || "dummy";
@@ -46,6 +56,7 @@ const live = q.get("live") === "1", onion = q.get("onion") === "1";
 const showBones = q.get("bones") === "1", clay = q.get("clay") === "1";
 const playSpeed = Number(q.get("speed") || 1);
 const ppm = Number(q.get("ppm") || 0), glowOnly = q.get("glow") === "1";
+const carryName = q.get("carry") || "", postOn = q.get("post") === "1", rise = Number(q.get("rise") || 0);
 const YAW = { side: 90, front: 0, q: 35, qL: -35, back: 180, top: 0 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -117,9 +128,64 @@ if (clay) {
   for (const m of figure.meshes) m.material = mat;
 }
 const height = figure.info.height || 1.7;
-let anim = createAnimator(figure, PROFILES[profileKey] || PROFILES.dummy);
-/** The animator, then what the dress does each frame (the tether swinging on the pole). */
+
+/**
+ * Test carry specs, for a profile without its own (the hero's real ones belong to the moves):
+ * the staff in both hands on STAFF.guard's grips (hips frame, from the hips joint), and the left
+ * mitt cupped in front of the flame.
+ */
+function testCarry(name) {
+  if (name === "staff") {
+    const hipsY = figure.rest.Hips?.y ?? 0.95, g = STAFF.guard, k = STAFF.grips.front - STAFF.grips.rear;
+    const rear = [g.rear[0], g.rear[1] - hipsY, g.rear[2]];
+    const front = [rear[0] + g.dir[0] * k, rear[1] + g.dir[1] * k, rear[2] + g.dir[2] * k];
+    return {
+      over: ["idle", "walk", "sneak", "jump", "fall", "land", "hurt", "hit"],
+      ride: ["jump", "fall", "land", "hurt", "hit"],
+      arms: {
+        left: { frame: "hips", at: front, pole: [1, -0.3, -0.4], hand: [0, 0, 40] },
+        right: { frame: "hips", at: rear, pole: [-1, -0.2, -0.6], hand: [0, 0, 40] },
+      },
+      act: { draw: 1, grip: 1 },
+      jolt: { tip: 15, back: 0.05 },
+    };
+  }
+  const anchor = figure.info.anchors?.flame ? "flame" : figure.info.anchors?.chest ? "chest" : null;
+  return { over: ["idle", "walk", "sneak"], arms: { left: { ...(anchor ? { anchor } : {}), at: [0, 0, anchor ? 0.04 : 0.16], pole: [1, -0.6, -0.2], out: 25, elbow: 100 } }, act: { cup: 1 } };
+}
+/** The profile to animate with: with &carry, one that has that layer. */
+function profileOf(key) {
+  const p = PROFILES[key] || PROFILES.dummy;
+  if (!carryName || p.carry?.[carryName]) return p;
+  return mergeProfile(p, { carry: { [carryName]: testCarry(carryName) } });
+}
+function animate(key) {
+  const a = createAnimator(figure, profileOf(key));
+  if (carryName) a.carry(carryName, 1, Infinity);
+  return a;
+}
+let anim = animate(profileKey);
+
+// The reference post: the staff planted plumb behind the lane where the clip starts.
+const postWorld = new THREE.Vector3(0, -STAFF.plantDepth, -STAFF.plantBehind), postLocal = new THREE.Vector3(), postPoint = [0, 0, 0];
+if (postOn) {
+  const post = new THREE.Mesh(
+    new THREE.CylinderGeometry(STAFF.radius, STAFF.radius, STAFF.length, 12),
+    new THREE.MeshStandardMaterial({ color: 0x6b5a45, roughness: 0.9 }),
+  );
+  post.position.set(postWorld.x, postWorld.y + STAFF.length / 2, postWorld.z);
+  scene.add(post);
+}
+/** The animator (told where the post's foot is, in the root's space), then what the dress does each frame (the tether swinging on the pole). */
 function tick(dt) {
+  if (postOn && anim.acting) {
+    figure.root.updateMatrixWorld(true);
+    figure.root.worldToLocal(postLocal.copy(postWorld));
+    postPoint[0] = postLocal.x;
+    postPoint[1] = postLocal.y;
+    postPoint[2] = postLocal.z;
+    anim.acting.post = postPoint;
+  }
   anim.update(dt);
   figure.dress?.update?.(dt);
   for (const name of darkGlows) figure.dress.glowRGB(name, 0, 0, 0, 1, 0);
@@ -195,7 +261,7 @@ const yaw = ((YAW[view] ?? Number(view) ?? 0) * Math.PI) / 180;
 /** Put the figure `dist` metres along the way it walks (it faces yaw; travel is drawn along +X in side view). */
 function place(dist) {
   figure.root.rotation.y = yaw;
-  figure.root.position.set(Math.sin(yaw) * dist, 0, Math.cos(yaw) * dist);
+  figure.root.position.set(Math.sin(yaw) * dist, rise, Math.cos(yaw) * dist);
 }
 function drawTile(x, y, w, h) {
   renderer.setViewport(x, y, w, h);
@@ -261,13 +327,13 @@ function strip() {
     renderer.clear();
     times.forEach((time) => {
       advance(time);
-      if (view !== "side") figure.root.position.set(dist - mid, 0, 0);
+      if (view !== "side") figure.root.position.set(dist - mid, rise, 0);
       updateOverlay();
       renderer.clearDepth();
       renderer.info.reset();
       renderer.render(scene, camera);
     });
-    label(0, 0, `${key} · ${profileKey} · ${clipName} · ${(speed * playSpeed).toFixed(2)} m/s · ${info.duration.toFixed(2)} s`);
+    label(0, 0, `${key} · ${profileKey} · ${clipName}${carryName ? " + " + carryName : ""} · ${(speed * playSpeed).toFixed(2)} m/s · ${info.duration.toFixed(2)} s`);
   } else {
     const cols = Math.ceil(frames / rows), w = Math.floor(W / cols), h = Math.floor(H / rows);
     times.forEach((time, i) => {
@@ -276,10 +342,10 @@ function strip() {
       aim(w, h, view === "side" ? dist : 0);
       if (view !== "side") {
         // Travel is toward the camera here: keep the figure in place and slide the floor instead.
-        figure.root.position.set(0, 0, 0);
+        figure.root.position.set(0, rise, 0);
       }
       drawTile(cx * w, cy * h, w, h);
-      label(cx * w, (rows - 1 - cy) * h, `${i === 0 ? `${profileKey} ${clipName} ` : ""}${time.toFixed(2)}s`);
+      label(cx * w, (rows - 1 - cy) * h, `${i === 0 ? `${profileKey} ${clipName}${carryName ? " + " + carryName : ""} ` : ""}${time.toFixed(2)}s`);
     });
   }
   document.body.dataset.calls = String(renderer.info.render.calls);
@@ -322,7 +388,7 @@ function sequence() {
     advance(time);
     const cx = i % cols, cy = rows - 1 - Math.floor(i / cols);
     aim(w, h, view === "side" ? dist : 0);
-    if (view !== "side") figure.root.position.set(0, 0, 0);
+    if (view !== "side") figure.root.position.set(0, rise, 0);
     drawTile(cx * w, cy * h, w, h);
     label(cx * w, (rows - 1 - cy) * h, `${i === 0 ? profileKey + " " : ""}${anim.current} ${time.toFixed(2)}s`);
   }
@@ -359,7 +425,7 @@ function runLive() {
   for (const p of Object.keys(PROFILES)) {
     button(p, () => {
       profileKey = p;
-      anim = createAnimator(figure, PROFILES[p]);
+      anim = animate(p);
       start(clipName);
     }, "profile").classList.toggle("on", p === profileKey);
   }

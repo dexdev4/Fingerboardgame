@@ -111,7 +111,8 @@ for (const rigKey of Object.keys(RIGS)) {
     test(`${name}: every clip gives unit rotations and finite values`, () => {
       const { clips } = clipsFor(rigKey, pk);
       const pose = makePose();
-      assert.deepEqual([...clips.names].sort(), ["cheer", "fall", "hurt", "idle", "jump", "land", "run", "signature", "sneak", "walk"]);
+      // The built-in clips are all there (a profile's moves or undead clips add more: kit.test.js).
+      for (const c of ["cheer", "fall", "hurt", "idle", "jump", "land", "run", "signature", "sneak", "walk"]) assert.ok(clips.names.includes(c), c);
       for (const clipName of clips.names) {
         const clip = clips.get(clipName);
         assert.ok(clip.duration > 0.1 && Number.isFinite(clip.duration), `${clipName} has a length`);

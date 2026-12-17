@@ -1,7 +1,8 @@
 // The sculpted cast dressed for the game (chars/dress.js, chars/cast.js figureFromModel): the
-// look at rest from each model's info, props on their sockets (and Stook's tether hanging from
-// his pole), the shadow each character has and how the proxy is drawn, the swinging tether
-// (which must not allocate per frame), and the "rest" test pose (chars/testposes.js).
+// look at rest from each model's info, props on their sockets (Stook's bo staff slung on Spine2,
+// its tether hanging from the staff's nail, the irons on its foot hidden until earned), the
+// shadow each character has and how the proxy is drawn, the swinging tether (which must not
+// allocate per frame), and the "rest" test pose (chars/testposes.js).
 //
 // The real GLB files are parsed with three.js in node (they carry no images).
 
@@ -127,32 +128,62 @@ test("dress: each character's shadow and glows at rest come from its info", { sk
   assert.ok(Math.abs(gem.x - c.r) < 1e-6 && fp.dress.uniforms.uGlowB.value[pomp.info.glow.gem].x === 1);
 });
 
-test("dress: props on their sockets; Stook's tether hangs from his pole's nail", { skip }, async () => {
+test("dress: props on their sockets; Stook's tether hangs from his staff's nail", { skip }, async () => {
+  // three.js objects are compared by identity (assert.ok(a === b)): a failing assert.equal on two
+  // of them makes node's diff walk the whole scene graph.
   const fs = await figure("stook");
   const { pole, tether } = fs.props;
   assert.ok(pole && tether);
-  assert.equal(pole.parent, fs.bones[fs.info.sockets.stowed.bone], "the pole is stowed on his back");
+  assert.equal(fs.info.sockets.stowed.bone, "Spine2", "the staff is slung on his chest bone (chars/staff.js STAFF.stow)");
+  assert.ok(pole.parent === fs.bones.Spine2, `the staff is slung on his back (on ${pole.parent?.name})`);
   const pw = worldOf(pole), sw = socketWorld(fs, "stowed");
   assert.ok(pw.p.distanceTo(sw.p) < 1e-5 && angle(pw.q, sw.q) < 1e-4, "at the stowed socket");
-  assert.equal(tether.parent, pole, "the tether hangs from the pole");
+  assert.ok(tether.parent === pole, "the tether hangs from the staff");
   assert.deepEqual(tether.position.toArray().map((v) => +v.toFixed(4)), fs.info.tether.at, "at info.tether.at");
   const tw = worldOf(tether), ts = socketWorld(fs, "tether");
   assert.ok(tw.p.distanceTo(ts.p) < 0.01, `where it was sculpted (${(tw.p.distanceTo(ts.p) * 100).toFixed(2)} cm off)`);
   assert.ok(angle(tw.q, ts.q) < 1 * DEG, "and turned as sculpted");
-  // In the hand, the tether still hangs from the pole and lands on its held socket.
+  // In the hand, the tether still hangs from the staff and lands on its held socket.
   fs.dress.attach("pole", "held");
-  assert.equal(tether.parent, pole);
+  assert.ok(tether.parent === pole);
   const th = worldOf(tether), hs = socketWorld(fs, "tether_held");
-  assert.ok(th.p.distanceTo(hs.p) < 0.01 && angle(th.q, hs.q) < 1 * DEG, "held: the tether follows the pole to tether_held");
+  assert.ok(th.p.distanceTo(hs.p) < 0.01 && angle(th.q, hs.q) < 1 * DEG, "held: the tether follows the staff to tether_held");
   fs.dress.attach("pole");
-  assert.equal(pole.parent, fs.bones.Hips, "back home");
+  assert.ok(pole.parent === fs.bones.Spine2, `back home on his back (on ${pole.parent?.name})`);
 
   const fp = await figure("pomp");
-  assert.equal(fp.props.ladle.parent, fp.bones.RightHand, "Pomp's ladle in his right hand");
-  assert.equal(fp.props.napkin.parent, fp.bones[fp.info.sockets[fp.info.napkin.socket].bone], "his napkin in its pocket");
+  assert.ok(fp.props.ladle.parent === fp.bones.RightHand, "Pomp's ladle in his right hand");
+  assert.ok(fp.props.napkin.parent === fp.bones[fp.info.sockets[fp.info.napkin.socket].bone], "his napkin in its pocket");
   const fw = await figure("woolgather");
   const inMitts = Object.values(fw.props).filter((o) => /Hand/.test(o.parent?.name || ""));
   assert.equal(inMitts.length, 0, "nothing held in Woolgather's mitts");
+});
+
+test("dress: a prop the info marks hidden (Stook's irons) starts unseen, on the staff's foot, in every socket", { skip }, async () => {
+  const fs = await figure("stook");
+  const { pole, irons } = fs.props;
+  assert.ok(irons, "the irons prop is in the model");
+  assert.equal(fs.info.irons.hidden, true, "info.irons.hidden");
+  assert.equal(irons.visible, false, "hidden at rest: neither drawn nor counted");
+  assert.ok(irons.parent === pole, "it hangs from the staff");
+  assert.ok(pole.visible, "the staff itself shows");
+  pole.updateWorldMatrix(true, false);
+  const foot = new THREE.Vector3().fromArray(fs.info.pole.foot).applyMatrix4(pole.matrixWorld);
+  const at = worldOf(irons).p;
+  assert.ok(at.distanceTo(foot) < 0.002, `on the staff's foot (${(at.distanceTo(foot) * 100).toFixed(2)} cm off)`);
+  // Moving the staff to the hand and back keeps it hidden (attach() does not show it).
+  fs.dress.attach("pole", "held");
+  assert.ok(irons.parent === pole && irons.visible === false, "still hidden in the hand");
+  fs.dress.attach("pole");
+  assert.ok(irons.visible === false, "and back on his back");
+  // What the info does not hide shows: the staff and the tether.
+  assert.ok(pole.visible && fs.props.tether.visible, "the staff and its tether show");
+  // A renderer counts only visible objects: nothing of the irons is in the drawn set.
+  const drawn = [];
+  fs.root.traverseVisible((o) => o.isMesh && drawn.push(o));
+  let hidden = 0;
+  irons.traverse((o) => o.isMesh && (hidden += drawn.includes(o) ? 1 : 0));
+  assert.equal(hidden, 0, "none of the irons' meshes is drawn");
 });
 
 test("dress: the shadow proxy is never drawn as itself", { skip }, async () => {
@@ -170,7 +201,7 @@ test("dress: the shadow proxy is never drawn as itself", { skip }, async () => {
   assert.ok(proxy.visible && m.transparent && !m.depthWrite && m.stencilWrite && m.stencilFunc === THREE.EqualStencilFunc, "planar: one see-through draw, stencilled");
   assert.ok(m.userData.uniforms.uShadowDir.value.y > 0, "projected along the light");
   fw.dress.setShadow("planar", { light: [0, 1, 0], ground: 0.2 });
-  assert.equal(proxy.material, m, "later calls only move the light and the ground");
+  assert.ok(proxy.material === m, "later calls only move the light and the ground");
   assert.equal(m.userData.uniforms.uShadowGround.value, 0.2);
   // The light may be a THREE.Vector3 (stage.keyLight) or [x, y, z]; a low one is kept above 0.15.
   fw.dress.setShadow("planar", { light: new THREE.Vector3(-1, 0.05, 0) });
